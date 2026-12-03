@@ -1,0 +1,11 @@
+.venv/
+.esphome/
+secrets.yaml
+flotte.txt
+fleet.key
+firmware/main/provision.h
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+__pycache__/
+editor/libphosphor.so

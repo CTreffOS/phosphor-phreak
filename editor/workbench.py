@@ -1,0 +1,551 @@
+"""Timeline and maintenance panels for the GTK room editor."""
+
+import copy
+import http.client
+import struct
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from fleet import Fleet, revision
+from gi.repository import GLib, Gtk
+from plan import extend
+from releases import Releases
+from show import DEFAULT, DIRECTIONS, EFFECTS, image, preview_image
+from simulation import SimulatedFleet
+
+
+def combo(values):
+    widget = Gtk.ComboBoxText()
+    for value in values:
+        widget.append_text(value)
+    widget.set_active(0)
+    return widget
+
+
+class Workbench:
+    def __init__(self, room, tabs):
+        self.room = room
+        self.busy = False
+        self.net = None
+        self.sim = None
+        self.build_timeline(tabs)
+        self.build_fleet(tabs)
+        self.tick = GLib.timeout_add_seconds(1, self.status)
+        room.connect("close-request", self.close)
+
+    def close(self, *_):
+        if self.busy:
+            self.room.message.set_text(
+                "Wait for the fleet operation to finish before closing."
+            )
+            return True
+        if self.room.start is not None:
+            self.room.preview()
+        GLib.source_remove(self.tick)
+        if self.net:
+            self.net.close()
+        if self.sim:
+            GLib.source_remove(self.sim_tick)
+            self.sim_dir.cleanup()
+        return False
+
+    @staticmethod
+    def page(tabs, name):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(page, "set_margin_" + side)(12)
+        tabs.append_page(page, Gtk.Label(label=name))
+        return page
+
+    @staticmethod
+    def line(page, *items):
+        row = Gtk.Box(spacing=8)
+        for item in items:
+            row.append(Gtk.Label(label=item) if isinstance(item, str) else item)
+        page.append(row)
+        return row
+
+    def build_timeline(self, tabs):
+        page = self.page(tabs, "Timeline")
+        track = Gtk.Box(spacing=10)
+        track.add_css_class("track")
+        page.append(track)
+        label = Gtk.Label(label="Cue sequence")
+        label.add_css_class("track-title")
+        track.append(label)
+        self.sequence = Gtk.DrawingArea(hexpand=True, content_height=26)
+        self.sequence.set_draw_func(self.draw_sequence)
+        track.append(self.sequence)
+        self.length = Gtk.Label()
+        track.append(self.length)
+        self.cue = combo([])
+        row = self.line(page, "Cue", self.cue)
+        for name, action in [
+            ("Add cue", self.add),
+            ("Remove", self.remove),
+            ("Earlier", lambda *_: self.reorder(-1)),
+            ("Later", lambda *_: self.reorder(1)),
+        ]:
+            self.room.button(row, name, action)
+        self.effect = combo(EFFECTS)
+        self.seconds = Gtk.SpinButton.new_with_range(0.1, 3600, 0.1)
+        self.direction = combo(DIRECTIONS)
+        self.width = Gtk.SpinButton.new_with_range(1, 100, 1)
+        self.line(
+            page,
+            "Effect",
+            self.effect,
+            "Seconds",
+            self.seconds,
+            self.direction,
+            "Width %",
+            self.width,
+        )
+        self.base, self.accent = (
+            Gtk.Entry(max_length=8, width_chars=8) for _ in range(2)
+        )
+        row = self.line(page, "Base RGBW", self.base, "Accent RGBW", self.accent)
+        self.room.button(row, "Apply cue", self.apply).add_css_class("primary")
+        self.cue.connect("changed", self.edit)
+        self.reset()
+
+    def reset(self, i=0):
+        self.cue.remove_all()
+        for j, q in enumerate(self.room.cues):
+            self.cue.append_text(f"{j + 1}. {q['effect']} ({q['seconds']:g}s)")
+        self.cue.set_active(i)
+        self.length.set_text(f"{sum(q['seconds'] for q in self.room.cues):g} s loop")
+        self.room.refresh_blob()
+
+    def draw_sequence(self, _, cr, width, height):
+        cues = self.room.cues
+        duration = sum(q["seconds"] for q in cues)
+        x = 0
+        for i, q in enumerate(cues):
+            span = width * q["seconds"] / duration
+            cr.set_source_rgb(
+                *(
+                    (0.72, 0.56, 0.75)
+                    if i == self.cue.get_active()
+                    else (0.46, 0.71, 0.29)
+                )
+            )
+            cr.rectangle(x, 3, max(1, span - 2), height - 6)
+            cr.fill()
+            cr.save()
+            cr.rectangle(x, 3, max(0, span - 2), height - 6)
+            cr.clip()
+            cr.set_source_rgb(0.012, 0.071, 0.008)
+            cr.select_font_face("Hack")
+            cr.set_font_size(12)
+            cr.move_to(x + 8, height / 2 + 4)
+            cr.show_text(f"{i + 1:02}  {q['effect']}")
+            cr.restore()
+            x += span
+
+    def edit(self, *_):
+        i = self.cue.get_active()
+        if i < 0:
+            return
+        q = self.room.cues[i]
+        self.sequence.queue_draw()
+        self.effect.set_active(EFFECTS.index(q["effect"]))
+        self.direction.set_active(DIRECTIONS.index(q["direction"]))
+        self.seconds.set_value(q["seconds"])
+        self.width.set_value(q["width"])
+        self.base.set_text(q["base"])
+        self.accent.set_text(q["accent"])
+
+    def apply(self, *_):
+        q = {
+            "effect": self.effect.get_active_text(),
+            "direction": self.direction.get_active_text(),
+            "seconds": self.seconds.get_value(),
+            "width": self.width.get_value_as_int(),
+            "base": self.base.get_text(),
+            "accent": self.accent.get_text(),
+        }
+        try:
+            preview_image([q])
+        except ValueError as e:
+            self.room.message.set_text(str(e))
+            return
+        i = self.cue.get_active()
+        self.room.cues[i] = q
+        self.reset(i)
+
+    def add(self, *_):
+        if len(self.room.cues) < 32:
+            self.room.cues.append(DEFAULT.copy())
+            self.reset(len(self.room.cues) - 1)
+
+    def remove(self, *_):
+        if len(self.room.cues) > 1:
+            self.room.cues.pop(self.cue.get_active())
+            self.reset()
+
+    def reorder(self, delta):
+        i = self.cue.get_active()
+        j = i + delta
+        if 0 <= j < len(self.room.cues):
+            c = self.room.cues
+            c[i], c[j] = c[j], c[i]
+            self.reset(j)
+
+    def build_fleet(self, tabs):
+        page = self.page(tabs, "Fleet")
+        self.fleet_heading = Gtk.Label(label="Connect your fleet", xalign=0)
+        self.fleet_heading.add_css_class("section")
+        page.append(self.fleet_heading)
+        self.fleet_hint = Gtk.Label(
+            label="Join the maintenance WLAN, then open the key for your stands.",
+            xalign=0,
+            wrap=True,
+        )
+        page.append(self.fleet_hint)
+        row = self.line(page)
+        self.key_button = self.room.button(
+            row, "Open fleet key…", lambda _: self.action(self.keyfile)
+        )
+        self.key_button.add_css_class("primary")
+        self.sim_button = self.room.button(
+            row, "Simulate 3 stands", lambda _: self.action(self.rehearse)
+        )
+        self.lights = Gtk.DrawingArea(hexpand=True, content_height=28)
+        self.lights.set_draw_func(self.draw_lights)
+        row.append(self.lights)
+        self.lights.set_visible(False)
+        self.operations = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        page.append(self.operations)
+        self.operations.set_visible(False)
+        page = self.operations
+        self.devices = Gtk.ComboBoxText()
+        self.ids = []
+        row = self.line(page, "Stand", self.devices)
+        for text, fn in [
+            ("Assign to place", self.assign),
+            ("Identify", lambda: self.one("/identify")),
+        ]:
+            self.room.button(row, text, lambda _, f=fn: self.action(f))
+        self.power = self.room.button(
+            row, "Take offline", lambda _: self.action(self.toggle_simulated)
+        )
+        self.power.set_visible(False)
+        self.devices.connect("changed", lambda *_: self.update_power())
+        row = self.line(page)
+        for text, fn in [
+            ("Test on device", self.test),
+            ("End test", lambda: self.one("/resume")),
+            ("Release show", lambda: self.release(False)),
+            ("Restore previous", lambda: self.release(True)),
+        ]:
+            self.room.button(row, text, lambda _, f=fn: self.action(f))
+        self.partial = Gtk.CheckButton(label="Allow missing devices")
+        row.append(self.partial)
+        self.level = Gtk.SpinButton.new_with_range(1, 100, 1)
+        self.level.set_value(25)
+        row = self.line(page, "Brightness %", self.level)
+        self.room.button(
+            row, "Apply brightness", lambda _: self.action(self.brightness)
+        )
+        self.ota_test = self.room.button(
+            row, "Test firmware…", lambda _: self.action(lambda: self.firmware(False))
+        )
+        self.ota_batch = self.room.button(
+            row,
+            "Roll out firmware…",
+            lambda _: self.action(lambda: self.firmware(True)),
+        )
+        self.summary = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        scroll = Gtk.ScrolledWindow(min_content_height=85)
+        scroll.set_child(self.summary)
+        page.append(scroll)
+        self.summary.set_text(
+            "Open your fleet key to discover stands on the maintenance WLAN."
+        )
+
+    def rehearse(self):
+        if self.sim:
+            GLib.source_remove(self.sim_tick)
+            self.sim_dir.cleanup()
+            self.sim = None
+            self.net = None
+            (
+                self.room.nodes,
+                self.room.selected,
+                self.room.cues,
+                partial,
+                reference,
+                brightness,
+            ) = self.before_sim
+            self.partial.set_active(partial)
+            self.room.reference.set_text(reference)
+            self.level.set_value(brightness)
+            self.room.message.set_text("Simulation ended. Your room plan is restored.")
+        else:
+            self.before_sim = (
+                self.room.nodes,
+                self.room.selected,
+                self.room.cues,
+                self.partial.get_active(),
+                self.room.reference.get_text(),
+                self.level.get_value(),
+            )
+            self.room.nodes = []
+            extend(self.room.nodes, 3)
+            self.room.selected = 0
+            self.room.cues = copy.deepcopy(self.room.cues)
+            self.partial.set_active(False)
+            self.sim_dir = tempfile.TemporaryDirectory()
+            self.sim = self.net = SimulatedFleet()
+            self.releases = Releases(self.net, Path(self.sim_dir.name))
+            self.sim_tick = GLib.timeout_add(50, self.sim_frame)
+            self.room.message.set_text(
+                "Practice plan • Assign a virtual stand to each place, then release the show."
+            )
+        enabled = bool(self.sim)
+        self.ids = []
+        self.devices.remove_all()
+        self.key_button.set_visible(not enabled)
+        self.sim_button.set_label("End simulation" if enabled else "Simulate 3 stands")
+        self.ota_test.set_visible(not enabled)
+        self.ota_batch.set_visible(not enabled)
+        self.lights.set_visible(enabled)
+        self.power.set_visible(enabled)
+        self.operations.set_visible(enabled)
+        self.fleet_heading.set_text(
+            "Simulated fleet" if enabled else "Connect your fleet"
+        )
+        self.fleet_hint.set_text(
+            "Live simulated output. Identify a stand to see it blink."
+            if enabled
+            else "Join the maintenance WLAN, then open the key for your stands."
+        )
+        self.room.sync()
+        self.reset()
+        self.status()
+
+    def sim_frame(self):
+        self.lights.queue_draw()
+        self.room.canvas.queue_draw()
+        return True
+
+    def draw_lights(self, _, cr, width, height):
+        if not self.sim:
+            return
+        cr.set_source_rgb(0.012, 0.071, 0.008)
+        cr.paint()
+        cr.select_font_face("Hack")
+        cr.set_font_size(13)
+        for i, mac in enumerate(self.sim.stands):
+            x = i * width / 3 + 18
+            cr.set_source_rgb(*self.sim.light(mac, self.room.renderer))
+            cr.arc(x, height / 2, 9, 0, 6.284)
+            cr.fill()
+            cr.set_source_rgb(0.875, 0.933, 0.835)
+            cr.move_to(x + 15, height / 2 + 5)
+            cr.show_text(f"Stand {chr(65 + i)}")
+
+    def toggle_simulated(self):
+        self.sim.toggle(self.selected())
+        self.update_power()
+        self.status()
+
+    def update_power(self):
+        mac = self.devices.get_active_id()
+        if self.sim and mac:
+            self.power.set_label(
+                "Take offline" if self.sim.stands[mac].online else "Bring online"
+            )
+
+    def action(self, fn):
+        if self.busy:
+            self.room.message.set_text("A fleet operation is already running.")
+            return
+        try:
+            fn()
+        except (ValueError, OSError) as e:
+            self.room.message.set_text(str(e))
+
+    def notify(self, text):
+        GLib.idle_add(self.room.message.set_text, text)
+
+    def run(self, fn, finish=None):
+        if self.busy or not self.net:
+            raise ValueError("Open the fleet key first.")
+        self.busy = True
+
+        def worker():
+            try:
+                result = fn()
+            except (ValueError, OSError, http.client.HTTPException) as e:
+                self.notify(f"Operation stopped: {e}")
+            else:
+                if finish:
+                    GLib.idle_add(finish, result)
+                else:
+                    self.notify("Device confirmed the operation.")
+            finally:
+                GLib.idle_add(setattr, self, "busy", False)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def choose(self, title, callback):
+        d = Gtk.FileChooserNative.new(
+            title, self.room, Gtk.FileChooserAction.OPEN, "Open", "Cancel"
+        )
+
+        def response(d, r):
+            if r == Gtk.ResponseType.ACCEPT:
+                self.action(lambda: callback(Path(d.get_file().get_path())))
+            d.destroy()
+
+        d.connect("response", response)
+        d.show()
+
+    def keyfile(self):
+        def open_key(path):
+            key = bytes.fromhex(path.read_text().strip())
+            if len(key) != 32:
+                raise ValueError("Expected a 32-byte fleet key.")
+            if self.net:
+                self.net.close()
+            self.net = Fleet(key)
+            self.sim_button.set_visible(False)
+            self.releases = Releases(
+                self.net, Path(GLib.get_user_data_dir()) / "phosphor-phreak"
+            )
+            self.fleet_heading.set_text("Fleet discovery")
+            self.fleet_hint.set_text("Listening for stands on the maintenance WLAN.")
+            self.ids = []
+            self.devices.remove_all()
+            self.operations.set_visible(False)
+            self.status()
+            self.room.message.set_text("Listening for authenticated stands.")
+
+        self.choose("Open fleet key", open_key)
+
+    def selected(self):
+        mac = self.devices.get_active_id()
+        if not self.net or not mac:
+            raise ValueError("Select a discovered stand first.")
+        return mac
+
+    def assign(self):
+        mac = self.selected()
+        for n in self.room.nodes:
+            if n.get("device") == mac:
+                n.pop("device")
+        self.room.nodes[self.room.selected]["device"] = mac
+        self.status()
+
+    def one(self, path):
+        m = self.selected()
+        self.run(lambda: self.net.command(m, path))
+
+    def project(self):
+        return copy.deepcopy({"nodes": self.room.nodes, "cues": self.room.cues})
+
+    def test(self):
+        m = self.selected()
+        p = self.project()
+        n = dict(p["nodes"][self.room.selected], device=m, active=True)
+        blob = image([n], p["cues"], revision(self.net))
+
+        def work():
+            self.net.command(m, "/stage", blob)
+            self.net.command(m, "/test", blob[4:12])
+
+        self.run(work)
+
+    def release(self, previous):
+        if not self.net:
+            raise ValueError("Open the fleet key first.")
+        p = self.releases.previous() if previous else self.project()
+        partial = self.partial.get_active()
+
+        def done(message):
+            if previous:
+                self.room.nodes = copy.deepcopy(p["nodes"])
+                self.room.cues = copy.deepcopy(p["cues"])
+                self.room.selected = 0
+                self.room.sync()
+                self.reset()
+            self.room.message.set_text(message)
+
+        self.run(lambda: self.releases.publish(p, partial, self.notify), done)
+
+    def brightness(self):
+        m = self.selected()
+        b = self.level.get_value_as_int()
+        v = revision(self.net)
+        self.run(lambda: self.net.command(m, "/level", struct.pack("<QB", v, b)))
+
+    def firmware(self, batch):
+        if not self.net:
+            raise ValueError("Open the fleet key first.")
+
+        def upload(path):
+            blob = path.read_bytes()
+            device = None if batch else self.selected()
+            places = copy.deepcopy(self.room.nodes)
+            self.run(
+                lambda: self.net.install_firmware(
+                    blob, test_device=device, places=places, progress=self.notify
+                ),
+                self.room.message.set_text,
+            )
+
+        self.choose("Open OTA application image", upload)
+
+    def status(self):
+        if not self.net:
+            return True
+        snapshot = self.net.snapshot()
+        ids = sorted(snapshot)
+        self.operations.set_visible(bool(ids))
+        if ids and not self.sim:
+            self.fleet_heading.set_text("Fleet control")
+            self.fleet_hint.set_text(
+                "Select a stand to identify it or assign it to a place on the map."
+            )
+        if ids != self.ids:
+            old = self.devices.get_active_id()
+            self.devices.remove_all()
+            for i, mac in enumerate(ids):
+                self.devices.append(mac, f"Stand {chr(65 + i)}" if self.sim else mac)
+            self.devices.set_active(
+                ids.index(old) if old in ids else (0 if ids else -1)
+            )
+            self.ids = ids
+        rows = list(
+            self.releases.readiness(
+                self.room.nodes, self.room.cues, snapshot, time.monotonic()
+            )
+        )
+        if self.sim:
+            rows = [
+                (
+                    i,
+                    f"Stand {chr(65 + self.ids.index(mac))}"
+                    if mac in self.ids
+                    else mac,
+                    "Offline"
+                    if mac in self.ids and not self.sim.stands[mac].online
+                    else state,
+                    version,
+                )
+                for i, mac, state, version in rows
+            ]
+        ready = sum(state == "Ready" for _, _, state, _ in rows)
+        lines = [
+            f"{i:02}   {mac or '------------'}   {state}   {version}"
+            for i, mac, state, version in rows
+        ]
+        self.summary.set_text(f"{ready}/{len(rows)} ready\n" + "\n".join(lines))
+        return True

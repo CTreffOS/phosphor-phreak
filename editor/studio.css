@@ -1,0 +1,42 @@
+@define-color ink #031202;
+@define-color paper #DFEED5;
+@define-color leaf #75B54B;
+@define-color rule #3B5831;
+@define-color lilac #B78FBF;
+
+window.studio { background: @paper; color: @ink; font: 13px Hack, monospace; }
+.studio headerbar { background: @ink; color: @paper; box-shadow: none; }
+.studio .mast { background: @ink; color: @paper; padding: 8px 16px; }
+.studio .display { font: 43px "Jersey 10", monospace; color: @paper; }
+.studio .section { font: 28px "Jersey 10", monospace; }
+.studio .readout { color: @rule; font-weight: bold; }
+.studio .sectionbar { padding: 0 4px; }
+.studio .status { color: @paper; background: @rule; padding: 8px 14px; }
+.studio notebook, .studio notebook > stack, .studio notebook > header,
+.studio notebook tab, .studio entry, .studio text, .studio button,
+.studio spinbutton, .studio button label, .studio checkbutton,
+.studio popover > contents, .studio modelbutton {
+  background: @paper; background-image: none; color: @ink; text-shadow: none;
+}
+.studio notebook { border: 1px solid @rule; }
+.studio notebook > header { border-bottom: 1px solid @rule; padding: 0; }
+.studio notebook > header > tabs { padding: 0; margin: 0; }
+.studio notebook tab { padding: 4px 18px; margin: 0; box-shadow: none; border: none; border-radius: 0; }
+.studio notebook tab:checked, .studio notebook tab:checked label {
+  background: @ink; color: @paper; }
+.studio button, .studio entry, .studio spinbutton {
+  border: 1px solid @rule; border-radius: 3px; box-shadow: none; }
+.studio button { padding: 4px 9px; }
+.studio button label { background: transparent; color: inherit; }
+.studio spinbutton button { border: none; }
+.studio button:hover, .studio modelbutton:hover { background: @leaf; color: @ink; }
+.studio .primary { background: @leaf; color: @ink; font-weight: bold; }
+.studio checkbutton check { background: @paper; color: @ink; border-color: @rule; }
+.studio checkbutton check:checked { background: @leaf; color: @ink; }
+.studio button:disabled { color: @rule; opacity: .65; }
+.studio :focus-visible { outline: 2px solid @rule; outline-offset: -2px; }
+.studio .mast :focus-visible { outline-color: @lilac; }
+.studio .track { background: @ink; color: @paper; padding: 6px 12px; }
+.studio .track-title { font: 24px "Jersey 10", monospace; }
+.studio .room-reference { margin-top: 5px; }
+.studio .room-reference > button { background: @leaf; color: @ink; }

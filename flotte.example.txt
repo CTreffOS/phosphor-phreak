@@ -1,0 +1,3 @@
+# Ein erreichbarer Hostname oder eine IP pro Zeile, ohne Anführungszeichen.
+# aufsteller-a1b2c3.local
+# 192.168.1.42
