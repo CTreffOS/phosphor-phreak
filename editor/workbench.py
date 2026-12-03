@@ -2,6 +2,7 @@
 
 import copy
 import http.client
+import re
 import struct
 import tempfile
 import threading
@@ -12,7 +13,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 from fleet import Fleet, revision
-from gi.repository import GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 from plan import extend
 from releases import Releases
 from show import DEFAULT, DIRECTIONS, EFFECTS, image, preview_image
@@ -26,6 +27,55 @@ def combo(values):
         widget.append_text(value)
     widget.set_active(0)
     return widget
+
+
+class CueColor(Gtk.Box):
+    """Edit a strip color without treating its white emitter as opacity."""
+
+    def __init__(self):
+        super().__init__(spacing=8)
+        self.label = Gtk.Label(xalign=0, width_chars=12)
+        self.append(self.label)
+        self.picker = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False))
+        self.append(self.picker)
+        self.append(Gtk.Label(label="White LED"))
+        self.white = Gtk.SpinButton.new_with_range(0, 255, 1)
+        self.append(self.white)
+        self.append(Gtk.Label(label="RGBW hex"))
+        self.hex = Gtk.Entry(max_length=8, width_chars=8, max_width_chars=8)
+        self.append(self.hex)
+        self.syncing = False
+        self.hex.connect("changed", self.read_hex)
+        self.picker.connect("notify::rgba", self.write_hex)
+        self.white.connect("value-changed", self.write_hex)
+
+    def set_role(self, role):
+        self.label.set_text(role)
+        for widget, text in ((self.picker, role + " RGB"), (self.white, role + " white LED"),
+                             (self.hex, role + " RGBW hex")):
+            widget.update_property([Gtk.AccessibleProperty.LABEL], [text])
+        self.picker.get_dialog().set_title("Choose " + role.lower())
+
+    def read_hex(self, *_):
+        text = self.hex.get_text()
+        if self.syncing or not re.fullmatch("[0-9a-fA-F]{8}", text):
+            return
+        red, green, blue, white = bytes.fromhex(text)
+        color = Gdk.RGBA()
+        color.red, color.green, color.blue, color.alpha = red / 255, green / 255, blue / 255, 1
+        self.syncing = True
+        self.picker.set_rgba(color)
+        self.white.set_value(white)
+        self.syncing = False
+
+    def write_hex(self, *_):
+        if self.syncing:
+            return
+        color = self.picker.get_rgba()
+        channels = [round(v * 255) for v in (color.red, color.green, color.blue)]
+        self.syncing = True
+        self.hex.set_text(bytes([*channels, self.white.get_value_as_int()]).hex())
+        self.syncing = False
 
 
 class Workbench:
@@ -79,41 +129,63 @@ class Workbench:
         label = Gtk.Label(label="Cue sequence")
         label.add_css_class("track-title")
         track.append(label)
-        self.sequence = Gtk.DrawingArea(hexpand=True, content_height=26)
+        self.sequence = Gtk.DrawingArea(hexpand=True, content_height=36)
         self.sequence.set_draw_func(self.draw_sequence)
+        click = Gtk.GestureClick()
+        click.connect("pressed", self.select_segment)
+        self.sequence.add_controller(click)
+        self.sequence.set_cursor_from_name("pointer")
         track.append(self.sequence)
         self.length = Gtk.Label()
         track.append(self.length)
         self.cue = combo([])
         row = self.line(page, "Cue", self.cue)
+        self.add_menu = Gtk.MenuButton(label="Add cue")
+        popover = Gtk.Popover()
+        options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        for effect in EFFECTS:
+            self.room.button(options, effect, lambda _, e=effect: self.add(e))
+        popover.set_child(options)
+        self.add_menu.set_popover(popover)
+        row.append(self.add_menu)
+        self.order_buttons = []
         for name, action in [
-            ("Add cue", self.add),
             ("Remove", self.remove),
             ("Earlier", lambda *_: self.reorder(-1)),
             ("Later", lambda *_: self.reorder(1)),
         ]:
-            self.room.button(row, name, action)
+            self.order_buttons.append(self.room.button(row, name, action))
         self.effect = combo(EFFECTS)
         self.seconds = Gtk.SpinButton.new_with_range(0.1, 3600, 0.1)
         self.direction = combo(DIRECTIONS)
         self.width = Gtk.SpinButton.new_with_range(1, 100, 1)
-        self.line(
-            page,
-            "Effect",
-            self.effect,
-            "Seconds",
-            self.seconds,
-            self.direction,
-            "Width %",
-            self.width,
-        )
-        self.base, self.accent = (
-            Gtk.Entry(max_length=8, width_chars=8) for _ in range(2)
-        )
-        row = self.line(page, "Base RGBW", self.base, "Accent RGBW", self.accent)
+        self.line(page, "Effect", self.effect, "Duration (s)", self.seconds)
+        self.motion = self.line(page, "Travel", self.direction, "Pulse width (%)", self.width)
+        self.base, self.accent = CueColor(), CueColor()
+        page.append(self.base)
+        page.append(self.accent)
+        row = self.line(page)
         self.room.button(row, "Apply cue", self.apply).add_css_class("primary")
+        self.effect.connect("changed", self.effect_controls)
         self.cue.connect("changed", self.edit)
         self.reset()
+
+    def effect_controls(self, *_):
+        effect = self.effect.get_active_text()
+        self.motion.set_visible(effect == "Pulse")
+        self.accent.set_visible(effect != "Solid")
+        self.base.set_role({"Solid": "Color", "Fade": "Start color", "Pulse": "Base color"}[effect])
+        self.accent.set_role("End color" if effect == "Fade" else "Pulse color")
+
+    def select_segment(self, gesture, count, x, y):
+        total = sum(q["seconds"] for q in self.room.cues)
+        clicked = total * x / max(1, self.sequence.get_width())
+        end = 0
+        for i, cue in enumerate(self.room.cues):
+            end += cue["seconds"]
+            if clicked < end:
+                self.cue.set_active(i)
+                break
 
     def reset(self, i=0):
         self.cue.remove_all()
@@ -136,7 +208,7 @@ class Workbench:
                     else (0.46, 0.71, 0.29)
                 )
             )
-            cr.rectangle(x, 3, max(1, span - 2), height - 6)
+            cr.rectangle(x, 3, max(1, span - 2), height - 12)
             cr.fill()
             cr.save()
             cr.rectangle(x, 3, max(0, span - 2), height - 6)
@@ -144,8 +216,16 @@ class Workbench:
             cr.set_source_rgb(0.012, 0.071, 0.008)
             cr.select_font_face("Hack")
             cr.set_font_size(12)
-            cr.move_to(x + 8, height / 2 + 4)
+            cr.move_to(x + 8, height / 2)
             cr.show_text(f"{i + 1:02}  {q['effect']}")
+            # Show the cue as seen by a stand at the center of the room.
+            blob = preview_image([q])
+            samples = max(1, min(64, int(span)))
+            for step in range(samples):
+                ms = int(q["seconds"] * 1000 * (step + 0.5) / samples)
+                cr.set_source_rgb(*self.room.renderer.rgb(blob, 0.5, 0.5, ms, 100))
+                cr.rectangle(x + span * step / samples, height - 8, span / samples + 1, 5)
+                cr.fill()
             cr.restore()
             x += span
 
@@ -154,41 +234,54 @@ class Workbench:
         if i < 0:
             return
         q = self.room.cues[i]
+        count = len(self.room.cues)
+        self.add_menu.set_sensitive(count < 32)
+        for button, enabled in zip(self.order_buttons, (count > 1, i > 0, i < count - 1)):
+            button.set_sensitive(enabled)
         self.sequence.queue_draw()
         self.effect.set_active(EFFECTS.index(q["effect"]))
         self.direction.set_active(DIRECTIONS.index(q["direction"]))
         self.seconds.set_value(q["seconds"])
         self.width.set_value(q["width"])
-        self.base.set_text(q["base"])
-        self.accent.set_text(q["accent"])
+        self.base.hex.set_text(q["base"])
+        self.accent.hex.set_text(q["accent"])
+        self.effect_controls()
 
     def apply(self, *_):
+        i = self.cue.get_active()
         q = {
             "effect": self.effect.get_active_text(),
             "direction": self.direction.get_active_text(),
             "seconds": self.seconds.get_value(),
             "width": self.width.get_value_as_int(),
-            "base": self.base.get_text(),
-            "accent": self.accent.get_text(),
+            "base": self.base.hex.get_text(),
+            "accent": (
+                self.accent.hex.get_text()
+                if self.accent.get_visible()
+                else self.room.cues[i]["accent"]
+            ),
         }
         try:
             preview_image([q])
         except ValueError as e:
             self.room.message.set_text(str(e))
             return
-        i = self.cue.get_active()
         self.room.cues[i] = q
         self.reset(i)
+        self.room.message.set_text(f"Applied changes to cue {i + 1}.")
 
-    def add(self, *_):
+    def add(self, effect):
+        self.add_menu.popdown()
         if len(self.room.cues) < 32:
-            self.room.cues.append(DEFAULT.copy())
-            self.reset(len(self.room.cues) - 1)
+            i = self.cue.get_active() + 1
+            self.room.cues.insert(i, dict(DEFAULT, effect=effect))
+            self.reset(i)
 
     def remove(self, *_):
         if len(self.room.cues) > 1:
-            self.room.cues.pop(self.cue.get_active())
-            self.reset()
+            i = self.cue.get_active()
+            self.room.cues.pop(i)
+            self.reset(min(i, len(self.room.cues) - 1))
 
     def reorder(self, delta):
         i = self.cue.get_active()
