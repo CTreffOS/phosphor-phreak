@@ -1,0 +1,32 @@
+# Phosphor Phreak
+
+- Keep playback autonomous. The Linux editor and maintenance WLAN are for setup,
+  testing, and releases. A stand joining, leaving, or moving must not restart
+  playback on the others.
+- A place is a position in the show; a stand is hardware identified by its MAC.
+  Keep assignments editable and use friendly names for display.
+- Use `firmware/engine.rs` for effect rendering in both the editor and the
+  ESP32-C3 firmware. When changing a cue, check encoding in `editor/show.py`
+  and decoding in the engine together. RGBW's fourth byte drives a separate
+  white LED; preserve it when changing RGB.
+- Keep the GTK editor usable offline, with English UI text. Follow the
+  [40C3 style guide](https://events.ccc.de/congress/2026/infos/styleguide/)
+  using the bundled fonts and the palette in `editor/studio.css`.
+
+## Verification
+
+From the repository root, rebuild the native preview engine and run the suite:
+
+```sh
+sh editor/build-engine.sh
+python3 -m unittest discover -s tests
+```
+
+For editor changes, exercise the affected controls in the GTK app.
+**Fleet → Simulate 3 stands** tests assignment and show release without hardware.
+
+For hardware work, follow the show-firmware sections of [README.md](README.md).
+The ESPHome configuration is a separate hardware reference. Keep show releases
+independent of firmware updates, and verify a firmware image on one playing
+stand before fleet rollout. Keep fleet keys, Wi-Fi credentials, and provisioned
+firmware binaries out of Git.
