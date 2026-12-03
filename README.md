@@ -42,10 +42,30 @@ GRBW-Pixeln an GPIO3 aus. Diese Annahmen am ersten Board prüfen.
    dasselbe Image für die ganze Flotte verwenden. Firmware-Binaries enthalten
    die lokalen Zugangsdaten; nicht öffentlich verteilen.
 3. `idf.py -C firmware set-target esp32c3`, dann
-   `idf.py -C firmware -DPROJECT_VER=0.2.0 build`. Den ersten Stand mit
+   `idf.py -C firmware -DPROJECT_VER=0.3.1 build`. Den ersten Stand mit
    `idf.py -C firmware -p /dev/ttyACM0 flash monitor` über USB einrichten.
    Beim Wechsel von ESPHome ist dieser USB-Schritt wegen der eigenen
    Partitionstabelle erforderlich.
+
+### WLAN ohne erneuten USB-Flash wechseln (ab 0.3.0)
+
+Nach normalem Start **BOOT** etwa fünf Sekunden halten und loslassen,
+ohne RESET zu drücken. Ohne freigegebene Show öffnet der Stand die
+Einrichtung auch automatisch, wenn er beim Start innerhalb von 45 Sekunden
+keine IP erhält. Im Einrichtungsmodus pausiert die Show.
+
+Am Rechner mit `fleet.key` zeigt `python3 firmware/setup_password.py <MAC>`
+das individuelle Hotspot-Passwort. Ab 0.3.1 verwenden Hotspot und DHCP-Hostname
+denselben Namen, z. B. `Phosphor-Jade-Nova-2D9588`. Die beiden Wörter
+entsprechen dem Gerätenamen im Editor. Mit dem angezeigten Hotspot verbinden
+(bei 0.3.0: `Phosphor-XXXXXX`),
+**http://192.168.4.1/** öffnen und Netzname, Passwort sowie den festen
+2,4-GHz-Kanal (1–11) eingeben. Unterstützt wird WPA2-Personal, nicht
+802.1X. Sobald der Stand eine IP bekommt, speichert er die Einstellungen.
+Bei einem Fehlversuch erscheint der Hotspot erneut; die vorherige
+bestätigte Konfiguration bleibt erhalten. Ohne Eingabe startet der
+Stand nach zehn Minuten neu. Anschließend den Laptop mit dem Ziel-WLAN
+verbinden und im Editor die Geräteerkennung prüfen.
 
 ## Show freigeben
 

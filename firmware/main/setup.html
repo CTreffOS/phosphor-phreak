@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wi-Fi setup · Phosphor Phreak</title>
+<style>
+html{background:#031202;color:#dfeed5;font:16px/1.5 monospace}main{max-width:32rem;margin:6vh auto;padding:1.25rem}
+h1{color:#75b54b}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;width:100%;font:inherit;padding:.6rem;background:#dfeed5;color:#031202;border:0}
+button{background:#75b54b;font-weight:bold}small{display:block}
+</style><main><h1>Phosphor Phreak</h1><h2>Wi-Fi setup</h2>
+<p>Connect this stand to a 2.4 GHz WPA2-Personal network. Use the same fixed channel for every stand.</p>
+<form action="/wifi" method="post"><label>Network name (SSID)<input name="ssid" required maxlength="32"></label>
+<label>Wi-Fi password<input type="password" name="password" required minlength="8" maxlength="63" autocomplete="new-password"></label>
+<label>Router channel<input type="number" name="channel" min="1" max="11" value="@CHANNEL@" required></label>
+<input type="hidden" name="token" value="@TOKEN@"><button>Connect and restart</button></form>
+<p><small>The stand keeps these settings after it gets an IP address. If it cannot connect, this setup hotspot returns.</small></p></main></html>

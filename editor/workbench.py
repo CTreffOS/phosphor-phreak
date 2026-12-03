@@ -17,6 +17,7 @@ from plan import extend
 from releases import Releases
 from show import DEFAULT, DIRECTIONS, EFFECTS, image, preview_image
 from simulation import SimulatedFleet
+from stand_name import friendly_name
 
 
 def combo(values):
@@ -503,6 +504,12 @@ class Workbench:
 
         self.choose("Open OTA application image", upload)
 
+    def stand_label(self, mac):
+        if self.sim and mac in self.sim.stands:
+            index = sorted(self.sim.stands).index(mac)
+            return f"Stand {chr(65 + index)}"
+        return f"{friendly_name(mac)} ({mac})"
+
     def status(self):
         if not self.net:
             return True
@@ -517,8 +524,8 @@ class Workbench:
         if ids != self.ids:
             old = self.devices.get_active_id()
             self.devices.remove_all()
-            for i, mac in enumerate(ids):
-                self.devices.append(mac, f"Stand {chr(65 + i)}" if self.sim else mac)
+            for mac in ids:
+                self.devices.append(mac, self.stand_label(mac))
             self.devices.set_active(
                 ids.index(old) if old in ids else (0 if ids else -1)
             )
@@ -532,9 +539,7 @@ class Workbench:
             rows = [
                 (
                     i,
-                    f"Stand {chr(65 + self.ids.index(mac))}"
-                    if mac in self.ids
-                    else mac,
+                    mac,
                     "Offline"
                     if mac in self.ids and not self.sim.stands[mac].online
                     else state,
@@ -544,7 +549,7 @@ class Workbench:
             ]
         ready = sum(state == "Ready" for _, _, state, _ in rows)
         lines = [
-            f"{i:02}   {mac or '------------'}   {state}   {version}"
+            f"{i:02}   {self.stand_label(mac) if mac else '------------'}   {state}   {version}"
             for i, mac, state, version in rows
         ]
         self.summary.set_text(f"{ready}/{len(rows)} ready\n" + "\n".join(lines))

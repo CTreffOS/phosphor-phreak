@@ -5,6 +5,8 @@
 #include <string.h>
 #ifdef ESP_PLATFORM
 #include "driver/rmt_tx.h"
+#include "driver/gpio.h"
+#include "wifi_setup.h"
 #include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
@@ -66,6 +68,7 @@ static atomic_bool pending_firmware;
 static char token[33], boot_id[17], build_id[65], live_hash[65] = "-";
 #ifdef ESP_PLATFORM
 static nvs_handle_t store;
+static network_settings_t network = {.ssid=AP_SSID,.password=AP_PASS,.channel=CHANNEL};
 static SemaphoreHandle_t mutex;
 static QueueHandle_t packets;
 static rmt_channel_handle_t channel;
@@ -416,13 +419,14 @@ static void wifi_event(void *a, esp_event_base_t base, int32_t id, void *d) {
     wifi_ap_record_t ap;
     uint16_t count = 1;
     if (esp_wifi_scan_get_ap_records(&count, &ap) == ESP_OK && count &&
-        ap.primary == CHANNEL) {
+        ap.primary == network.channel) {
       wifi_config_t cfg = {0};
-      memcpy(cfg.sta.ssid, AP_SSID, sizeof(AP_SSID) - 1);
-      memcpy(cfg.sta.password, AP_PASS, sizeof(AP_PASS) - 1);
+      memcpy(cfg.sta.ssid, network.ssid, strlen(network.ssid));
+      memcpy(cfg.sta.password, network.password, strlen(network.password));
+      cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
       cfg.sta.bssid_set = true;
       memcpy(cfg.sta.bssid, ap.bssid, 6);
-      cfg.sta.channel = CHANNEL;
+      cfg.sta.channel = network.channel;
       esp_wifi_set_config(WIFI_IF_STA, &cfg);
       connecting = esp_wifi_connect() == ESP_OK;
     }
@@ -436,11 +440,26 @@ static void announce(void *arg) {
                            .sin_port = htons(PORT),
                            .sin_addr.s_addr = INADDR_BROADCAST};
   int64_t scan = 0;
+  unsigned held=0;
+  bool joined=false;
   for (;;) {
     if (pending_firmware && now() > 120000)
       esp_ota_mark_app_invalid_rollback_and_reboot();
+    bool pressed=gpio_get_level(GPIO_NUM_9)==0;
+    bool setup_gesture=!pressed && held>=4;
+    held=pressed ? held+1 : 0;
+    if (online) {
+      joined=true;
+      wifi_setup_confirm(store,&network);
+    }
+    xSemaphoreTake(mutex,portMAX_DELAY);
+    bool unassigned=!released.n && !live.n;
+    xSemaphoreGive(mutex);
+    if (!pending_firmware && !pressed && (setup_gesture || (!joined && now()>45000 &&
+        (wifi_setup_testing() || unassigned))))
+      wifi_setup_request(store);
     if (!online && !connecting && !scanning && now() > scan) {
-      wifi_scan_config_t cfg = {.ssid = (uint8_t *)AP_SSID, .channel = CHANNEL};
+      wifi_scan_config_t cfg = {.ssid = (uint8_t *)network.ssid, .channel = network.channel};
       scanning = esp_wifi_scan_start(&cfg, false) == ESP_OK;
       scan = now() + 10000;
     }
@@ -589,6 +608,7 @@ failed:
 void app_main(void) {
   ESP_ERROR_CHECK(nvs_flash_init());
   ESP_ERROR_CHECK(nvs_open("fleet", NVS_READWRITE, &store));
+  wifi_setup_load(store,&network);
   load("released", &released);
   load("stage", &stage);
   nvs_get_u8(store, "level", &level);
@@ -598,10 +618,18 @@ void app_main(void) {
   packets = xQueueCreate(24, sizeof(Packet));
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
-  esp_netif_create_default_wifi_sta();
   wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&init));
   ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+  ESP_ERROR_CHECK(esp_wifi_get_mac(WIFI_IF_STA,mac));
+  char device_name[32];
+  wifi_device_name(mac,device_name);
+  if (wifi_setup_requested(store)) wifi_setup_run(store,&network,mac,key,device_name);
+  esp_netif_t *station = esp_netif_create_default_wifi_sta();
+  ESP_ERROR_CHECK(esp_netif_set_hostname(station,device_name));
+  gpio_config_t boot_button={.pin_bit_mask=1ULL<<GPIO_NUM_9,.mode=GPIO_MODE_INPUT,
+                             .pull_up_en=GPIO_PULLUP_ENABLE};
+  ESP_ERROR_CHECK(gpio_config(&boot_button));
   esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL);
   esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL);
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
@@ -610,10 +638,10 @@ void app_main(void) {
   esp_fill_random(&session, sizeof(session));
   hex((uint8_t *)&session, 8, boot_id);
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
-  ESP_ERROR_CHECK(esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE));
+  ESP_ERROR_CHECK(esp_wifi_set_channel(network.channel, WIFI_SECOND_CHAN_NONE));
   esp_wifi_get_mac(WIFI_IF_STA, mac);
   ESP_ERROR_CHECK(esp_now_init());
-  esp_now_peer_info_t peer = {.ifidx = WIFI_IF_STA, .channel = CHANNEL};
+  esp_now_peer_info_t peer = {.ifidx = WIFI_IF_STA, .channel = network.channel};
   memcpy(peer.peer_addr, all, 6);
   ESP_ERROR_CHECK(esp_now_add_peer(&peer));
   ESP_ERROR_CHECK(esp_now_register_recv_cb(receive));
