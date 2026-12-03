@@ -4,8 +4,8 @@
 @define-color rule #3B5831;
 @define-color lilac #B78FBF;
 
-window.studio { background: @paper; color: @ink; font: 13px Hack, monospace; }
-.studio headerbar { background: @ink; color: @paper; box-shadow: none; }
+window.studio-window { background: @paper; }
+.studio { color: @ink; font: 13px Hack, monospace; }
 .studio .mast { background: @ink; color: @paper; padding: 8px 16px; }
 .studio .display { font: 43px "Jersey 10", monospace; color: @paper; }
 .studio .section { font: 28px "Jersey 10", monospace; }

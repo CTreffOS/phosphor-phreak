@@ -19,7 +19,6 @@ class Room(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Phosphor Phreak")
         self.set_default_size(1060, 740)
-        self.add_css_class("studio")
         self.nodes = []
         extend(self.nodes, 1)
         self.cues = [DEFAULT.copy()]
@@ -28,6 +27,8 @@ class Room(Gtk.ApplicationWindow):
         self.start = None
         self.drag_origin = None
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        root.add_css_class("studio")
+        self.add_css_class("studio-window")
         for edge in ("top", "bottom", "start", "end"):
             getattr(root, f"set_margin_{edge}")(18)
         self.set_child(root)
