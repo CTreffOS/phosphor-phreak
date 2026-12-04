@@ -8,6 +8,11 @@ from pathlib import Path
 
 import yaml
 
+if __package__:
+    from .setup_credentials import load_key
+else:
+    from setup_credentials import load_key
+
 p = argparse.ArgumentParser()
 p.add_argument("--channel", required=True, type=int, choices=range(1, 12))
 p.add_argument("--secrets", type=Path, default=Path("secrets.yaml"))
@@ -20,9 +25,10 @@ if not a.key.exists():
         os.open(a.key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w"
     ) as f:
         f.write(secrets.token_hex(32) + "\n")
-key = bytes.fromhex(a.key.read_text().strip())
-if len(key) != 32:
-    raise SystemExit("Expected a 32-byte fleet key.")
+try:
+    key = load_key(a.key)
+except ValueError as error:
+    p.error(str(error))
 ssid, pw = s["wifi_ssid"], s["wifi_password"]
 if not (1 <= len(ssid.encode()) <= 32 and len(pw.encode()) <= 63):
     raise SystemExit("Invalid Wi-Fi credentials.")

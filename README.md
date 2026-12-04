@@ -47,7 +47,7 @@ GRBW-Pixeln an GPIO3 aus. Diese Annahmen am ersten Board prüfen.
    Beim Wechsel von ESPHome ist dieser USB-Schritt wegen der eigenen
    Partitionstabelle erforderlich.
 
-### WLAN ohne erneuten USB-Flash wechseln (ab 0.3.0)
+### WLAN ohne erneuten USB-Flash wechseln
 
 Nach normalem Start **BOOT** etwa fünf Sekunden halten und loslassen,
 ohne RESET zu drücken. Ohne freigegebene Show öffnet der Stand die
@@ -57,8 +57,7 @@ keine IP erhält. Im Einrichtungsmodus pausiert die Show.
 Am Rechner mit `fleet.key` zeigt `python3 firmware/setup_password.py <MAC>`
 das individuelle Hotspot-Passwort. Ab 0.3.1 verwenden Hotspot und DHCP-Hostname
 denselben Namen, z. B. `Phosphor-Jade-Nova-2D9588`. Die beiden Wörter
-entsprechen dem Gerätenamen im Editor. Mit dem angezeigten Hotspot verbinden
-(bei 0.3.0: `Phosphor-XXXXXX`),
+entsprechen dem Gerätenamen im Editor. Mit dem angezeigten Hotspot verbinden,
 **http://192.168.4.1/** öffnen und Netzname, Passwort sowie den festen
 2,4-GHz-Kanal (1–11) eingeben. Unterstützt wird WPA2-Personal, nicht
 802.1X. Sobald der Stand eine IP bekommt, speichert er die Einstellungen.
@@ -66,6 +65,32 @@ Bei einem Fehlversuch erscheint der Hotspot erneut; die vorherige
 bestätigte Konfiguration bleibt erhalten. Ohne Eingabe startet der
 Stand nach zehn Minuten neu. Anschließend den Laptop mit dem Ziel-WLAN
 verbinden und im Editor die Geräteerkennung prüfen.
+
+Für mehrere Stände kann ein Linux-Rechner mit NetworkManager die Einrichtung
+übernehmen. Den Namen der WLAN-Schnittstelle mit `nmcli device status` ablesen.
+Auf dem Rechner mit dem Flottenschlüssel den Helfer einmal pro Zielnetz starten:
+
+```sh
+python3 firmware/enroll.py --interface wlp1s0 --key fleet.key \
+    --ssid 'Show WLAN' --channel 6
+```
+
+Das Passwort des Zielnetzes wird einmal verdeckt abgefragt. Der Helfer sucht
+nach Einrichtungs-Hotspots mit Gerätenamen (ab 0.3.1), verbindet sich mit dem
+standbezogenen WPA2-Passwort und sendet die Einstellungen. Dabei wird die
+gewählte WLAN-Verbindung kurz unterbrochen und danach wiederhergestellt.
+Für ununterbrochene Flottensteuerung einen zweiten WLAN-Adapter verwenden.
+Bei Scanfehlern sucht der Helfer weiter. Scheitert die Verbindung vor dem
+Senden, versucht er es nach 30 Sekunden erneut. Nach der Übermittlung
+wartet er, bis der Hotspot verschwindet und wieder erscheint, auch wenn
+die Antwort ausbleibt. Dann versucht er es nach frühestens 45 Sekunden
+ein zweites Mal. Bei ausdrücklicher Ablehnung entfällt das Warten auf das
+Verschwinden. Pro Stand gibt es höchstens zwei Übermittlungen je Lauf.
+Mit Strg+C beenden; zum erneuten
+Versuch oder Wechsel des Zielnetzes neu starten. Bereits verbundene Stände
+zuerst mit BOOT in den Einrichtungsmodus versetzen. Die Bestätigung der
+Einrichtungsseite belegt die Übermittlung; den Beitritt im Reiter **Fleet**
+auf dem Zielnetz prüfen.
 
 ## Show freigeben
 
