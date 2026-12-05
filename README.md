@@ -2,7 +2,8 @@
 
 ## Grafischer Raumplan
 
-Phosphor Phreak spielt eine gemeinsame RGBW-Show auf 1 bis 35 Aufstellern.
+Phosphor Phreak unterstützt Raumpläne für 1 bis 255 Aufsteller. Shows mit mehr
+als 35 Plätzen benötigen auf allen Teilnehmern Firmware ab 0.3.2.
 Der Linux-Editor und die ESP32-C3-Firmware verwenden denselben Rust-Effektcode.
 Das Wartungs-WLAN wird für Aufbau und Updates benötigt. Im Spielbetrieb
 tauschen die Geräte Takt und freigegebene Shows direkt über ESP-NOW aus.
@@ -14,7 +15,7 @@ Flatpak bauen: `sh editor/build-bundle.sh PhosphorPhreak.flatpak` (Rust und
 mit GTK 4, PyGObject, Pycairo und OpenSSL 3: `sh editor/build-engine.sh`,
 dann `/usr/bin/python3 editor/editor.py`.
 
-Mit **Places → Set plan size** Plätze hinzufügen (1 bis 35). Nummerierte
+Mit **Places → Set plan size** Plätze hinzufügen (1 bis 255). Nummerierte
 Plätze im Raumplan verschieben. Für aussortierte Geräte den Platz auswählen
 und **In this show** abwählen; Nummer und Position bleiben erhalten.
 Im Reiter **Timeline** bis zu 32 Abschnitte mit **Solid**, **Fade** oder
@@ -42,7 +43,7 @@ GRBW-Pixeln an GPIO3 aus. Diese Annahmen am ersten Board prüfen.
    dasselbe Image für die ganze Flotte verwenden. Firmware-Binaries enthalten
    die lokalen Zugangsdaten; nicht öffentlich verteilen.
 3. `idf.py -C firmware set-target esp32c3`, dann
-   `idf.py -C firmware -DPROJECT_VER=0.3.1 build`. Den ersten Stand mit
+   `idf.py -C firmware -DPROJECT_VER=0.3.2 build`. Den ersten Stand mit
    `idf.py -C firmware -p /dev/ttyACM0 flash monitor` über USB einrichten.
    Beim Wechsel von ESPHome ist dieser USB-Schritt wegen der eigenen
    Partitionstabelle erforderlich.
@@ -56,7 +57,9 @@ keine IP erhält. Im Einrichtungsmodus pausiert die Show.
 
 Am Rechner mit `fleet.key` zeigt `python3 firmware/setup_password.py <MAC>`
 das individuelle Hotspot-Passwort. Ab 0.3.1 verwenden Hotspot und DHCP-Hostname
-denselben Namen, z. B. `Phosphor-Jade-Nova-2D9588`. Die beiden Wörter
+denselben Namen. Firmware 0.3.2 kombiniert 64 Farbnamen mit 64 Lichtmotiven,
+z. B. `Phosphor-Berry-Bolt-2D9588`. Beim Update von 0.3.1 können sich
+die Wörter ändern; MAC, Zuordnung und Hotspot-Passwort bleiben gleich. Die beiden Wörter
 entsprechen dem Gerätenamen im Editor. Mit dem angezeigten Hotspot verbinden,
 **http://192.168.4.1/** öffnen und Netzname, Passwort sowie den festen
 2,4-GHz-Kanal (1–11) eingeben. Unterstützt wird WPA2-Personal, nicht
@@ -136,8 +139,9 @@ Nachbarn. Ein nur im Editor getesteter Entwurf wird nicht weiterverteilt.
 
 Firmware-Updates im Wartungs-WLAN mit **Test firmware…** zuerst auf einem
 spielenden Stand prüfen. Als Datei `firmware/build/phosphor_phreak.bin`
-wählen (reines App-Image). Für eine neue Version beim Build z. B.
-`-DPROJECT_VER=0.2.1` setzen. Der Editor wartet auf eine neue Boot-ID, den
+wählen (reines App-Image). Beim Update auf 0.3.2 überschreibt
+`idf.py -C firmware -DPROJECT_VER=0.3.2 build` eine im Build-Verzeichnis
+gespeicherte ältere Versionsnummer. Der Editor wartet auf eine neue Boot-ID, den
 erwarteten Firmware-Build und die Rückkehr zur freigegebenen Show.
 Erst dann bestätigt er den neuen OTA-Slot. Bleibt diese Bestätigung aus
 und existiert ein gültiger vorheriger Slot, startet das Gerät nach zwei

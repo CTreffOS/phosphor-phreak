@@ -6,7 +6,7 @@ import re
 import struct
 from pathlib import Path
 
-from plan import decode
+from plan import MAX_PLACES, decode
 
 EFFECTS = ("Solid", "Fade", "Pulse")
 DIRECTIONS = ("Left to right", "Right to left", "Top to bottom", "Bottom to top")
@@ -38,6 +38,8 @@ def image(nodes, cues, revision, preview=False):
         )
     if not places:
         raise ValueError("Include at least one place in the show.")
+    if len(assigned) > MAX_PLACES:
+        raise ValueError(f"Include at most {MAX_PLACES} places in the show.")
     data = (
         bytearray(struct.pack("<4sQBB", b"PP01", revision, len(assigned), len(cues)))
         + places

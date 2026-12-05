@@ -23,11 +23,18 @@ static void sign(const void *p, size_t n, uint8_t out[32]) {
 }
 #define mbedtls_sha256(p, n, h, mode) SHA256(p, n, h)
 static void (*transmit)(const uint8_t *, size_t);
+static void esp_now_send(const uint8_t *mac, const uint8_t *p, size_t n);
+#include "../firmware/main/node.c"
+static int beacons;
 static void esp_now_send(const uint8_t *mac, const uint8_t *p, size_t n) {
+  if (is_beacon((const Packet *)p))
+    beacons++;
   transmit(p, n);
 }
-#include "../firmware/main/node.c"
+int beacon_count(void) { return beacons; }
 static Show flash;
+static Packet inbox[RX_CAPACITY];
+static unsigned head, queued;
 static bool save(const char *k, Show *s) {
   flash = *s;
   return true;
@@ -40,11 +47,19 @@ void init(int id, void (*send)(const uint8_t *, size_t)) {
 void advance(int dt) {
   sim_ms += dt;
   tick(now(), dt);
+  for (int i = 0; i < RX_PER_TICK && queued; i++) {
+    process(&inbox[head]);
+    head = (head + 1) % RX_CAPACITY;
+    queued--;
+  }
 }
 void deliver(const void *bytes) {
   Packet p;
   memcpy(&p, bytes, sizeof(p));
-  process(&p);
+  if (addressed_to_us(&p) && queued < RX_CAPACITY) {
+    inbox[(head + queued) % RX_CAPACITY] = p;
+    queued++;
+  }
 }
 uint64_t active_version(void) { return rev(&live); }
 int running(void) { return playing; }

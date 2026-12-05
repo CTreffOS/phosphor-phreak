@@ -1,4 +1,5 @@
 #include "wifi_setup.h"
+#include "stand_words.h"
 #include "esp_check.h"
 #include "esp_netif.h"
 #include "esp_random.h"
@@ -137,14 +138,14 @@ invalid:
 
 void wifi_device_name(const uint8_t mac[6], char name[32]) {
   // Match editor/stand_name.py: hash the lowercase, unseparated station MAC.
-  static const char *const colors[] = {"Amber","Blue","Coral","Golden","Jade","Lilac","Ruby","Silver"};
-  static const char *const lights[] = {"Beacon","Comet","Ember","Flare","Lantern","Nova","Spark","Star"};
   char id[13];
   uint8_t hash[32];
   snprintf(id,sizeof(id),"%02x%02x%02x%02x%02x%02x",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
   ESP_ERROR_CHECK(mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
                              (const uint8_t *)id,12,hash));
-  snprintf(name,32,"Phosphor-%s-%s-%02X%02X%02X",colors[hash[0]%8],lights[hash[1]%8],
+  snprintf(name,32,"Phosphor-%s-%s-%02X%02X%02X",
+           colors[hash[0] % (sizeof(colors)/sizeof(colors[0]))],
+           lights[hash[1] % (sizeof(lights)/sizeof(lights[0]))],
            mac[3],mac[4],mac[5]);
 }
 

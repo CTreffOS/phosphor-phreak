@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "editor"))
-from stand_name import network_name
+from stand_name import setup_networks
 if __package__:
     from .setup_credentials import load_key, setup_password
 else:
@@ -22,6 +22,9 @@ try:
     key = load_key(args.key)
 except ValueError as error:
     parser.error(str(error))
-print("Network:", network_name(mac))
+current, *previous = setup_networks(mac)
+print("Network:", current)
+for name in previous:
+    print("Firmware 0.3.1 network:", name)
 print("Password:", setup_password(key, mac))
 print("Setup page: http://192.168.4.1/")

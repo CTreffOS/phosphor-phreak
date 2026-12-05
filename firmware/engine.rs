@@ -13,7 +13,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 fn cues(b: &[u8]) -> Option<&[u8]> {
     if b.get(..4)? != b"PP01"
         || b.len() < 14
-        || !(1..=35).contains(&b[12])
+        || b[12] == 0
         || !(1..=32).contains(&b[13])
     {
         return None;

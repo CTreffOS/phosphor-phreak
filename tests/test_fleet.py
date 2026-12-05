@@ -10,7 +10,9 @@ import sys
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "editor"))
 from fleet import Fleet, ota_cipher, presence
@@ -52,16 +54,19 @@ class Playback(unittest.TestCase):
 
     def test_max_fleet_and_timeline_fit_flash_transport(self):
         nodes = []
-        extend(nodes, 35)
+        extend(nodes, 255)
+        self.assertEqual(len({(n["x"], n["y"]) for n in nodes}), 255)
+        with self.assertRaises(ValueError):
+            extend(nodes, 1)
         for n in nodes:
             n["device"] = f"{n['id']:012x}"
-        self.assertEqual(len(image(nodes, [DEFAULT] * 32, 1)), 710)
+        self.assertEqual(len(image(nodes, [DEFAULT] * 32, 1)), 2470)
         nodes[2]["active"] = False
         nodes, cues, reference = document(
             json.dumps({"format": "phosphor-show/1", "nodes": nodes, "cues": [DEFAULT]})
         )
         self.assertEqual(reference, "")
-        self.assertEqual(image(nodes, cues, 2)[12], 34)
+        self.assertEqual(image(nodes, cues, 2)[12], 254)
         nodes[1]["device"] = nodes[0]["device"]
         with self.assertRaisesRegex(ValueError, "unique device"):
             image(nodes, cues, 3)
@@ -162,4 +167,19 @@ class Maintenance(unittest.TestCase):
                 self.client.rollout(
                     bytes(20), [self.mac, "020000000002"], allow, lambda _: None
                 )
+        self.assertFalse(self.received)
+
+    def test_large_release_checks_known_firmware_before_staging(self):
+        nodes = []
+        extend(nodes, 40)
+        for node in nodes:
+            node["device"] = f"{node['id']:012x}"
+        nodes[-1]["device"] = self.mac
+        blob = image(nodes, [DEFAULT], 12)
+        node = self.client.snapshot()[self.mac]
+        for version in ("0.3.1", "unknown"):
+            snapshot = {self.mac: replace(node, version=version)}
+            with patch.object(self.client, "snapshot", return_value=snapshot):
+                with self.assertRaisesRegex(ValueError, "require firmware 0.3.2"):
+                    self.client.rollout(blob, [n["device"] for n in nodes], True, lambda _: None)
         self.assertFalse(self.received)

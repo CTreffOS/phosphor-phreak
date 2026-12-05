@@ -1,16 +1,24 @@
 import json
 
+MAX_PLACES = 255
+
 
 def extend(nodes, count):
     """Allocate stable slots on a room grid without moving existing slots."""
+    if len(nodes) + count > MAX_PLACES:
+        raise ValueError(f"A room plan supports up to {MAX_PLACES} places.")
     for i in range(len(nodes), len(nodes) + count):
         # Successive rows start at the next column to spread small fleets out.
-        row, col = divmod(i, 7)
+        layer, cell = divmod(i, 35)
+        row, col = divmod(cell, 7)
+        subcell_offsets = (0, -1 / 3, 1 / 3)
+        dx = subcell_offsets[layer % 3]
+        dy = subcell_offsets[layer // 3]
         nodes.append(
             {
                 "id": i + 1,
-                "x": (col + 0.5) / 7,
-                "y": ((row + col * 2) % 5 + 0.5) / 5,
+                "x": (col + 0.5 + dx) / 7,
+                "y": ((row + col * 2) % 5 + 0.5 + dy) / 5,
                 "active": True,
             }
         )
@@ -21,8 +29,8 @@ def decode(text):
     if not isinstance(data, dict) or data.get("format") != "fleet-room/1":
         raise ValueError("Unsupported room plan.")
     nodes = data.get("nodes")
-    if not isinstance(nodes, list) or not 1 <= len(nodes) <= 35:
-        raise ValueError("A room plan needs 1 to 35 places.")
+    if not isinstance(nodes, list) or not 1 <= len(nodes) <= MAX_PLACES:
+        raise ValueError(f"A room plan needs 1 to {MAX_PLACES} places.")
     for i, n in enumerate(nodes, 1):
         if (
             not isinstance(n, dict)

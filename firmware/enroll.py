@@ -18,7 +18,7 @@ import uuid
 import warnings
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "editor"))
-from stand_name import network_name
+from stand_name import setup_networks
 if __package__:
     from .setup_credentials import load_key, setup_password
 else:
@@ -61,7 +61,7 @@ def candidates(scan):
         # octet for the AP interface (including ff -> 00 without a carry).
         ap = bytes.fromhex(bssid.replace(":", ""))
         mac = (ap[:-1] + bytes([(ap[-1] - 1) % 256])).hex()
-        if ssid == network_name(mac):
+        if ssid in setup_networks(mac):
             yield Hotspot(mac, bssid, ssid)
 
 

@@ -28,7 +28,11 @@
 #include "provision.h"
 #endif
 
-enum { MAX_SHOW = 710, CHUNK = 150, PORT = 40403 };
+enum { MAX_PLACES = UINT8_MAX, MAX_CUES = 32, SHOW_HEADER = 14,
+       PLACE_BYTES = 8, CUE_BYTES = 13,
+       MAX_SHOW = SHOW_HEADER + PLACE_BYTES * MAX_PLACES + CUE_BYTES * MAX_CUES,
+       CHUNK = 150, RX_CAPACITY = 24, RX_PER_TICK = 12, PORT = 40403 };
+_Static_assert((MAX_SHOW + CHUNK - 1) / CHUNK < 32, "Show must fit chunk bitmap");
 typedef struct {
   uint16_t n;
   uint8_t b[MAX_SHOW];
@@ -55,9 +59,9 @@ typedef struct {
   uint64_t boot, last_serial, challenge;
   int64_t seen, asked;
 } Peer;
-static Peer peers[48];
+static Peer peers[MAX_PLACES];
 static uint32_t seen_bits, duration, phase, next_switch;
-static int64_t leader_until, identify_until, fade_start, trial_until;
+static int64_t leader_until, identify_until, fade_start, trial_until, next_beacon;
 static uint32_t seek_phase;
 static int64_t seek_at;
 static int32_t correction;
@@ -77,7 +81,7 @@ static int64_t now(void) { return esp_timer_get_time() / 1000; }
 #endif
 static uint64_t rev(const Show *s) {
   uint64_t v = 0;
-  if (s->n >= 14)
+  if (s->n >= SHOW_HEADER)
     memcpy(&v, s->b + 4, 8);
   return v;
 }
@@ -120,8 +124,8 @@ static void load(const char *k, Show *s) {
 #endif
 static const uint8_t *position(void) {
   for (int i = 0; i < live.b[12]; i++)
-    if (!memcmp(mac, live.b + 14 + 8 * i, 6))
-      return live.b + 20 + 8 * i;
+    if (!memcmp(mac, live.b + SHOW_HEADER + PLACE_BYTES * i, 6))
+      return live.b + SHOW_HEADER + PLACE_BYTES * i + sizeof(mac);
   return NULL;
 }
 static void activate(void) {
@@ -145,6 +149,7 @@ static bool release_show(Show *s) {
   if (trial)
     playing = false;
   released = *s;
+  next_beacon = 0;
   trial = false;
   if (!playing || !duration)
     activate();
@@ -186,21 +191,37 @@ static void radio(Packet *p) {
   memcpy(p->tag, digest, 16);
   esp_now_send(all, (const uint8_t *)p, sizeof(*p));
 }
+enum { BEACON = 1, LARGE_SHOW_BEACON = 6, LEGACY_PLACES = 35 };
+static bool is_beacon(const Packet *p) {
+  return p->kind == BEACON || p->kind == LARGE_SHOW_BEACON;
+}
+static bool addressed_to_us(const Packet *p) {
+  return is_beacon(p) || !memcmp(p->target, mac, sizeof(mac));
+}
+static bool clock_source(const uint8_t sender[6]) {
+  return memcmp(sender, mac, 6) < 0 &&
+         (now() >= leader_until || memcmp(sender, leader, 6) <= 0);
+}
 #ifdef ESP_PLATFORM
 static void receive(const esp_now_recv_info_t *info, const uint8_t *b, int n) {
-  Packet p;
-  if (n != sizeof(p))
-    return;
-  memcpy(&p, b, n);
-  if (memcmp(p.magic, "PP1", 3) || memcmp(p.mac, info->src_addr, 6))
-    return;
-  xQueueSend(packets, &p, 0);
+  if (n == sizeof(Packet)) {
+    const Packet *p = (const Packet *)b;
+    if (!memcmp(p->magic, "PP1", 3) && !memcmp(p->mac, info->src_addr, 6) &&
+        addressed_to_us(p))
+      xQueueSend(packets, p, 0);
+  }
 }
 #endif
 static void process(Packet *p) {
   uint8_t digest[32];
   sign(p, offsetof(Packet, tag), digest);
-  if (!equal(digest, p->tag, 16) || (p->kind != 1 && memcmp(p->target, mac, 6)))
+  if (!equal(digest, p->tag, 16) || !addressed_to_us(p))
+    return;
+  if (is_beacon(p) && !p->revision && !p->published && p->setting <= setting)
+    return;
+  if (is_beacon(p) && playing && !trial && p->revision == rev(&live) &&
+      p->published <= rev(&released) && p->setting <= setting &&
+      !clock_source(p->mac))
     return;
   if (p->kind == 4 && !memcmp(p->target, mac, 6)) {
     Packet answer = {.kind = 5, .challenge = p->challenge};
@@ -209,7 +230,7 @@ static void process(Packet *p) {
     return;
   }
   Peer *peer = &peers[0];
-  for (int i = 0; i < 48; i++) {
+  for (int i = 0; i < MAX_PLACES; i++) {
     if (!memcmp(peers[i].mac, p->mac, 6)) {
       peer = &peers[i];
       break;
@@ -230,7 +251,9 @@ static void process(Packet *p) {
     return;
   }
   if (peer->boot != p->boot || now() - peer->seen > 10000) {
-    if (!peer->challenge || now() - peer->asked > 1300) {
+    static int64_t next_challenge;
+    if (now() >= next_challenge && (!peer->challenge || now() - peer->asked > 1300)) {
+      next_challenge = now() + 550 + esp_random() % 300;
       esp_fill_random(&peer->challenge, sizeof(peer->challenge));
       peer->asked = now();
       Packet ask = {.kind = 4, .challenge = peer->challenge};
@@ -245,7 +268,7 @@ static void process(Packet *p) {
     return;
   peer->last_serial = p->serial;
   peer->seen = now();
-  if (p->kind == 1) {
+  if (is_beacon(p)) {
     brightness(p->setting, p->level);
     if (trial)
       return;
@@ -274,8 +297,7 @@ static void process(Packet *p) {
       phase = p->phase % duration;
       fade_start = now();
     }
-    if (p->running && playing && memcmp(p->mac, mac, 6) < 0 &&
-        (now() > leader_until || memcmp(p->mac, leader, 6) <= 0)) {
+    if (p->running && playing && clock_source(p->mac)) {
       memcpy(leader, p->mac, 6);
       leader_until = now() + 1900;
       int32_t delta =
@@ -302,7 +324,7 @@ static void process(Packet *p) {
     memcpy(reply.data, released.b + p->offset, n < CHUNK ? n : CHUNK);
     radio(&reply);
   } else if (!memcmp(p->target, mac, 6) && p->kind == 3 && wanted &&
-             p->revision == wanted && p->size >= 14 && p->size <= MAX_SHOW &&
+             p->revision == wanted && p->size >= SHOW_HEADER && p->size <= MAX_SHOW &&
              p->offset < p->size && p->offset % CHUNK == 0) {
     if (transfer.n != p->size) {
       transfer.n = p->size;
@@ -322,7 +344,7 @@ static void process(Packet *p) {
   }
 }
 static void tick(int64_t t, uint32_t dt) {
-  static int64_t beacon, request;
+  static int64_t request;
   if (trial && t >= trial_until)
     resume();
   if (playing && duration) {
@@ -341,8 +363,8 @@ static void tick(int64_t t, uint32_t dt) {
         next_switch -= dt;
     }
   }
-  if (t >= beacon && !trial) {
-    Packet b = {.kind = 1,
+  if (t >= next_beacon && !trial) {
+    Packet b = {.kind = released.b[12] > LEGACY_PLACES ? LARGE_SHOW_BEACON : BEACON,
                 .revision = rev(&live),
                 .published = rev(&released),
                 .phase = phase,
@@ -350,7 +372,13 @@ static void tick(int64_t t, uint32_t dt) {
                 .setting = setting,
                 .running = playing};
     radio(&b);
-    beacon = t + 440 + esp_random() % 100;
+    bool following = playing && t < leader_until;
+    next_beacon = t + 440 + esp_random() % 100;
+    if (following) {
+      unsigned follower_backoff_ms = live.b[12] * 16u;
+      next_beacon += follower_backoff_ms + esp_random() % (follower_backoff_ms + 1);
+    } else if (!live.n)
+      next_beacon += 3000 + esp_random() % 1000;
   }
   if (wanted && t >= request) {
     int i = 0;
@@ -401,7 +429,7 @@ static void render(void *arg) {
     last = t;
     tick(t, dt);
     Packet p;
-    for (int i = 0; i < 12 && xQueueReceive(packets, &p, 0); i++)
+    for (int i = 0; i < RX_PER_TICK && xQueueReceive(packets, &p, 0); i++)
       process(&p);
     leds();
     xSemaphoreGive(mutex);
@@ -615,7 +643,7 @@ void app_main(void) {
   nvs_get_u64(store, "setting", &setting);
   hex(esp_app_get_description()->app_elf_sha256, 32, build_id);
   mutex = xSemaphoreCreateMutex();
-  packets = xQueueCreate(24, sizeof(Packet));
+  packets = xQueueCreate(RX_CAPACITY, sizeof(Packet));
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
   wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
@@ -661,7 +689,7 @@ void app_main(void) {
     activate();
   httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
   cfg.max_uri_handlers = 8;
-  cfg.stack_size = 8192;
+  cfg.stack_size = 8192 + sizeof(Show);
   httpd_handle_t server = NULL;
   ESP_ERROR_CHECK(httpd_start(&server, &cfg));
   const char *paths[] = {"/stage",  "/release", "/identify", "/test",
