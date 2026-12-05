@@ -18,7 +18,7 @@ from plan import extend
 from releases import Releases
 from show import DEFAULT, DIRECTIONS, EFFECTS, image, preview_image
 from simulation import SimulatedFleet
-from stand_name import friendly_name
+from stand_name import stand_label
 
 
 def combo(values):
@@ -319,7 +319,7 @@ class Workbench:
         self.operations.set_visible(False)
         page = self.operations
         self.devices = Gtk.ComboBoxText()
-        self.ids = []
+        self.device_labels = {}
         row = self.line(page, "Stand", self.devices)
         for text, fn in [
             ("Assign to place", self.assign),
@@ -403,7 +403,7 @@ class Workbench:
                 "Practice plan • Assign a virtual stand to each place, then release the show."
             )
         enabled = bool(self.sim)
-        self.ids = []
+        self.device_labels = {}
         self.devices.remove_all()
         self.key_button.set_visible(not enabled)
         self.sim_button.set_label("End simulation" if enabled else "Simulate 3 stands")
@@ -516,7 +516,7 @@ class Workbench:
             )
             self.fleet_heading.set_text("Fleet discovery")
             self.fleet_hint.set_text("Listening for stands on the maintenance WLAN.")
-            self.ids = []
+            self.device_labels = {}
             self.devices.remove_all()
             self.operations.set_visible(False)
             self.status()
@@ -597,11 +597,11 @@ class Workbench:
 
         self.choose("Open OTA application image", upload)
 
-    def stand_label(self, mac):
+    def stand_label(self, mac, version):
         if self.sim and mac in self.sim.stands:
             index = sorted(self.sim.stands).index(mac)
             return f"Stand {chr(65 + index)}"
-        return f"{friendly_name(mac)} ({mac})"
+        return stand_label(mac, version)
 
     def status(self):
         if not self.net:
@@ -614,15 +614,16 @@ class Workbench:
             self.fleet_hint.set_text(
                 "Select a stand to identify it or assign it to a place on the map."
             )
-        if ids != self.ids:
+        labels = {mac: self.stand_label(mac, snapshot[mac].version) for mac in ids}
+        if labels != self.device_labels:
             old = self.devices.get_active_id()
             self.devices.remove_all()
-            for mac in ids:
-                self.devices.append(mac, self.stand_label(mac))
+            for mac, label in labels.items():
+                self.devices.append(mac, label)
             self.devices.set_active(
                 ids.index(old) if old in ids else (0 if ids else -1)
             )
-            self.ids = ids
+            self.device_labels = labels
         rows = list(
             self.releases.readiness(
                 self.room.nodes, self.room.cues, snapshot, time.monotonic()
@@ -634,16 +635,16 @@ class Workbench:
                     i,
                     mac,
                     "Offline"
-                    if mac in self.ids and not self.sim.stands[mac].online
+                    if mac in labels and not self.sim.stands[mac].online
                     else state,
                     version,
                 )
                 for i, mac, state, version in rows
             ]
         ready = sum(state == "Ready" for _, _, state, _ in rows)
-        lines = [
-            f"{i:02}   {self.stand_label(mac) if mac else '------------'}   {state}   {version}"
-            for i, mac, state, version in rows
-        ]
+        lines = []
+        for i, mac, state, version in rows:
+            label = labels.get(mac) or (stand_label(mac, version) if mac else "------------")
+            lines.append(f"{i:02}   {label}   {state}   {version}")
         self.summary.set_text(f"{ready}/{len(rows)} ready\n" + "\n".join(lines))
         return True

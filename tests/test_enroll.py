@@ -3,6 +3,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs
 
 from firmware import enroll
+from stand_name import network_name
 
 
 class Enrollment(unittest.TestCase):
@@ -18,6 +19,16 @@ class Enrollment(unittest.TestCase):
             ("WPA2 802.1X", ssid), ("WPA2", ssid + "0"), ("WPA2", "Show: WLAN"),
             ("WPA2", "Phosphor-Amber-Nova-2D9588")])
         self.assertEqual(list(enroll.candidates(scan)), [self.stand])
+        current = network_name(self.stand.mac)
+        self.assertNotEqual(current, ssid)
+        self.assertEqual(next(enroll.candidates(f"{bssid}:WPA2:{current}")).ssid, current)
+
+    def test_expanded_names_fit_hotspot_and_hostname_buffers(self):
+        from stand_name import COLORS, LIGHTS
+        self.assertEqual(len(set(COLORS)) * len(set(LIGHTS)), 4096)
+        longest = f"{max(COLORS, key=len)} {max(LIGHTS, key=len)}"
+        with patch("stand_name.friendly_name", return_value=longest):
+            self.assertLessEqual(len(network_name("ffffffffffff").encode("ascii")), 31)
 
     @patch.object(enroll.socket, "socket")
     def test_setup_socket_bound_before_connecting(self, factory):

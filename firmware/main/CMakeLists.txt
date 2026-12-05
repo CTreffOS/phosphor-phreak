@@ -9,3 +9,10 @@ add_custom_command(OUTPUT "${engine}" COMMAND rustc --edition=2021 --crate-type=
 add_custom_target(show_engine DEPENDS "${engine}")
 add_dependencies(${COMPONENT_LIB} show_engine)
 target_link_libraries(${COMPONENT_LIB} PUBLIC "${engine}")
+
+set(name_source "${CMAKE_CURRENT_SOURCE_DIR}/../../editor/stand_name.py")
+set(name_header "${CMAKE_CURRENT_BINARY_DIR}/stand_words.h")
+add_custom_command(OUTPUT "${name_header}" COMMAND "${PYTHON}" "${name_source}" "${name_header}"
+    DEPENDS "${name_source}" VERBATIM)
+target_sources(${COMPONENT_LIB} PRIVATE "${name_header}")
+target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

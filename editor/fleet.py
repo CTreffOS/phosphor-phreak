@@ -9,6 +9,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from stand_name import stand_label
 
 
 @dataclass(frozen=True)
@@ -198,6 +199,16 @@ class Fleet:
     def rollout(self, blob, targets, allow_missing, progress):
         rev = blob[4:12]
         snapshot = self.snapshot()
+        if blob[12] > 35:
+            for mac in targets:
+                if mac in snapshot:
+                    version = snapshot[mac].version
+                    parts = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
+                    if not parts or tuple(map(int, parts.groups())) < (0, 3, 2):
+                        raise ValueError(
+                            f"{stand_label(mac, version)} runs firmware {version}. "
+                            "Shows with more than 35 places require firmware 0.3.2 or newer."
+                        )
         reachable = [
             m for m in targets if m in snapshot and self.reachable(snapshot[m])
         ]

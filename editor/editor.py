@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
-from plan import extend
+from plan import MAX_PLACES, extend
 from room_map import RoomMap
 from show import DEFAULT, Renderer, document, preview_image
 from workbench import Workbench
@@ -50,7 +50,7 @@ class Room(Gtk.ApplicationWindow):
         heading.add_css_class("section")
         controls.append(heading)
         controls.append(Gtk.Label(label="Places"))
-        self.size = Gtk.SpinButton.new_with_range(1, 35, 1)
+        self.size = Gtk.SpinButton.new_with_range(1, MAX_PLACES, 1)
         self.size.set_value(1)
         controls.append(self.size)
         self.button(controls, "Set plan size", self.grow)
@@ -94,7 +94,7 @@ class Room(Gtk.ApplicationWindow):
         row = Gtk.Box(spacing=8)
         root.append(row)
         row.append(Gtk.Label(label="Selected place"))
-        self.place = Gtk.SpinButton.new_with_range(1, 35, 1)
+        self.place = Gtk.SpinButton.new_with_range(1, MAX_PLACES, 1)
         self.place.connect("value-changed", self.select)
         row.append(self.place)
         self.active = Gtk.CheckButton(label="In this show")
@@ -121,7 +121,7 @@ class Room(Gtk.ApplicationWindow):
         return button
 
     def sync(self):
-        self.size.set_range(len(self.nodes), 35)
+        self.size.set_range(len(self.nodes), MAX_PLACES)
         self.size.set_value(len(self.nodes))
         self.place.set_range(1, len(self.nodes))
         self.place.set_value(self.selected + 1)
