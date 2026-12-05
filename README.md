@@ -98,9 +98,10 @@ auf dem Zielnetz prüfen.
 ## Show freigeben
 
 Ohne Hardware: **Fleet → Simulate 3 stands** öffnet einen separaten
-Übungsplan. Stand A, B und C jeweils einem Platz zuweisen und **Release show**
-wählen. Die drei Leuchten zeigen die freigegebene Show; **Identify** lässt
-den gewählten Stand blinken. **Take offline** und **Bring online** simulieren
+Übungsplan. Stand A, B und C jeweils einem Platz zuweisen, **Review release…**
+wählen und die Freigabe bestätigen. Die drei Leuchten zeigen die freigegebene
+Show. **Identify** lässt den gewählten Stand blinken. **Take offline** und
+**Bring online** simulieren
 einen Ausfall und Wiedereinstieg. **End simulation** stellt den ursprünglichen
 Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel.
 
@@ -112,18 +113,20 @@ Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel
 2. **Test on device** spielt die aktuelle Timeline ausschließlich auf dem
    ausgewählten Gerät ab. **End test** kehrt zur Freigabe zurück, spätestens
    nach zwei Minuten endet der Test auch ohne Editor.
-3. **Release show** überträgt zuerst das vollständige Paket auf alle
-   erreichbaren vorgesehenen Geräte. Ohne Bestätigung der gespeicherten
-   Fassung erfolgt keine Aktivierung. Bei fehlenden Geräten bewusst
-   **Allow missing devices** wählen. Mehrgeräte-Shows benötigen mindestens
+3. **Review release…** zeigt die Plätze, zugewiesenen Geräte und ihre
+   Erreichbarkeit. Nach der Bestätigung überträgt der Editor das vollständige
+   Paket auf alle erreichbaren vorgesehenen Geräte. Ohne Bestätigung der gespeicherten
+   Fassung erfolgt keine Aktivierung. Fehlende zugewiesene Geräte für diese
+   Freigabe ausdrücklich überspringen. Ändert sich die Gruppe vor der
+   Aktivierung, die Ziele erneut prüfen. Mehrgeräte-Shows benötigen mindestens
    zwei erreichbare Teilnehmer. Eine Einzelgeräte-Show darf alleine starten.
    Bricht die Verbindung während der Aktivierung ab, den tatsächlichen
    Versionsstand prüfen; ein bereits freigegebenes Paket kann sich verbreiten.
-4. „Release secured“ bestätigt die Speicherung, nicht die Lichtausgabe.
-   Erst die einzelnen **Ready**-Meldungen prüfen. Letzter Kontakt, fehlende
-   Zuweisung und ein vom Live-Stand abweichender Entwurf werden separat
-   angezeigt. **Restore previous** gibt die vorherige auf dem Wartungslaptop
-   gespeicherte Fassung unter einer neuen Versionsnummer frei.
+4. Die Übertragungsbestätigungen und die aktuellen Wiedergabemeldungen
+   getrennt prüfen. Änderungen am Entwurf unterbrechen die Wiedergabe nicht.
+   **Restore previous…** gibt die vorherige auf dem Wartungslaptop gespeicherte
+   Fassung mit ihren damaligen Zuweisungen unter einer neuen Versionsnummer
+   frei. Der aktuelle Entwurf bleibt erhalten.
 5. **Apply brightness** sendet die Helligkeit an den gewählten Teilnehmer;
    der Wert wird gespeichert und über Funk weitergegeben. Anschließend dürfen
    Editor und Accesspoint abgeschaltet werden. Die Geräte bleiben auf ihrem
