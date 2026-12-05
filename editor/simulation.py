@@ -69,7 +69,10 @@ class SimulatedFleet:
             for mac, s in self.stands.items():
                 if s.online:
                     s.presence = replace(s.presence, seen=self.clock())
-                result[mac] = s.presence
+                if s.trial and self.clock() < s.trial_until:
+                    result[mac] = replace(s.presence, playing=False)
+                else:
+                    result[mac] = s.presence
             return result
 
     def wait(self, mac, predicate, timeout=8):

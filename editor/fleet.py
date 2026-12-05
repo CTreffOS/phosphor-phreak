@@ -12,6 +12,38 @@ from dataclasses import dataclass
 from stand_name import stand_label
 
 
+class TargetsChanged(ValueError):
+    def __init__(self, approved, current):
+        super().__init__("Reachable stands changed. Review the release targets again.")
+        self.missing = sorted(set(approved) - set(current))
+        self.returned = sorted(set(current) - set(approved))
+
+
+def reachable_targets(targets, snapshot, reachable):
+    return [mac for mac in targets if mac in snapshot and reachable(snapshot[mac])]
+
+
+def validate_targets(targets, current, snapshot, allow_missing):
+    if len(targets) > 35:
+        for mac in targets:
+            if mac in snapshot:
+                version = snapshot[mac].version
+                parts = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
+                if not parts or tuple(map(int, parts.groups())) < (0, 3, 2):
+                    raise ValueError(
+                        f"{stand_label(mac, version)} runs firmware {version}. "
+                        "Shows with more than 35 places require firmware 0.3.2 or newer."
+                    )
+    missing = set(targets) - set(current)
+    if missing and not allow_missing:
+        names = [stand_label(mac, snapshot[mac].version if mac in snapshot else None)
+                 for mac in sorted(missing)]
+        raise ValueError("Not recently seen: " + ", ".join(names))
+    minimum = min(2, len(targets))
+    if len(current) < minimum:
+        raise ValueError(f"Need {minimum} reachable assigned stands.")
+
+
 @dataclass(frozen=True)
 class Node:
     mac: str
@@ -196,44 +228,56 @@ class Fleet:
     def reachable(self, node):
         return time.monotonic() - node.seen < 4
 
-    def rollout(self, blob, targets, allow_missing, progress):
+    def rollout(self, blob, targets, allow_missing, progress, *, approved=None,
+                delivery=None, before_activation=None):
         rev = blob[4:12]
-        snapshot = self.snapshot()
-        if blob[12] > 35:
-            for mac in targets:
-                if mac in snapshot:
-                    version = snapshot[mac].version
-                    parts = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
-                    if not parts or tuple(map(int, parts.groups())) < (0, 3, 2):
-                        raise ValueError(
-                            f"{stand_label(mac, version)} runs firmware {version}. "
-                            "Shows with more than 35 places require firmware 0.3.2 or newer."
-                        )
-        reachable = [
-            m for m in targets if m in snapshot and self.reachable(snapshot[m])
-        ]
-        missing = set(targets) - set(reachable)
-        if missing and not allow_missing:
-            raise ValueError("Not recently seen: " + ", ".join(sorted(missing)))
-        minimum = min(2, len(targets))
-        if len(reachable) < minimum:
-            raise ValueError(f"Need {minimum} reachable assigned device(s).")
-        for i, mac in enumerate(reachable, 1):
-            progress(f"Staging {i}/{len(reachable)}: {mac}")
-            self.command(mac, "/stage", blob)
-            self.wait(mac, lambda n: n.staged == int.from_bytes(rev, "little"))
+        def check_targets():
+            snapshot = self.snapshot()
+            current = reachable_targets(targets, snapshot, self.reachable)
+            if approved is not None and set(current) != set(approved):
+                raise TargetsChanged(approved, current)
+            validate_targets(targets, current, snapshot, allow_missing)
+            return current, snapshot
 
-        # Every reachable participant persisted the complete image before any commit.
+        reachable, snapshot = check_targets()
+        version = int.from_bytes(rev, "little")
+        outcomes = {} if delivery is None else delivery
+        outcomes.update(dict.fromkeys(targets, "Not contacted"))
+        try:
+            for i, mac in enumerate(reachable, 1):
+                progress(f"Staging {i}/{len(reachable)}: {stand_label(mac, snapshot[mac].version)}")
+                outcomes[mac] = "Staging unconfirmed"
+                self.command(mac, "/stage", blob)
+                self.wait(mac, lambda n: n.staged == version)
+                outcomes[mac] = "Staged only"
+        except (ValueError, OSError, http.client.HTTPException):
+            check_targets()
+            raise
+
         def commit(mac):
-            if self.snapshot()[mac].released != int.from_bytes(rev, "little"):
-                self.command(mac, "/release", rev)
+            try:
+                if self.snapshot()[mac].released != version:
+                    self.command(mac, "/release", rev)
+                self.wait(mac, lambda n: n.released == version)
+            except (ValueError, OSError, http.client.HTTPException):
+                return False
+            return True
 
+        check_targets()
         progress(f"Activating release on {len(reachable)} devices…")
+        if before_activation:
+            before_activation(reachable)
+        check_targets()
+        outcomes.update(dict.fromkeys(reachable, "Activation unconfirmed"))
         with ThreadPoolExecutor(max_workers=len(reachable)) as pool:
-            list(pool.map(commit, reachable))
-        for mac in reachable[:minimum]:
-            self.wait(mac, lambda n: n.released == int.from_bytes(rev, "little"))
-        return len(reachable)
+            results = dict(zip(reachable, pool.map(commit, reachable)))
+        if delivery is not None:
+            delivery.update({mac: "Release confirmed" if confirmed else "Activation unconfirmed"
+                             for mac, confirmed in results.items()})
+            delivery.update({mac: "Not contacted" for mac in targets if mac not in results})
+        elif not all(results.values()):
+            raise ValueError("Activation unconfirmed. Check playback reports.")
+        return sum(results.values())
 
 
 def revision(fleet):

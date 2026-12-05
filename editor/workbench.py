@@ -12,7 +12,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "4.0")
-from fleet import Fleet, revision
+from fleet import Fleet, TargetsChanged, reachable_targets, revision, validate_targets
 from gi.repository import Gdk, GLib, Gtk
 from plan import extend
 from releases import Releases
@@ -335,12 +335,12 @@ class Workbench:
         for text, fn in [
             ("Test on device", self.test),
             ("End test", lambda: self.one("/resume")),
-            ("Release show", lambda: self.release(False)),
-            ("Restore previous", lambda: self.release(True)),
         ]:
             self.room.button(row, text, lambda _, f=fn: self.action(f))
-        self.partial = Gtk.CheckButton(label="Allow missing devices")
-        row.append(self.partial)
+        self.room.button(row, "Review release…", lambda _: self.action(lambda: self.release(False)))
+        self.restore = self.room.button(row, "Restore previous…", lambda _: self.action(lambda: self.release(True)))
+        self.restore_hint = Gtk.Label(xalign=0, wrap=True)
+        page.append(self.restore_hint)
         self.level = Gtk.SpinButton.new_with_range(1, 100, 1)
         self.level.set_value(25)
         row = self.line(page, "Brightness %", self.level)
@@ -355,6 +355,10 @@ class Workbench:
             "Roll out firmware…",
             lambda _: self.action(lambda: self.firmware(True)),
         )
+        self.playback_status = Gtk.Label(xalign=0, wrap=True)
+        self.draft_status = Gtk.Label(xalign=0, wrap=True)
+        page.append(self.playback_status)
+        page.append(self.draft_status)
         self.summary = Gtk.Label(xalign=0, wrap=True, selectable=True)
         scroll = Gtk.ScrolledWindow(min_content_height=85)
         scroll.set_child(self.summary)
@@ -373,11 +377,9 @@ class Workbench:
                 self.room.nodes,
                 self.room.selected,
                 self.room.cues,
-                partial,
                 reference,
                 brightness,
             ) = self.before_sim
-            self.partial.set_active(partial)
             self.room.reference.set_text(reference)
             self.level.set_value(brightness)
             self.room.message.set_text("Simulation ended. Your room plan is restored.")
@@ -386,7 +388,6 @@ class Workbench:
                 self.room.nodes,
                 self.room.selected,
                 self.room.cues,
-                self.partial.get_active(),
                 self.room.reference.get_text(),
                 self.level.get_value(),
             )
@@ -394,7 +395,6 @@ class Workbench:
             extend(self.room.nodes, 3)
             self.room.selected = 0
             self.room.cues = copy.deepcopy(self.room.cues)
-            self.partial.set_active(False)
             self.sim_dir = tempfile.TemporaryDirectory()
             self.sim = self.net = SimulatedFleet()
             self.releases = Releases(self.net, Path(self.sim_dir.name))
@@ -477,6 +477,10 @@ class Workbench:
         def worker():
             try:
                 result = fn()
+            except TargetsChanged as error:
+                changes = [f"{self.stand_label(m)} is now missing." for m in error.missing]
+                changes += [f"{self.stand_label(m)} is now reachable." for m in error.returned]
+                self.notify(" ".join([*changes, str(error)]))
             except (ValueError, OSError, http.client.HTTPException) as e:
                 self.notify(f"Operation stopped: {e}")
             else:
@@ -561,18 +565,80 @@ class Workbench:
         if not self.net:
             raise ValueError("Open the fleet key first.")
         p = self.releases.previous() if previous else self.project()
-        partial = self.partial.get_active()
+        title = "Restore previous release" if previous else "Review release"
+        dialog = Gtk.Dialog(title=title, transient_for=self.room, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        confirm = dialog.add_button("Release", Gtk.ResponseType.ACCEPT)
+        area = dialog.get_content_area()
+        scroll = Gtk.ScrolledWindow(min_content_width=390, max_content_height=350,
+                                    propagate_natural_height=True)
+        details = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(details, "set_margin_" + side)(12)
+        scroll.set_child(details)
+        area.append(scroll)
+        included = [place for place in p["nodes"] if place["active"]]
 
-        def done(message):
+        def review():
+            snapshot = self.net.snapshot()
+            assigned = [place.get("device") for place in included]
+            targets = set(reachable_targets(assigned, snapshot, self.net.reachable))
+            lines = []
             if previous:
-                self.room.nodes = copy.deepcopy(p["nodes"])
-                self.room.cues = copy.deepcopy(p["cues"])
-                self.room.selected = 0
-                self.room.sync()
-                self.reset()
-            self.room.message.set_text(message)
+                lines.append("Restore uses the previous assignments and keeps your draft.")
+            for place in included:
+                mac = place.get("device")
+                if not mac:
+                    name, state = "Not assigned", "Assign a stand or exclude this place"
+                else:
+                    name = self.stand_label(mac)
+                    if mac in targets:
+                        state = "Reachable"
+                    else:
+                        state = "Missing"
+                lines.append(f"Place {place['id']:02} · {name}: {state}")
+            try:
+                image(p["nodes"], p["cues"], 1)
+                validate_targets(assigned, targets, snapshot, True)
+            except ValueError as error:
+                lines.append(str(error))
+                confirm.set_sensitive(False)
+            else:
+                confirm.set_sensitive(True)
+                if len(targets) < len(included):
+                    lines.append("Missing stands can receive this release from a peer later.")
+            verb = "Restore" if previous else "Release"
+            confirm.set_label(f"{verb} to {len(targets)} of {len(included)} stands")
+            return targets, lines
 
-        self.run(lambda: self.releases.publish(p, partial, self.notify), done)
+        approved, lines = review()
+        details.set_text("\n".join(lines))
+
+        def respond(_, response):
+            nonlocal approved
+            if response == Gtk.ResponseType.ACCEPT:
+                current, lines = review()
+                if current != approved:
+                    changes = [f"{self.stand_label(m)} is now missing." for m in sorted(approved - current)]
+                    changes += [f"{self.stand_label(m)} is now reachable." for m in sorted(current - approved)]
+                    details.set_text("\n".join(changes + ["Review the updated targets.", ""] + lines))
+                    approved = current
+                    return
+                self.run(lambda: self.releases.publish(p, True, self.notify, approved=current),
+                         self.room.message.set_text)
+            dialog.destroy()
+
+        def refresh_blocked_review():
+            nonlocal approved
+            if not confirm.get_sensitive():
+                approved, lines = review()
+                details.set_text("\n".join(lines))
+            return True
+
+        timer = GLib.timeout_add_seconds(1, refresh_blocked_review)
+        dialog.connect("unmap", lambda *_: GLib.source_remove(timer))
+        dialog.connect("response", respond)
+        dialog.present()
 
     def brightness(self):
         m = self.selected()
@@ -597,7 +663,9 @@ class Workbench:
 
         self.choose("Open OTA application image", upload)
 
-    def stand_label(self, mac, version):
+    def stand_label(self, mac, version=None):
+        if version is None and mac in self.device_labels:
+            return self.device_labels[mac]
         if self.sim and mac in self.sim.stands:
             index = sorted(self.sim.stands).index(mac)
             return f"Stand {chr(65 + index)}"
@@ -608,7 +676,7 @@ class Workbench:
             return True
         snapshot = self.net.snapshot()
         ids = sorted(snapshot)
-        self.operations.set_visible(bool(ids))
+        self.operations.set_visible(bool(ids or self.releases.entries))
         if ids and not self.sim:
             self.fleet_heading.set_text("Fleet control")
             self.fleet_hint.set_text(
@@ -624,27 +692,44 @@ class Workbench:
                 ids.index(old) if old in ids else (0 if ids else -1)
             )
             self.device_labels = labels
-        rows = list(
-            self.releases.readiness(
-                self.room.nodes, self.room.cues, snapshot, time.monotonic()
-            )
-        )
-        if self.sim:
-            rows = [
-                (
-                    i,
-                    mac,
-                    "Offline"
-                    if mac in labels and not self.sim.stands[mac].online
-                    else state,
-                    version,
-                )
-                for i, mac, state, version in rows
-            ]
-        ready = sum(state == "Ready" for _, _, state, _ in rows)
+        rev, known, rows, playing = self.releases.playback(snapshot, time.monotonic())
+        self.restore.set_sensitive(self.releases.can_restore)
+        self.restore_hint.set_text("No previous release saved on this computer.")
+        self.restore_hint.set_visible(not self.restore.get_sensitive())
+        headline = "Playback: no release reported or saved."
+        if rev:
+            if known:
+                headline = f"Playback: {playing} of {len(rows)} stands report playing release {rev}."
+            else:
+                headline = f"Playback: {playing} stands report playing. Total assigned unknown."
+        self.playback_status.set_text(headline)
         lines = []
-        for i, mac, state, version in rows:
-            label = labels.get(mac) or (stand_label(mac, version) if mac else "------------")
-            lines.append(f"{i:02}   {label}   {state}   {version}")
-        self.summary.set_text(f"{ready}/{len(rows)} ready\n" + "\n".join(lines))
+        for place, mac, state, version in rows:
+            prefix = f"Place {place:02} · " if place else ""
+            lines.append(f"{prefix}{self.stand_label(mac)}: {state}   {version}")
+        try:
+            draft = image(self.room.nodes, self.room.cues, rev)
+        except ValueError as error:
+            self.draft_status.set_text(f"Draft: {error}")
+        else:
+            if known:
+                project = known["project"]
+                released_places = [p["id"] for p in project["nodes"] if p["active"]]
+                draft_places = [p["id"] for p in self.room.nodes if p["active"]]
+                matches = (released_places == draft_places and
+                           draft == image(project["nodes"], project["cues"], rev))
+                self.draft_status.set_text("Draft matches release." if matches else "Draft has unreleased changes.")
+            else:
+                self.draft_status.set_text("Draft: review assignments before release.")
+        if not known or not rev or known["project"]["nodes"] != self.room.nodes:
+            for place in self.room.nodes:
+                if place["active"]:
+                    mac = place.get("device")
+                    name = self.stand_label(mac) if mac else "Not assigned"
+                    lines.append(f"Draft place {place['id']:02}: {name}")
+        last = self.releases.last_delivery
+        if last and last.get("delivery"):
+            lines.append(f"Delivery of release {last['revision']}:")
+            lines.extend(f"{self.stand_label(mac)}: {state}" for mac, state in last["delivery"].items())
+        self.summary.set_text("\n".join(lines))
         return True
