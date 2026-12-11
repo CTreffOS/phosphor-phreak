@@ -67,6 +67,8 @@ static int64_t seek_at;
 static int32_t correction;
 static uint8_t level = 25;
 static bool playing, switching, trial, incompatible;
+static bool solo_clock;
+static int64_t solo_start_at;
 static atomic_bool online, scanning, connecting;
 static atomic_bool pending_firmware;
 static char token[33], boot_id[17], build_id[65], live_hash[65] = "-";
@@ -142,6 +144,9 @@ static void activate(void) {
   correction = 0;
   if (live.b[12] == 1 && position())
     playing = true;
+  solo_start_at = !playing && position() ? now() + 2000 : 0;
+  if (!playing || live.b[12] == 1)
+    solo_clock = false;
 }
 static bool release_show(Show *s) {
   if (rev(s) <= rev(&released) || !save("released", s))
@@ -219,7 +224,7 @@ static void process(Packet *p) {
     return;
   if (is_beacon(p) && !p->revision && !p->published && p->setting <= setting)
     return;
-  if (is_beacon(p) && playing && !trial && p->revision == rev(&live) &&
+  if (is_beacon(p) && playing && !solo_clock && !trial && p->revision == rev(&live) &&
       p->published <= rev(&released) && p->setting <= setting &&
       !clock_source(p->mac))
     return;
@@ -292,9 +297,11 @@ static void process(Packet *p) {
     if (!live.n || rev(&live) != p->revision || trial ||
         (!playing && wanted > rev(&live)))
       return;
-    if (!playing && (p->running || memcmp(mac, p->mac, 6) < 0)) {
+    if ((!playing || solo_clock) && (p->running || memcmp(mac, p->mac, 6) < 0)) {
+      if (!solo_clock || p->running)
+        phase = p->phase % duration;
+      solo_clock = false;
       playing = true;
-      phase = p->phase % duration;
       fade_start = now();
     }
     if (p->running && playing && clock_source(p->mac)) {
@@ -347,6 +354,10 @@ static void tick(int64_t t, uint32_t dt) {
   static int64_t request;
   if (trial && t >= trial_until)
     resume();
+  if (!playing && !trial && live.n && solo_start_at && t >= solo_start_at) {
+    playing = solo_clock = true;
+    fade_start = t;
+  }
   if (playing && duration) {
     int step = correction > 0 ? 1 : correction < 0 ? -1 : 0;
     correction -= step;
@@ -370,7 +381,7 @@ static void tick(int64_t t, uint32_t dt) {
                 .phase = phase,
                 .level = level,
                 .setting = setting,
-                .running = playing};
+                .running = playing && !solo_clock};
     radio(&b);
     bool following = playing && t < leader_until;
     next_beacon = t + 440 + esp_random() % 100;

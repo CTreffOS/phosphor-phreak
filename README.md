@@ -43,7 +43,7 @@ GRBW-Pixeln an GPIO3 aus. Diese Annahmen am ersten Board prüfen.
    dasselbe Image für die ganze Flotte verwenden. Firmware-Binaries enthalten
    die lokalen Zugangsdaten; nicht öffentlich verteilen.
 3. `idf.py -C firmware set-target esp32c3`, dann
-   `idf.py -C firmware -DPROJECT_VER=0.3.2 build`. Den ersten Stand mit
+   `idf.py -C firmware -DPROJECT_VER=0.3.3 build`. Den ersten Stand mit
    `idf.py -C firmware -p /dev/ttyACM0 flash monitor` über USB einrichten.
    Beim Wechsel von ESPHome ist dieser USB-Schritt wegen der eigenen
    Partitionstabelle erforderlich.
@@ -133,8 +133,11 @@ Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel
    festgelegten Funkkanal. Direktkontakt im Raum ist Voraussetzung; es gibt
    keine garantierte Funkreichweite oder feste Echtzeitgrenze.
 
-Bei einem Kaltstart ohne bestätigten Takt wandert ein schwacher Weißpunkt
-über den Streifen. Laufende Geräte spielen bei Funklücken lokal weiter.
+Ab Firmware 0.3.3 wartet ein zugewiesener Stand beim Kaltstart mit gespeicherter
+Mehrgeräte-Show bis zu zwei Sekunden auf seine Gruppe. Ohne Funkkontakt
+startet er die Show am Anfang. Sobald er einen spielenden Nachbarn mit
+derselben Show hört, übernimmt er dessen Zeitposition. Laufende Geräte
+spielen bei Funklücken lokal weiter.
 Nachzügler beziehen eine neuere freigegebene Fassung stückweise von ihren
 Nachbarn. Ein nur im Editor getesteter Entwurf wird nicht weiterverteilt.
 
@@ -142,8 +145,8 @@ Nachbarn. Ein nur im Editor getesteter Entwurf wird nicht weiterverteilt.
 
 Firmware-Updates im Wartungs-WLAN mit **Test firmware…** zuerst auf einem
 spielenden Stand prüfen. Als Datei `firmware/build/phosphor_phreak.bin`
-wählen (reines App-Image). Beim Update auf 0.3.2 überschreibt
-`idf.py -C firmware -DPROJECT_VER=0.3.2 build` eine im Build-Verzeichnis
+wählen (reines App-Image). Beim Update auf 0.3.3 überschreibt
+`idf.py -C firmware -DPROJECT_VER=0.3.3 build` eine im Build-Verzeichnis
 gespeicherte ältere Versionsnummer. Der Editor wartet auf eine neue Boot-ID, den
 erwarteten Firmware-Build und die Rückkehr zur freigegebenen Show.
 Erst dann bestätigt er den neuen OTA-Slot. Bleibt diese Bestätigung aus
