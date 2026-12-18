@@ -37,11 +37,11 @@ A spec for venue mode, ready for implementation, in two stages.
 - [Stand states](issues/06-stand-states.md): stand number at power-on while joining; up to 30 s of offline animation waiting for sync, then play unsynced and step in later. Keep playing through any outage with no hint; status pixel (lilac no Wi-Fi, amber no Manager, red refused) only in the offline animation. Releases switch at their **start time**. The offline animation ignores brightness. BOOT hotspot stays, for one stored **test network** (40C3 preferred). Group wait, standalone start, leader/follower, test mode and staging go.
 - [Testing before and at the event](issues/09-pre-event-testing.md): no 802.1X or IPv6-only bench (accepted risk, proven on site). A travel router with venue-legal settings carries the test network for release, clock-spread, outage and soak tests at home and is the on-site fallback (LTE uplink, or joining 40C3). Stands fall back to it after 60 s without an address on 40C3. Manager readiness checklist first; one stand over USB first on site.
 - [Manager web app design](issues/07-manager-web-app-design.md): vanilla JS modules and canvas with no build step; `engine.rs` compiled to wasm in a two-stage Docker build; the server encodes previews with `show.image`. Four tabs: Room (plan, place names, assignment, Identify, Draft/Live), Timeline, Stands (live status, phone-friendly), Release (review, start-time countdown, history). Autosave with a version check; JSON plus a custom header against CSRF; no forget stand.
+- [Per-stand USB provisioning script](issues/08-usb-provisioning-script.md): rewritten `provision.py` reads the MAC with esptool, gets number + key from `POST /api/provision`, flashes the one build and a raw 4 KB `identity` partition at 0x11000 (NVS untouched). `--number`/`--replace`/`--loop`. Fleet key generated once on the VPS and backed up with the database; `provision.h`, `setup_*.py` and the laptop's `fleet.key` go.
 
 ## Not yet specified
 
-- **Stage 2:** firmware updates through the server (test on one playing stand, roll back if unconfirmed, roll out one by one), Test on device, Restore previous, brightness.
-- **Retiring the GTK app, `enroll.py` and hotspot enrollment**, and rewriting README and AGENTS.md verification steps for the new flow.
+_Empty: every remaining question is a ticket._
 
 ## Out of scope
 
