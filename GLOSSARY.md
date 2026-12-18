@@ -33,6 +33,10 @@ its peers.
 The moment a **release** begins playing. It is the same for every **stand**; a **stand** that receives the **release** later joins at the matching position.
 _Avoid_: go-live, switch time
 
+**Test network**:
+A Wi-Fi network stored on a **stand** for use away from the venue, such as testing at home. A **stand** prefers the venue network whenever it can see it.
+_Avoid_: setup network, fallback Wi-Fi
+
 **Manager**:
 The web app where operators prepare **drafts**, assign **stands** to **places**, and approve **releases**.
 _Avoid_: editor, app, server UI

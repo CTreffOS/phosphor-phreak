@@ -23,7 +23,7 @@ A spec for venue mode, ready for implementation, in two stages.
   - Devices may not be able to reach each other on the network; plan as if they can't.
 - **Hardware:** ESP32-C3 (2.4 GHz only), ESP-IDF 5.5.6, 4 MB flash, 12× SK6812 GRBW on GPIO3.
 - **Hosting:** an existing VPS behind an existing Traefik, Docker network `proxy-net`, host `manager.phosphor-phreak.de`. One operator, shared password.
-- **Hotspot:** allowed only while **BOOT** is held, follows the venue's access-point rules everywhere, and shuts down after 10 minutes.
+- **Hotspot:** opened only by the BOOT gesture, stores one **test network**, follows the venue's access-point rules everywhere, and shuts down after 10 minutes.
 - **ADRs:** [0001: Stands keep in step by clock, not by talking to each other](../../docs/adr/0001-stands-keep-in-step-by-clock.md), [0002: The Manager is the authority; stands hold only their own key](../../docs/adr/0002-manager-is-the-authority-stands-hold-own-key.md)
 
 ## Decisions so far
@@ -34,10 +34,10 @@ A spec for venue mode, ready for implementation, in two stages.
 - [Manager server design](issues/03-manager-server-design.md): Python + Starlette reusing `editor/` modules, SQLite on a volume (one draft, all releases kept), built on the VPS behind Traefik basicauth (except stand paths), Let's Encrypt RSA cert chaining to ISRG Root X1, a fresh fleet key as a Docker secret. Stands get **stand numbers** at per-stand USB provisioning, with the Manager as the authority; places get Manager-only **place names**.
 - [Offline animation look](issues/04-offline-animation-look.md): rainbow breathing (8 s per breath between 3 % and 18 %, never dark, next of 12 hues each breath) as a built-in 24-cue PP01 show through `pp_color`, independent per stand; one blinking status pixel (pixel 12) hints the situation. Stand number at boot fills in from pixel 1 (ones), green 1, dim white 0, 6 bits for < 50 stands. Identify = blink, number, blink, number.
 - [Stand ↔ Manager protocol](issues/05-stand-manager-protocol.md): HTTPS short polling every 5 s (JSON, kept-alive, `/stand/v1/`), stands embed ISRG Root X1 + YR. Per-stand keys derived from the fleet key and handed out at provisioning sign each poll. The release goes inline (PP01 unchanged) with a Manager-set **start time** at a loop boundary; the Manager names the revision (ADR 0002). The firmware's HTTP server, UDP status and fleet key go.
+- [Stand states](issues/06-stand-states.md): stand number at power-on while joining; up to 30 s of offline animation waiting for sync, then play unsynced and step in later. Keep playing through any outage with no hint; status pixel (lilac no Wi-Fi, amber no Manager, red refused) only in the offline animation. Releases switch at their **start time**. The offline animation ignores brightness. BOOT hotspot stays, for one stored **test network** (40C3 preferred). Group wait, standalone start, leader/follower, test mode and staging go.
 
 ## Not yet specified
 
-- **Testing 802.1X and IPv6-mostly before the event:** the real 40C3 network only exists at the event. Do we need a local stand-in (hostapd + FreeRADIUS with TTLS/PAP, an IPv6-only network with NAT64), and what must it prove? On-site checks already known: which channels 40C3 uses on 2.4 GHz, whether `outboundonly` offers IPv4, how the router advertises IPv6, whether RADIUS sends the intermediate certificate, heap headroom while a show runs, round-trip times to the Manager, each stand's crystal error, and the spread between stands filmed at 240 fps. Also: `manager.phosphor-phreak.de` needs DNS records (AAAA at minimum).
 - **Moving existing projects and releases** from the GTK app's files into the **Manager**. Existing projects have no place names, and the colour-word stand names go away.
 - **Stage 2:** firmware updates through the server (test on one playing stand, roll back if unconfirmed, roll out one by one), Test on device, Restore previous, brightness.
 - **Retiring the GTK app, `enroll.py` and hotspot enrollment**, and rewriting README and AGENTS.md verification steps for the new flow.
