@@ -5,8 +5,10 @@
 Phosphor Phreak unterstützt Raumpläne für 1 bis 255 Aufsteller. Shows mit mehr
 als 35 Plätzen benötigen auf allen Teilnehmern Firmware ab 0.3.2.
 Der Linux-Editor und die ESP32-C3-Firmware verwenden denselben Rust-Effektcode.
-Das Wartungs-WLAN wird für Aufbau und Updates benötigt. Im Spielbetrieb
-tauschen die Geräte Takt und freigegebene Shows direkt über ESP-NOW aus.
+Das Wartungs-WLAN wird für Aufbau und Updates benötigt. Die Geräte tauschen
+untereinander nichts mehr aus (kein ESP-NOW, siehe ADR 0001): Bis der Manager
+Zeit und Startzeit liefert, spielt jeder Stand eine Freigabe ab Empfang auf
+seiner eigenen Uhr. Mehrere Stände laufen daher vorerst nicht im Gleichtakt.
 
 Flatpak bauen: `sh editor/build-bundle.sh PhosphorPhreak.flatpak` (Rust und
 `org.gnome.Platform//51` erforderlich). Auf dem Wartungslaptop:
@@ -128,18 +130,12 @@ Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel
    Fassung mit ihren damaligen Zuweisungen unter einer neuen Versionsnummer
    frei. Der aktuelle Entwurf bleibt erhalten.
 5. **Apply brightness** sendet die Helligkeit an den gewählten Teilnehmer;
-   der Wert wird gespeichert und über Funk weitergegeben. Anschließend dürfen
-   Editor und Accesspoint abgeschaltet werden. Die Geräte bleiben auf ihrem
-   festgelegten Funkkanal. Direktkontakt im Raum ist Voraussetzung; es gibt
-   keine garantierte Funkreichweite oder feste Echtzeitgrenze.
+   der Wert wird auf diesem Gerät gespeichert. Anschließend dürfen
+   Editor und Accesspoint abgeschaltet werden.
 
-Ab Firmware 0.3.3 wartet ein zugewiesener Stand beim Kaltstart mit gespeicherter
-Mehrgeräte-Show bis zu zwei Sekunden auf seine Gruppe. Ohne Funkkontakt
-startet er die Show am Anfang. Sobald er einen spielenden Nachbarn mit
-derselben Show hört, übernimmt er dessen Zeitposition. Laufende Geräte
-spielen bei Funklücken lokal weiter.
-Nachzügler beziehen eine neuere freigegebene Fassung stückweise von ihren
-Nachbarn. Ein nur im Editor getesteter Entwurf wird nicht weiterverteilt.
+Ein Stand mit gespeicherter Show startet sie beim Kaltstart am Anfang und
+spielt bei Funklücken lokal weiter. Jeder Stand erhält eine Freigabe nur
+direkt vom Editor.
 
 ## Firmware-OTA und Abnahme
 
@@ -159,12 +155,11 @@ der Rückweg für einen nicht mehr per WLAN erreichbaren Stand.
 Abnahme mit drei Geräten: alle vier Farbkanäle einzeln prüfen. Den lila
 Puls auf A-B-C spielen, C nach links versetzen und den neuen Raumplan
 freigeben. Bei ausgeschaltetem Laptop und Accesspoint muss die Reihenfolge
-C-A-B erhalten bleiben. Taktgeber ausschalten, einen Nachzügler einschalten,
-die Gruppe neu starten und das Firmware-OTA einmal real durchführen. Beim
+C-A-B erhalten bleiben. Das Firmware-OTA einmal real durchführen. Beim
 Veranstaltungsaufbau auch einen harten Farbwechsel am entferntesten Platz
 prüfen. Softwaretests ersetzen diesen Funk- und Hardwaretest nicht.
 
-Lokale Tests (C-Compiler und OpenSSL-Entwicklungsdateien erforderlich):
+Lokale Tests (C-Compiler erforderlich):
 `sh editor/build-engine.sh && python3 -m unittest discover -s tests -v`.
 
 ## ESPHome als Hardware-Referenz

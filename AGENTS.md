@@ -22,6 +22,10 @@ sh editor/build-engine.sh
 python3 -m unittest discover -s tests
 ```
 
+The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
+`tests/test_stand.py` compiles it with the native engine (`tests/stand_harness.py`)
+and drives it through `stand.h`. `node.c` is only the ESP-IDF shell.
+
 For editor changes, exercise the affected controls in the GTK app.
 **Fleet → Simulate 3 stands** tests assignment and show release without hardware.
 

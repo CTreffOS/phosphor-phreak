@@ -6,10 +6,25 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Implementation Decisions:
 
 **Blocked by:** 01 (Toolchains and a green baseline).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The core has a small public interface (events in, frame and poll fields out) and no ESP-IDF includes; the firmware shell forwards events into it
-- [ ] ESP-NOW, beacons, leader/follower clock, the 2 s group wait and standalone start removed
-- [ ] The old ESP-NOW simulation and its test deleted; a new host harness compiles the core as a shared library (linking the native engine) and loads it with ctypes
-- [ ] Host test: a stored release with a start time renders the frame the engine gives for (t − start) mod length
-- [ ] Full test suite passes; firmware builds with `idf.py build` (if ESP-IDF is available, see 01)
+- [x] The core has a small public interface (events in, frame and poll fields out) and no ESP-IDF includes; the firmware shell forwards events into it
+- [x] ESP-NOW, beacons, leader/follower clock, the 2 s group wait and standalone start removed
+- [x] The old ESP-NOW simulation and its test deleted; a new host harness compiles the core as a shared library (linking the native engine) and loads it with ctypes
+- [x] Host test: a stored release with a start time renders the frame the engine gives for (t − start) mod length
+- [x] Full test suite passes; firmware builds with `idf.py build` (if ESP-IDF is available, see 01)
+
+## Comments
+
+**2026-12-19, implementation notes.**
+
+- **Core:** `firmware/main/stand.{h,c}`. It holds its state in an explicit `Stand` struct, so several cores can run in one process (for ticket 11's multi-stand test), and it has no ESP-IDF includes. Events go in through `stand_release` (PP01 plus start time in Manager µs), `stand_time_sample` (t1–t4), `stand_identify` and `stand_set_level`. What comes out is `stand_frame` (12 GRBW pixels for any local µs), `stand_poll_fields` and `stand_manager_time`. Later tickets add the poll outcome and network-state events when they give them behaviour (13, 14). I left them out here rather than add no-op calls.
+- **Clock for now:** the latest time sample sets the offset (`((t2−t1)+(t3−t4))/2`). Ticket 11 replaces this with the filter and frequency fit.
+- **Host harness:** `tests/stand_harness.py` compiles `stand.c` with `-Wall -Wextra -Werror`, links `editor/libphosphor.so` and loads the result with ctypes. OpenSSL is no longer needed. The test is `tests/test_stand.py`.
+- **Interim shell behaviour until tickets 14 and 15:**
+  - The HTTP endpoints, the UDP status line, staging, test mode and the automatic hotspot are still in place. Ticket 14 removes them.
+  - With no Manager yet, `node.c` hands every release to the core with start time = "now" on the stand's clock. Each stand therefore plays from receipt and stands are not in step with each other until the Manager supplies time.
+  - Moved unchanged into the core and to be replaced by ticket 13: the walking dim-white pixel (no release here), the 3 s Identify blink and the 300 ms fade-in.
+  - The status line's `incompatible` field is always 0. It came from ESP-NOW transfers.
+- **README:** I only corrected the statements this change makes false (ESP-NOW sync, the cold-start group wait, peer distribution, brightness passed on by radio, the group steps in the acceptance test). The full rewrite stays with the GTK retirement work.
+- Firmware builds with `idf.py -C firmware build` with no warnings.
