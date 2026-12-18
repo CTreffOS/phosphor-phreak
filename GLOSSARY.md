@@ -29,6 +29,10 @@ A version of the show approved for playback, with its own cue sequence and
 assignments for the included **places**. A **stand** may receive it later than
 its peers.
 
+**Start time**:
+The moment a **release** begins playing. It is the same for every **stand**; a **stand** that receives the **release** later joins at the matching position.
+_Avoid_: go-live, switch time
+
 **Manager**:
 The web app where operators prepare **drafts**, assign **stands** to **places**, and approve **releases**.
 _Avoid_: editor, app, server UI
