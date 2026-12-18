@@ -30,3 +30,17 @@ The ESPHome configuration is a separate hardware reference. Keep show releases
 independent of firmware updates, and verify a firmware image on one playing
 stand before fleet rollout. Keep fleet keys, Wi-Fi credentials, and provisioned
 firmware binaries out of Git.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), recorded as a `Status:` line in each issue file. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain.md`.
