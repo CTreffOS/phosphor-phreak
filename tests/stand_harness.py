@@ -36,7 +36,11 @@ def library():
         lib.stand_init.argtypes = [c.c_void_p, c.c_char_p]
         lib.stand_release.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_int64, c.c_int64]
         lib.stand_release.restype = c.c_bool
+        lib.stand_stop.argtypes = [c.c_void_p]
         lib.stand_time_sample.argtypes = [c.c_void_p] + [c.c_int64] * 4
+        lib.stand_manager_time.argtypes = [c.c_void_p, c.c_int64]
+        lib.stand_manager_time.restype = c.c_int64
+        lib.stand_identify.argtypes = [c.c_void_p, c.c_int64]
         lib.stand_set_level.argtypes = [c.c_void_p, c.c_uint8]
         lib.stand_frame.argtypes = [c.c_void_p, c.c_int64, c.c_char_p]
         lib.stand_poll_fields.argtypes = [c.c_void_p, c.POINTER(PollFields)]
@@ -46,7 +50,6 @@ def library():
 
 class PollFields(c.Structure):
     _fields_ = [
-        ("stored_revision", c.c_uint64),
         ("playing", c.c_uint64),
         ("clock_offset", c.c_int64),
         ("clock_rtt", c.c_int64),
@@ -64,8 +67,17 @@ class Stand:
     def release(self, pp01, start_time, local):
         return self.lib.stand_release(self.state, pp01, len(pp01), start_time, local)
 
+    def stop(self):
+        self.lib.stand_stop(self.state)
+
     def time_sample(self, t1, t2, t3, t4):
         self.lib.stand_time_sample(self.state, t1, t2, t3, t4)
+
+    def manager_time(self, local):
+        return self.lib.stand_manager_time(self.state, local)
+
+    def identify(self, local):
+        self.lib.stand_identify(self.state, local)
 
     def level(self, percent):
         self.lib.stand_set_level(self.state, percent)

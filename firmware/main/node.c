@@ -23,6 +23,7 @@
 #include "mbedtls/md.h"
 #include "mbedtls/sha256.h"
 #include "nvs_flash.h"
+#include "engine.h"
 #include "provision.h"
 #include "stand.h"
 #include "wifi_setup.h"
@@ -32,11 +33,10 @@ typedef struct {
   uint16_t n;
   uint8_t b[STAND_MAX_SHOW];
 } Show;
-extern uint32_t pp_length(const uint8_t *, size_t);
 static Stand stand;
 static Show released, stage;
 static uint8_t mac[6];
-static uint64_t setting;
+static uint64_t setting, live_revision;
 static int64_t trial_until;
 static uint8_t level = 25;
 static bool trial;
@@ -48,8 +48,8 @@ static network_settings_t network = {.ssid=AP_SSID,.password=AP_PASS,.channel=CH
 static SemaphoreHandle_t mutex;
 static rmt_channel_handle_t channel;
 static rmt_encoder_handle_t encoder;
-static int64_t local(void) { return esp_timer_get_time(); }
-static int64_t now(void) { return local() / 1000; }
+static int64_t now_us(void) { return esp_timer_get_time(); }
+static int64_t now_ms(void) { return now_us() / 1000; }
 static uint64_t rev(const Show *s) {
   uint64_t v = 0;
   if (s->n >= 12)
@@ -86,13 +86,15 @@ static void load(const char *k, Show *s) {
     s->n = n;
 }
 /* Until the Manager sends start times, a show starts now on the stand's clock. */
-static void play(const Show *s) {
-  if (!stand_release(&stand, s->b, s->n, stand_manager_time(&stand, local()),
-                     local()))
-    return;
+static bool play(const Show *s) {
+  int64_t t = now_us();
+  if (!stand_release(&stand, s->b, s->n, stand_manager_time(&stand, t), t))
+    return false;
+  live_revision = rev(s);
   uint8_t h[32];
   mbedtls_sha256(s->b, s->n, h, 0);
   hex(h, 32, live_hash);
+  return true;
 }
 static bool release_show(Show *s) {
   if (rev(s) <= rev(&released) || !save("released", s))
@@ -107,8 +109,8 @@ static void resume(void) {
   if (released.n)
     play(&released);
   else {
-    stand_init(&stand, mac);
-    stand_set_level(&stand, level);
+    stand_stop(&stand);
+    live_revision = 0;
     strcpy(live_hash, "-");
   }
 }
@@ -127,20 +129,17 @@ static bool playing(void) {
   stand_poll_fields(&stand, &f);
   return f.playing && !trial;
 }
-static void leds(void) {
-  static uint8_t pixels[STAND_PIXELS * 4];
-  stand_frame(&stand, local(), pixels);
-  rmt_transmit_config_t cfg = {0};
-  if (rmt_transmit(channel, encoder, pixels, sizeof(pixels), &cfg) == ESP_OK)
-    rmt_tx_wait_all_done(channel, 20);
-}
 static void render(void *arg) {
+  static uint8_t pixels[STAND_PIXELS * 4];
   for (;;) {
     xSemaphoreTake(mutex, portMAX_DELAY);
-    if (trial && now() >= trial_until)
+    if (trial && now_ms() >= trial_until)
       resume();
-    leds();
+    stand_frame(&stand, now_us(), pixels);
     xSemaphoreGive(mutex);
+    rmt_transmit_config_t cfg = {0};
+    if (rmt_transmit(channel, encoder, pixels, sizeof(pixels), &cfg) == ESP_OK)
+      rmt_tx_wait_all_done(channel, 20);
     vTaskDelay(pdMS_TO_TICKS(25));
   }
 }
@@ -179,7 +178,7 @@ static void announce(void *arg) {
   unsigned held=0;
   bool joined=false;
   for (;;) {
-    if (pending_firmware && now() > 120000)
+    if (pending_firmware && now_ms() > 120000)
       esp_ota_mark_app_invalid_rollback_and_reboot();
     bool pressed=gpio_get_level(GPIO_NUM_9)==0;
     bool setup_gesture=!pressed && held>=4;
@@ -191,26 +190,24 @@ static void announce(void *arg) {
     xSemaphoreTake(mutex,portMAX_DELAY);
     bool unassigned=!released.n && !trial;
     xSemaphoreGive(mutex);
-    if (!pending_firmware && !pressed && (setup_gesture || (!joined && now()>45000 &&
+    if (!pending_firmware && !pressed && (setup_gesture || (!joined && now_ms()>45000 &&
         (wifi_setup_testing() || unassigned))))
       wifi_setup_request(store);
-    if (!online && !connecting && !scanning && now() > scan) {
+    if (!online && !connecting && !scanning && now_ms() > scan) {
       wifi_scan_config_t cfg = {.ssid = (uint8_t *)network.ssid, .channel = network.channel};
       scanning = esp_wifi_scan_start(&cfg, false) == ESP_OK;
-      scan = now() + 10000;
+      scan = now_ms() + 10000;
     }
     if (online) {
       char id[13], msg[512], tag[65];
       uint8_t h[32];
       hex(mac, 6, id);
       xSemaphoreTake(mutex, portMAX_DELAY);
-      StandPollFields f;
-      stand_poll_fields(&stand, &f);
       int n = snprintf(msg, sizeof(msg),
                        "PP1 %s %s %" PRIu64 " %" PRIu64 " %" PRIu64
                        " %d %u %s %" PRIu64 " 0 %s %s %s",
                        id, esp_app_get_description()->version,
-                       f.stored_revision, rev(&released), rev(&stage),
+                       live_revision, rev(&released), rev(&stage),
                        playing(), level, token, setting, boot_id, build_id,
                        live_hash);
       xSemaphoreGive(mutex);
@@ -304,13 +301,13 @@ static esp_err_t command(httpd_req_t *r) {
     ok = body.n == 8 && !memcmp(stage.b + 4, body.b, 8) &&
          (rev(&released) == rev(&stage) || release_show(&stage));
   } else if (!strcmp(r->uri, "/identify"))
-    stand_identify(&stand, local());
+    stand_identify(&stand, now_us());
   else if (!strcmp(r->uri, "/test")) {
     ok = body.n == 8 && stage.n && !memcmp(stage.b + 4, body.b, 8);
+    ok = ok && play(&stage);
     if (ok) {
-      play(&stage);
       trial = true;
-      trial_until = now() + TRIAL_MS;
+      trial_until = now_ms() + TRIAL_MS;
     }
   } else if (!strcmp(r->uri, "/resume")) {
     resume();

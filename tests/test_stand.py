@@ -52,6 +52,13 @@ class StoredRelease(unittest.TestCase):
         frame = self.stand.frame(self.manager_to_local(START + 121 * SECOND))
         self.assertEqual(frame, [(0, 0xFF, 0, 0x40)] * 12)
 
+    def test_stopping_the_release_keeps_the_clock(self):
+        later = self.manager_to_local(START + 100 * SECOND)
+        self.stand.stop()
+        self.assertEqual(self.stand.frame(later), Stand(MAC).frame(later))
+        self.assertEqual(self.stand.poll_fields().playing, 0)
+        self.assertEqual(self.stand.poll_fields().clock_offset, START + 90 * SECOND)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,3 +28,20 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Implementation Decisions:
   - The status line's `incompatible` field is always 0. It came from ESP-NOW transfers.
 - **README:** I only corrected the statements this change makes false (ESP-NOW sync, the cold-start group wait, peer distribution, brightness passed on by radio, the group steps in the acceptance test). The full rewrite stays with the GTK retirement work.
 - Firmware builds with `idf.py -C firmware build` with no warnings.
+
+**2026-12-19, after review.**
+
+- **Fixed:**
+  - Added `stand_stop` (drop the release, keep the clock), so ending test mode no longer re-initialises the core.
+  - Test mode only starts if the core accepts the staged show.
+  - The core's poll fields no longer claim a "stored" revision. The shell tracks which revision it handed to the core for the status line, and ticket 15 adds `stored_revision` where the stored release lives.
+  - The render task builds the frame under the mutex and transmits outside it.
+  - `engine.h` declares the engine for the shell and the core.
+  - `now_us` / `now_ms` name their units.
+- **Behaviour changes to know about, left for later tickets:**
+  - A new release now switches immediately with the 300 ms fade-in, not at the loop boundary. Ticket 12 brings switching at the start time.
+  - The 150 ms seek fade went with the ESP-NOW leader seek. Ticket 11 brings it back for steps.
+- **Deferred:**
+  - Poll-outcome and network-state inputs arrive with the tickets that give them behaviour (13, 14).
+  - The PP01 header layout is now read in `engine.rs`, `stand.c` and `node.c` (`rev`). `node.c`'s copy goes when staging does (ticket 14).
+  - No test yet for a time before the start time: ticket 12 defines that behaviour (keep playing the current show).

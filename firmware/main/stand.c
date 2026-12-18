@@ -2,9 +2,7 @@
 
 #include <string.h>
 
-extern uint32_t pp_length(const uint8_t *, size_t);
-extern void pp_color(const uint8_t *, size_t, uint8_t, uint8_t, uint32_t,
-                     uint8_t *);
+#include "engine.h"
 
 enum { HEADER = 14, PLACE_BYTES = 8, FADE_IN_US = 300000, IDENTIFY_US = 3000000 };
 
@@ -48,6 +46,8 @@ bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
   return true;
 }
 
+void stand_stop(Stand *s) { s->show_size = 0; }
+
 void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3,
                        int64_t t4) {
   s->offset = ((t2 - t1) + (t3 - t4)) / 2;
@@ -83,7 +83,8 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
     return;
   }
   if (!xy) {
-    /* No release here yet: one dim white pixel walks along the strip. */
+    /* No place in a release: a dim white pixel walks along the strip until
+     * the offline animation replaces it (ticket 13). */
     grbw[4 * ((local / 180000) % STAND_PIXELS) + 3] = 12;
     return;
   }
@@ -98,7 +99,6 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
 }
 
 void stand_poll_fields(const Stand *s, StandPollFields *out) {
-  out->stored_revision = revision(s);
   out->playing = place(s) ? revision(s) : 0;
   out->clock_offset = s->offset;
   out->clock_rtt = s->rtt;

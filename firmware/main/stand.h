@@ -32,7 +32,6 @@ typedef struct {
 
 /* Fields of the next poll's body that the core decides. */
 typedef struct {
-  uint64_t stored_revision;
   uint64_t playing; /* revision on the strip; 0 while no release plays here */
   int64_t clock_offset, clock_rtt;
 } StandPollFields;
@@ -44,6 +43,9 @@ void stand_init(Stand *s, const uint8_t mac[6]);
  * call. Returns false, keeping the current release, if the PP01 is invalid. */
 bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
                    int64_t local);
+
+/* Drop the current release; the clock estimate stays. */
+void stand_stop(Stand *s);
 
 /* One poll's four timestamps: t1 sent and t4 received (local), t2 received and
  * t3 sent (Manager). */
