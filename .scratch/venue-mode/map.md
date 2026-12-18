@@ -36,10 +36,10 @@ A spec for venue mode, ready for implementation, in two stages.
 - [Stand ↔ Manager protocol](issues/05-stand-manager-protocol.md): HTTPS short polling every 5 s (JSON, kept-alive, `/stand/v1/`), stands embed ISRG Root X1 + YR. Per-stand keys derived from the fleet key and handed out at provisioning sign each poll. The release goes inline (PP01 unchanged) with a Manager-set **start time** at a loop boundary; the Manager names the revision (ADR 0002). The firmware's HTTP server, UDP status and fleet key go.
 - [Stand states](issues/06-stand-states.md): stand number at power-on while joining; up to 30 s of offline animation waiting for sync, then play unsynced and step in later. Keep playing through any outage with no hint; status pixel (lilac no Wi-Fi, amber no Manager, red refused) only in the offline animation. Releases switch at their **start time**. The offline animation ignores brightness. BOOT hotspot stays, for one stored **test network** (40C3 preferred). Group wait, standalone start, leader/follower, test mode and staging go.
 - [Testing before and at the event](issues/09-pre-event-testing.md): no 802.1X or IPv6-only bench (accepted risk, proven on site). A travel router with venue-legal settings carries the test network for release, clock-spread, outage and soak tests at home and is the on-site fallback (LTE uplink, or joining 40C3). Stands fall back to it after 60 s without an address on 40C3. Manager readiness checklist first; one stand over USB first on site.
+- [Manager web app design](issues/07-manager-web-app-design.md): vanilla JS modules and canvas with no build step; `engine.rs` compiled to wasm in a two-stage Docker build; the server encodes previews with `show.image`. Four tabs: Room (plan, place names, assignment, Identify, Draft/Live), Timeline, Stands (live status, phone-friendly), Release (review, start-time countdown, history). Autosave with a version check; JSON plus a custom header against CSRF; no forget stand.
 
 ## Not yet specified
 
-- **Moving existing projects and releases** from the GTK app's files into the **Manager**. Existing projects have no place names, and the colour-word stand names go away.
 - **Stage 2:** firmware updates through the server (test on one playing stand, roll back if unconfirmed, roll out one by one), Test on device, Restore previous, brightness.
 - **Retiring the GTK app, `enroll.py` and hotspot enrollment**, and rewriting README and AGENTS.md verification steps for the new flow.
 
@@ -50,3 +50,4 @@ A spec for venue mode, ready for implementation, in two stages.
 - ESP-NOW and any other direct stand-to-stand radio: see ADR 0001.
 - A hotspot that opens automatically when a stand can't connect.
 - The ESPHome hardware reference.
+- Moving projects and releases from the GTK app into the **Manager**: the GTK app wasn't in use yet, so there is nothing to move (ruled out in [Manager web app design](issues/07-manager-web-app-design.md)).
