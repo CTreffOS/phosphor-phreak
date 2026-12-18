@@ -13,7 +13,7 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md)
 - [x] Starlette, uvicorn, httpx (for the test client) and esptool pinned in the Python requirements and installed
 - [x] ESP-IDF 5.5.6 installed for the ESP32-C3, and the current firmware builds with `idf.py build`
 - [x] A short note in the ticket's Comments records how each tool was installed and how to activate ESP-IDF in a fresh shell, so later tickets can repeat it
-- [x] If ESP-IDF can't be installed here, record why in Comments and continue: later firmware tickets then stop at host tests (they say so). Not needed: ESP-IDF works here.
+- [ ] (N/A) If ESP-IDF can't be installed here, record why in Comments and continue: later firmware tickets then stop at host tests (they say so). Not needed: ESP-IDF works here.
 
 ## Comments
 
@@ -24,10 +24,11 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md)
   one is for the firmware's `libshow.a`):
   `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target wasm32-unknown-unknown --target riscv32imc-unknown-none-elf`.
   Activate with `. ~/.cargo/env` (already in `~/.zshenv`; agent shells may still
-  need it). Wasm check: `rustc --edition=2021 --crate-type=cdylib --target=wasm32-unknown-unknown -C opt-level=s -C panic=abort -C strip=symbols firmware/engine.rs -o engine.wasm`
+  need it). Wasm check: `rustc --edition=2021 --crate-type=cdylib --target=wasm32-unknown-unknown -C opt-level=s -C panic=abort -C strip=symbols firmware/engine.rs -o /tmp/engine.wasm`
+  (keep the output out of the repo; `engine.wasm` is not gitignored)
   exports `pp_color` and `pp_length`.
 - **Python:** `/usr/bin/python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
-  (Python 3.14 here; the container uses 3.12). Pinned: starlette 1.11.1,
+  (Python 3.14 here; the container uses 3.12, and every pin declares support for 3.12, but they were only installed and tested on 3.14). Pinned: starlette 1.11.1,
   uvicorn 0.58.0, httpx 0.29.0, esptool 5.6.0, which is the version esphome
   2026.11.0 pins. `pip check` is clean. Starlette 1.11 shows a
   `StarletteDeprecationWarning` that recommends `httpx2` over `httpx` for
@@ -43,7 +44,7 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md)
   `. ~/.cargo/env`.
 - **Firmware build:** `firmware/main/provision.h` is gitignored and must exist.
   For a build check, generate it from throwaway values outside the repo:
-  write `wifi_ssid`/`wifi_password` to a temporary `secrets.yaml`, then run
+  `mkdir -p /tmp/x`, write `wifi_ssid`/`wifi_password` to `/tmp/x/secrets.yaml`, then run
   `.venv/bin/python firmware/provision.py --channel 6 --secrets /tmp/x/secrets.yaml --key /tmp/x/fleet.key`.
   After that, `idf.py -C firmware set-target esp32c3 && idf.py -C firmware build`
   succeeds: `phosphor_phreak.bin` is 0xca440 bytes, with 58 % of the app
