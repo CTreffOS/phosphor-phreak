@@ -33,7 +33,7 @@ Decided in a grilling session on 18 Dec 2026. ADR: [0002: The Manager is the aut
 
 ### Poll body (stand → Manager)
 
-MAC, stored **stand number** (or none), firmware version and build hash, boot ID, counter, uptime, stored revision and playing revision (or offline animation), RSSI, BSSID and channel, free heap, clock estimate (offset, ppm, last round trip), and T1 (`esp_timer` µs since boot). The Manager keeps the latest values in memory and writes last seen, firmware, boot ID and playing revision to SQLite.
+MAC, stored **stand number** (or none), firmware version and build hash, boot ID, counter, uptime, stored revision and playing revision (or offline animation), RSSI, BSSID and channel, free heap, clock estimate (offset, ppm, last round trip), and T1 (`esp_timer` µs since boot). Also which network (`40C3` or the test network), whether it has IPv4 and/or a global IPv6 address, and the DNS source (router advertisement or DHCPv6), added by [Testing before and at the event](09-pre-event-testing.md). The Manager keeps the latest values in memory and writes last seen, firmware, boot ID and playing revision to SQLite.
 
 ### Poll response (Manager → stand)
 

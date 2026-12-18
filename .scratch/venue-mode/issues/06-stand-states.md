@@ -44,7 +44,7 @@ Decided in a grilling session on 18 Dec 2026. New glossary term: **test network*
 
 ### BOOT hotspot and test network
 
-- The gesture stays: hold BOOT about 4 s, release. The stand reboots into a setup hotspot that stores **one test network** (WPA2: SSID, password). The stand joins **40C3 if it can see it, otherwise the test network**, so stands can poll the Manager before the event.
+- The gesture stays: hold BOOT about 4 s, release. The stand reboots into a setup hotspot that stores **one test network** (WPA2: SSID, password). The stand joins **40C3 if it can see it, otherwise the test network**, so stands can poll the Manager before the event. A stand that sees 40C3 but has no address after 60 s falls back to the test network and retries 40C3 every 5 minutes (amended by [Testing before and at the event](09-pre-event-testing.md)).
 - The hotspot obeys the venue rules everywhere: channel 1, 5 or 9 at 20 MHz, no 802.11b, at least 12 Mbit/s, about 6 dBm, SSID not starting with "40C3". Today's setup page offers channels 1–11 and opens the hotspot on the stored channel; both change.
 - While the hotspot runs (at most 10 minutes, then reboot), the show stops and the strip holds the **stand number** steady.
 
