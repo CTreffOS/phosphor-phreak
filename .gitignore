@@ -9,3 +9,4 @@ firmware/sdkconfig
 firmware/sdkconfig.old
 __pycache__/
 editor/libphosphor.so
+/.idea/
