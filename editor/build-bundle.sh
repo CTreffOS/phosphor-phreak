@@ -8,8 +8,8 @@ id=de.aufsteller.PhosphorPhreak
 flatpak build-init "$tmp/app" "$id" org.gnome.Platform org.gnome.Platform 51
 files=$tmp/app/files
 install -Dm755 "$src/editor.py" "$files/bin/phosphor-phreak"
-for module in plan show fleet workbench room_map releases simulation stand_name; do install -m644 "$src/$module.py" "$files/bin/"; done
-install -m644 "$src/studio.css" "$src/blinken.svg" "$files/bin/"
+for module in plan show presets fleet studio workbench maintenance room_map releases simulation stand_name; do install -m644 "$src/$module.py" "$files/bin/"; done
+install -m644 "$src/studio.css" "$src/studio-dark.css" "$files/bin/"
 sh "$src/build-engine.sh" "$files/bin/libphosphor.so"
 mkdir "$files/bin/fonts"
 install -m644 "$src"/fonts/* "$files/bin/fonts/"

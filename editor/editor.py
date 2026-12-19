@@ -8,17 +8,19 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, Gtk
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from plan import MAX_PLACES, extend
 from room_map import RoomMap
 from show import DEFAULT, Renderer, document, preview_image
+from studio import window_content
 from workbench import Workbench
 
 
-class Room(Gtk.ApplicationWindow):
+class Room(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Phosphor Phreak")
-        self.set_default_size(1060, 740)
+        self.set_default_size(1120, 800)
         self.nodes = []
         extend(self.nodes, 1)
         self.cues = [DEFAULT.copy()]
@@ -26,43 +28,56 @@ class Room(Gtk.ApplicationWindow):
         self.selected = 0
         self.start = None
         self.drag_origin = None
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        root.add_css_class("studio")
-        self.add_css_class("studio-window")
-        for edge in ("top", "bottom", "start", "end"):
-            getattr(root, f"set_margin_{edge}")(18)
-        self.set_child(root)
-        head = Gtk.Box(spacing=12)
-        head.add_css_class("mast")
-        root.append(head)
-        mark = Gtk.Image.new_from_file(str(Path(__file__).with_name("blinken.svg")))
-        mark.set_pixel_size(46)
-        head.append(mark)
-        title = Gtk.Label(label="Phosphor Phreak", xalign=0, hexpand=True)
-        title.add_css_class("display")
-        head.append(title)
-        self.button(head, "Open plan", lambda *_: self.file(False))
-        self.button(head, "Save plan", lambda *_: self.file(True))
-        controls = Gtk.Box(spacing=8)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        head = window_content(self, root)
+        menu = Gio.Menu()
+        for name, label, callback in (
+            ("open", "Open plan…", lambda *_: self.file(False)),
+            ("save", "Save plan…", lambda *_: self.file(True)),
+            ("maintenance", "Maintenance…", lambda *_: self.tools.action(self.tools.open_maintenance)),
+        ):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", callback)
+            self.add_action(action)
+            menu.append(label, "win." + name)
+        app.set_accels_for_action("win.open", ["<Control>o"])
+        app.set_accels_for_action("win.save", ["<Control>s"])
+        main_menu = Gtk.MenuButton(icon_name="open-menu-symbolic", tooltip_text="Main menu", menu_model=menu)
+        head.pack_end(main_menu)
+        workspace = Gtk.Box(spacing=14, vexpand=True)
+        workspace.add_css_class("studio")
+        workspace.add_css_class("workspace")
+        self.toasts = Adw.ToastOverlay(child=workspace, vexpand=True)
+        self.toast = None
+        root.append(self.toasts)
+        room = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, hexpand=True)
+        workspace.append(room)
+        controls = Gtk.Box(spacing=10)
         controls.add_css_class("sectionbar")
-        root.append(controls)
-        heading = Gtk.Label(label="Room map", xalign=0, hexpand=True)
+        room.append(controls)
+        heading = Gtk.Label(label="Room map", xalign=0)
         heading.add_css_class("section")
         controls.append(heading)
-        controls.append(Gtk.Label(label="Places"))
-        self.size = Gtk.SpinButton.new_with_range(1, MAX_PLACES, 1)
-        self.size.set_value(1)
-        controls.append(self.size)
-        self.button(controls, "Set plan size", self.grow)
-        self.count = Gtk.Label(xalign=1)
+        self.count = Gtk.Label(xalign=0, hexpand=True)
         self.count.add_css_class("readout")
         controls.append(self.count)
+        resize = Gtk.MenuButton(icon_name="list-add-symbolic", tooltip_text="Add places")
+        controls.append(resize)
+        self.resize_pop = Gtk.Popover()
+        resize.set_popover(self.resize_pop)
+        sizes = Gtk.Box(spacing=8)
+        self.resize_pop.set_child(sizes)
+        sizes.append(Gtk.Label(label="Total places"))
+        self.size = Gtk.SpinButton.new_with_range(1, MAX_PLACES, 1)
+        self.size.set_value(1)
+        sizes.append(self.size)
+        self.button(sizes, "Set plan size", self.grow)
         self.canvas = Gtk.DrawingArea(hexpand=True, vexpand=True)
         self.canvas.set_content_height(160)
         self.canvas.set_draw_func(self.draw)
         map_layer = Gtk.Overlay()
         map_layer.set_child(self.canvas)
-        root.append(map_layer)
+        room.append(map_layer)
         self.reference = Gtk.Entry(
             max_length=40, placeholder_text="e.g. Stage or main entrance"
         )
@@ -92,32 +107,54 @@ class Room(Gtk.ApplicationWindow):
         drag.connect("drag-update", self.move)
         self.canvas.add_controller(drag)
         row = Gtk.Box(spacing=8)
-        root.append(row)
-        row.append(Gtk.Label(label="Selected place"))
+        room.append(row)
+        row.append(Gtk.Label(label="Place"))
         self.place = Gtk.SpinButton.new_with_range(1, MAX_PLACES, 1)
         self.place.connect("value-changed", self.select)
         row.append(self.place)
         self.active = Gtk.CheckButton(label="In this show")
         self.active.connect("toggled", self.toggle)
         row.append(self.active)
-        row.append(Gtk.Label(hexpand=True))
-        self.play = self.button(row, "Preview timeline", self.preview)
+        self.track = Gtk.Box(spacing=14)
+        self.track.add_css_class("studio")
+        self.track.add_css_class("track")
+        root.append(self.track)
+        self.play = self.icon_button(self.track, "media-playback-start", "Preview timeline", self.preview)
+        self.play.set_valign(Gtk.Align.CENTER)
         self.play.add_css_class("primary")
         self.message = Gtk.Label(xalign=0, wrap=True)
         self.message.add_css_class("status")
-        tabs = Gtk.Notebook()
-        root.append(tabs)
-        self.tools = Workbench(self, tabs)
+        self.tabs = Gtk.Notebook(hexpand=False)
+        workspace.append(self.tabs)
+        self.tools = Workbench(self, self.tabs)
         root.append(self.message)
-        self.message.set_text(
-            "Offline room plan. Drag a numbered light to position it."
-        )
+        self.canvas.set_tooltip_text("Drag a numbered light to move it.")
+        self.message.set_visible(False)
+        self.message.connect("notify::label", lambda label, _: label.set_visible(bool(label.get_text())))
         self.sync()
+
+    def feedback(self, text):
+        self.message.set_text("")
+        if self.toast is not None:
+            self.toast.dismiss()
+        self.toast = Adw.Toast(title=text, use_markup=False)
+        self.toasts.add_toast(self.toast)
 
     def button(self, box, text, callback):
         button = Gtk.Button(label=text)
         button.connect("clicked", callback)
         box.append(button)
+        return button
+
+    @staticmethod
+    def set_icon(button, icon, text):
+        button.set_icon_name(icon + "-symbolic")
+        button.set_tooltip_text(text)
+        button.update_property([Gtk.AccessibleProperty.LABEL], [text])
+
+    def icon_button(self, box, icon, text, callback):
+        button = self.button(box, text, callback)
+        self.set_icon(button, icon, text)
         return button
 
     def sync(self):
@@ -127,13 +164,14 @@ class Room(Gtk.ApplicationWindow):
         self.place.set_value(self.selected + 1)
         self.active.set_active(self.nodes[self.selected]["active"])
         self.count.set_text(
-            f"{sum(n['active'] for n in self.nodes)} active / {len(self.nodes)} places"
+            f"{sum(n['active'] for n in self.nodes)} of {len(self.nodes)} active"
         )
         self.canvas.queue_draw()
 
     def grow(self, *_):
         extend(self.nodes, self.size.get_value_as_int() - len(self.nodes))
         self.sync()
+        self.resize_pop.popdown()
 
     def select(self, *_):
         self.selected = self.place.get_value_as_int() - 1
@@ -182,15 +220,17 @@ class Room(Gtk.ApplicationWindow):
         if self.start is None:
             self.start = time.monotonic()
             self.timer = GLib.timeout_add(33, self.frame)
-            self.play.set_label("Stop preview")
+            self.set_icon(self.play, "media-playback-stop", "Stop preview")
         else:
             GLib.source_remove(self.timer)
             self.start = None
-            self.play.set_label("Preview timeline")
+            self.set_icon(self.play, "media-playback-start", "Preview timeline")
             self.canvas.queue_draw()
+        self.tools.playhead.set_visible(self.start is not None)
 
     def frame(self):
         self.canvas.queue_draw()
+        self.tools.playhead.queue_draw()
         return True
 
     def refresh_blob(self):
@@ -234,7 +274,7 @@ class Room(Gtk.ApplicationWindow):
                         self.selected = 0
                         self.sync()
                         self.tools.reset()
-                    self.message.set_text(
+                    self.feedback(
                         f"{'Saved' if save else 'Opened'} {path.name}"
                     )
                 except (OSError, ValueError, TypeError) as error:
@@ -247,18 +287,29 @@ class Room(Gtk.ApplicationWindow):
         dialog.show()
 
 
-def launch(app):
+def setup(app):
     fc = ctypes.CDLL("libfontconfig.so.1")
     fc.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
     for font in Path(__file__).with_name("fonts").glob("*.ttf"):
         fc.FcConfigAppFontAddFile(None, bytes(font))
     css = Gtk.CssProvider()
-    css.load_from_path(str(Path(__file__).with_name("studio.css")))
+
+    def update_style(manager, *_):
+        filename = "studio-dark.css" if manager.get_dark() else "studio.css"
+        css.load_from_path(str(Path(__file__).with_name(filename)))
+
+    manager = app.get_style_manager()
+    manager.connect("notify::dark", update_style)
+    update_style(manager)
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 600)
+
+
+def launch(app):
     Room(app).present()
 
 
 if __name__ == "__main__":
-    app = Gtk.Application(application_id="de.aufsteller.PhosphorPhreak")
+    app = Adw.Application(application_id="de.aufsteller.PhosphorPhreak")
+    app.connect("startup", setup)
     app.connect("activate", launch)
     app.run()
