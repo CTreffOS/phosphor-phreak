@@ -1,5 +1,10 @@
 """Stands: their numbers, keys and last reported status."""
 
+import json
+from functools import cache
+
+from stand_name import friendly_name
+
 from .checks import is_count, is_int
 
 # The stand shows its number in at most 6 bits.
@@ -68,7 +73,7 @@ def assign(db, mac, number, renumbered):
     )
 
 
-def save_status(db, mac, body, seen):
+def save_status(db, mac, body, seen_at):
     def text(key):
         value = body.get(key)
         return value if isinstance(value, str) else None
@@ -81,7 +86,7 @@ def save_status(db, mac, body, seen):
         "UPDATE stands SET last_seen = ?, firmware = ?, build = ?, boot_id = ?,"
         " stored_revision = ?, playing_revision = ? WHERE mac = ?",
         (
-            seen,
+            seen_at,
             text("firmware"),
             text("build"),
             text("boot_id"),
@@ -141,56 +146,69 @@ def seen(last_seen, now):
 
 
 def state(row, refused_at, now):
-    if refused_at is not None and (row["last_seen"] is None or refused_at > row["last_seen"]):
-        return "refused"
-    return "seen" if seen(row["last_seen"], now) else "not seen"
+    """Seen, refused, or not seen.
 
-
-def plays(row):
-    """What the stand plays, as of its latest poll; None before its first."""
-    if row["last_seen"] is None:
-        return None
-    if row["playing_revision"] is not None:
-        return {"release": row["playing_revision"]}
-    if row["stored_start"] is not None and row["stored_start"] > row["last_seen"]:
-        return "waiting for start"
-    return "offline animation"
-
-
-def listing(db, polls, refusals, places, now):
-    """Every stand the Manager knows, with its place and what it last reported.
-
-    `places` holds each stand's place by MAC.
-    `refusals` holds when each stand's latest poll was refused; a stand is
-    refused until a poll is accepted again.
+    Anyone can post to /stand/ with a known MAC, so a refusal only counts
+    for a stand that isn't seen otherwise, and only while it's recent.
     """
+    if seen(row["last_seen"], now):
+        return "seen"
+    return "refused" if seen(refused_at, now) else "not seen"
+
+
+def listing(db, polls, refusals, now):
+    """Every stand the Manager knows, with what it plays where and what it last reported.
+
+    `polls` holds each stand's latest poll and `refusals` when its latest
+    poll was refused, by MAC. Problem stands (not seen, refused,
+    renumbered) come first, each part by stand number.
+    """
+
+    @cache
+    def places(revision):
+        """Each included place in a release, by MAC."""
+        row = db.execute("SELECT places FROM releases WHERE revision = ?", (revision,))
+        row = row.fetchone()
+        held = json.loads(row["places"]) if row else []
+        return {p["mac"]: {"number": p["number"], "name": p["name"]} for p in held if p["active"]}
+
+    def plays(row):
+        """What the stand plays and at which place, as of its latest poll."""
+        mac = row["mac"]
+        if row["last_seen"] is None:
+            return None, None
+        if row["playing_revision"] is not None:
+            return {"release": row["playing_revision"]}, places(row["playing_revision"]).get(mac)
+        start = row["stored_start"]
+        place = places(row["stored_revision"]).get(mac) if start is not None else None
+        if place and start > row["last_seen"]:
+            return "waiting for start", place
+        return "offline animation", None
+
     stands = []
     for row in db.execute(
         "SELECT stands.*, releases.start_time AS stored_start FROM stands"
         " LEFT JOIN releases ON releases.revision = stands.stored_revision"
     ):
         poll = polls.get(row["mac"], {})
+        playing, place = plays(row)
+        stand_state = state(row, refusals.get(row["mac"]), now)
         stands.append(
             {
                 "number": row["number"],
+                "name": friendly_name(row["mac"]),
                 "renumbered": bool(row["renumbered"]),
+                "problem": stand_state != "seen" or bool(row["renumbered"]),
                 "mac": row["mac"],
                 "boot_id": row["boot_id"],
-                "place": places.get(row["mac"]),
+                "place": place,
+                "plays": playing,
                 "last_seen": row["last_seen"],
-                "state": state(row, refusals.get(row["mac"]), now),
-                "plays": plays(row),
+                "state": stand_state,
                 "firmware": row["firmware"],
                 "build": row["build"],
             }
             | {key: poll.get(key) for key in REPORTED}
         )
-    # Problems first (not seen, refused, renumbered), each part by stand number.
-    stands.sort(
-        key=lambda s: (
-            s["state"] == "seen" and not s["renumbered"],
-            s["number"] is None,
-            s["number"] or 0,
-        )
-    )
+    stands.sort(key=lambda s: (not s["problem"], s["number"] is None, s["number"] or 0))
     return stands

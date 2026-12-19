@@ -7,6 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager import ROOT, ManagerTest, Stand, stand_key
 from test_manager_releases import OPERATOR, SECOND, OperatorTest, place
 
+STATIC = ROOT / "manager" / "static"
+
 
 class StandList(OperatorTest):
     def listed(self):
@@ -34,6 +36,7 @@ class StandList(OperatorTest):
         self.assertEqual(stand["number"], 3)
         self.assertFalse(stand["renumbered"])
         self.assertEqual(stand["mac"], "a0b1c2d3e4f5")
+        self.assertEqual(stand["name"], "Scarlet Comet")
         self.assertEqual(stand["boot_id"], "boot-1")
         self.assertEqual(stand["last_seen"], self.now)
         self.assertEqual(stand["state"], "seen")
@@ -69,9 +72,9 @@ class StandList(OperatorTest):
         # It hasn't told what it plays.
         self.assertIsNone(stand["plays"])
 
-    def test_a_known_stand_whose_poll_was_refused_is_listed_as_refused(self):
+    def test_a_known_stand_whose_polls_are_refused_is_listed_as_refused(self):
         stand = self.polled(3)
-        self.now += 5 * SECOND
+        self.now += 31 * SECOND
         stand.send(stand.body(), key=stand_key("ffffffffffff"))
 
         self.assertEqual(self.listed()[0]["state"], "refused")
@@ -80,14 +83,30 @@ class StandList(OperatorTest):
         stand.poll()
         self.assertEqual(self.listed()[0]["state"], "seen")
 
-    def test_a_replayed_poll_marks_the_stand_refused(self):
+    def test_a_replayed_poll_marks_a_silent_stand_refused(self):
         stand = self.polled(3)
         raw = stand.body()
         stand.send(raw)
-        self.now += 5 * SECOND
+        self.now += 31 * SECOND
         stand.send(raw)
 
         self.assertEqual(self.listed()[0]["state"], "refused")
+
+    def test_refused_junk_doesnt_flag_a_stand_that_is_seen(self):
+        # Anyone can post to /stand/ with a known MAC; a stand that polls stays fine.
+        stand = self.polled(3)
+        self.now += 5 * SECOND
+        stand.send(stand.body(), key=stand_key("ffffffffffff"))
+
+        self.assertEqual(self.listed()[0]["state"], "seen")
+
+    def test_a_stand_refused_long_ago_and_silent_since_is_not_seen(self):
+        stand = self.polled(3)
+        self.now += 31 * SECOND
+        stand.send(stand.body(), key=stand_key("ffffffffffff"))
+        self.now += 31 * SECOND
+
+        self.assertEqual(self.listed()[0]["state"], "not seen")
 
     def test_a_refused_poll_from_an_unknown_mac_is_not_listed(self):
         stand = Stand(self.client, "a0b1c2d3e4f5")
@@ -97,46 +116,48 @@ class StandList(OperatorTest):
 
     def test_problem_stands_come_first_then_by_stand_number(self):
         self.polled(5, mac="000000000005")
+        refused = self.polled(6, mac="000000000006")
         self.now += 31 * SECOND
-        for number in (1, 2, 4, 6):
+        for number in (1, 2, 4):
             self.polled(number, mac=f"{number:012x}")
-        # Stand 7 reports number 2, which is taken: it becomes stand 3, renumbered.
-        renumbered = Stand(self.client, "000000000007", number=2)
-        renumbered.poll()
-        self.now += SECOND
-        self.stands["000000000006"].send(
-            self.stands["000000000006"].body(), key=stand_key("ffffffffffff")
-        )
+        # This stand reports number 2, which is taken: it becomes stand 3, renumbered.
+        Stand(self.client, "000000000007", number=2).poll()
+        refused.send(refused.body(), key=stand_key("ffffffffffff"))
 
-        listed = [(s["number"], s["state"], s["renumbered"]) for s in self.listed()]
+        listed = [
+            (s["number"], s["state"], s["renumbered"], s["problem"]) for s in self.listed()
+        ]
 
         self.assertEqual(
             listed,
             [
-                (3, "seen", True),
-                (5, "not seen", False),
-                (6, "refused", False),
-                (1, "seen", False),
-                (2, "seen", False),
-                (4, "seen", False),
+                (3, "seen", True, True),
+                (5, "not seen", False, True),
+                (6, "refused", False, True),
+                (1, "seen", False, False),
+                (2, "seen", False, False),
+                (4, "seen", False, False),
             ],
         )
 
-    def test_before_any_release_a_stand_shows_its_place_in_the_draft(self):
+    def test_assignments_in_the_draft_give_no_place(self):
+        # Only an approved release changes the room (story 29).
         self.polled(3)
-        self.polled(4)
-        self.put_draft([place(1, stand=3, name="Hackspace"), place(2)])
+        self.put_draft([place(1, stand=3, name="Hackspace")])
 
-        listed = {s["number"]: s["place"] for s in self.listed()}
+        self.assertIsNone(self.listed()[0]["place"])
 
-        self.assertEqual(listed, {3: {"number": 1, "name": "Hackspace"}, 4: None})
-
-    def test_a_stand_shows_its_place_in_the_current_release(self):
+    def test_a_stand_shows_its_place_in_the_release_it_plays(self):
         self.polled(3)
         self.polled(4)
         self.put_draft([place(1, stand=3, name="Hackspace"), place(2, stand=4)])
-        self.assertEqual(self.approve().status_code, 200)
-        self.put_draft([place(1, stand=4, name="Moved"), place(2, stand=3)])
+        first = self.approve().json()["revision"]
+        self.now += 30 * SECOND
+        # A newer release, not started yet, swaps the two stands.
+        self.put_draft([place(1, stand=4, name="Hackspace"), place(2, stand=3)])
+        self.approve()
+        self.polled(3, stored_revision=first + 1, playing=first)
+        self.polled(4, stored_revision=first, playing=first)
 
         listed = {s["number"]: s["place"] for s in self.listed()}
 
@@ -144,6 +165,14 @@ class StandList(OperatorTest):
             listed,
             {3: {"number": 1, "name": "Hackspace"}, 4: {"number": 2, "name": ""}},
         )
+
+    def test_a_stand_waiting_for_start_shows_its_place_in_that_release(self):
+        self.polled(3)
+        self.put_draft([place(1, stand=3, name="Hackspace")])
+        revision = self.approve().json()["revision"]
+        self.polled(3, stored_revision=revision, playing=None)
+
+        self.assertEqual(self.listed()[0]["place"], {"number": 1, "name": "Hackspace"})
 
     def test_a_stand_playing_a_release_shows_its_revision(self):
         self.polled(3, stored_revision=8, playing=7)
@@ -170,6 +199,17 @@ class StandList(OperatorTest):
         self.polled(3, stored_revision=revision, playing=None)
         self.assertEqual(self.listed()[0]["plays"], "offline animation")
 
+    def test_a_stand_without_a_place_in_the_coming_release_isnt_waiting(self):
+        self.polled(3)
+        self.polled(4)
+        self.put_draft([place(1, stand=3)])
+        revision = self.approve().json()["revision"]
+        self.polled(4, stored_revision=revision, playing=None)
+
+        stand = {s["number"]: s for s in self.listed()}[4]
+        self.assertEqual(stand["plays"], "offline animation")
+        self.assertIsNone(stand["place"])
+
     def test_a_stand_stays_listed_after_a_manager_restart(self):
         self.polled(3, firmware="0.5.0", rssi=-61)
         self.client = self.start()
@@ -178,8 +218,6 @@ class StandList(OperatorTest):
         self.assertEqual(stand["number"], 3)
         self.assertEqual(stand["firmware"], "0.5.0")
         self.assertIsNone(stand["rssi"])
-
-
 
 
 class Identify(OperatorTest):
@@ -226,9 +264,6 @@ class Identify(OperatorTest):
 
         self.assertEqual(response.status_code, 415)
         self.assertEqual(stand.poll().json()["identify"], 0)
-
-
-STATIC = ROOT / "manager" / "static"
 
 
 class WebShell(ManagerTest):

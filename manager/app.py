@@ -109,7 +109,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     def stand_key(mac):
         return hmac.digest(fleet_key, mac.encode("ascii"), "sha256")
 
-    def refuse(mac, t2):
+    def record_refusal(mac, t2):
         # Only known stands, so strangers can't grow this.
         if db.execute("SELECT 1 FROM stands WHERE mac = ?", (mac,)).fetchone():
             refusals[mac] = t2
@@ -128,12 +128,12 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         signature = request.headers.get("X-Stand-Signature", "").lower()
         expected = hmac.digest(stand_key(mac), raw, "sha256").hex()
         if not hmac.compare_digest(signature.encode(), expected.encode()):
-            return refuse(mac, t2)
+            return record_refusal(mac, t2)
         boot_id, counter = body.get("boot_id"), body.get("counter")
         if not isinstance(boot_id, str) or not is_int(counter):
             return malformed()
         if counter <= counters.get((mac, boot_id), -1):
-            return refuse(mac, t2)
+            return record_refusal(mac, t2)
         counters[mac, boot_id] = counter
         with transaction(db):
             number = stands.stand_number(db, mac, body.get("stand_number"))
@@ -211,7 +211,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
 
     async def get_stands(request):
         now = manager_now()
-        listed = stands.listing(db, polls, refusals, shows.stand_places(db), now)
+        listed = stands.listing(db, polls, refusals, now)
         return JSONResponse({"now": now, "stands": listed})
 
     @operator_change
@@ -245,5 +245,4 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/provision", post_provision, methods=["POST"]),
         ]
     )
-    app.state.polls = polls
     return app

@@ -269,23 +269,6 @@ def delivery(db, stored_revision):
     }
 
 
-def stand_places(db):
-    """Each stand's included place, by MAC: in the current release, or the draft before one."""
-    release = current_release(db)
-    if release is not None:
-        held = [p for p in json.loads(release["places"]) if p["active"]]
-    else:
-        macs = dict(
-            db.execute("SELECT number, mac FROM stands WHERE number IS NOT NULL").fetchall()
-        )
-        held = [
-            p | {"mac": macs[p["stand"]]}
-            for p in read_draft(db)["places"]
-            if p["active"] and p["stand"] in macs
-        ]
-    return {p["mac"]: {"number": p["number"], "name": p["name"]} for p in held}
-
-
 def history(db):
     return [
         {

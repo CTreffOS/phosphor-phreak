@@ -2,13 +2,17 @@
 import { get, notify, post } from "./api.js";
 
 const REFRESH_MS = 2000;
+// How long an Identify button says "Sent": about one poll and a margin.
+const SENT_MS = 6000;
 const list = document.getElementById("stand-list");
 const summary = document.getElementById("stands-summary");
 
 let timer = null;
 let running = false;
+// Each refresh loop gets a number; a loop that isn't the latest stops.
+let loop = 0;
 // Stands whose details are open, and when Identify was last sent, by MAC.
-const open = new Set();
+const openDetails = new Set();
 const identified = new Map();
 
 export function start() {
@@ -19,20 +23,23 @@ export function start() {
 
 export function stop() {
   running = false;
+  loop += 1;
   clearTimeout(timer);
 }
 
 async function refresh() {
   clearTimeout(timer);
+  const mine = ++loop;
   try {
     const answer = await get("/api/stands");
-    if (!running) return;
+    if (mine !== loop) return;
     render(answer.stands, answer.now);
     notify(null);
   } catch {
-    if (running) notify("Can't reach the Manager. Trying again…");
+    if (mine !== loop) return;
+    notify("Can't reach the Manager. Trying again…");
   }
-  if (running) timer = setTimeout(refresh, REFRESH_MS);
+  timer = setTimeout(refresh, REFRESH_MS);
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -40,22 +47,27 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function render(stands, now) {
-  const problems = stands.filter(isProblem).length;
+  const problems = stands.filter((stand) => stand.problem).length;
   summary.textContent =
     stands.length === 0
       ? "No stands yet. Provision one over USB."
       : `${count(stands.length, "stand")}, ${count(problems, "problem")}`;
+  // Cards are rebuilt; keep keyboard focus on the same control of the same stand.
+  const focused = document.activeElement?.closest?.("[data-focus]");
+  const keep = focused && list.contains(focused) && focused.dataset.focus;
   list.replaceChildren(...stands.map((stand) => card(stand, now)));
-}
-
-function isProblem(stand) {
-  return stand.state !== "seen" || stand.renumbered;
+  if (keep) list.querySelector(`[data-focus="${CSS.escape(keep)}"]`)?.focus();
 }
 
 function card(stand, now) {
-  const item = el("li", { className: isProblem(stand) ? "stand problem" : "stand" });
+  const item = el("li", { className: stand.problem ? "stand problem" : "stand" });
 
-  item.append(el("span", { className: "number", textContent: stand.number ?? "–" }));
+  const number = el("span", { className: "number" });
+  number.append(
+    el("span", { className: "noun", textContent: "Stand" }),
+    el("span", { textContent: stand.number ?? "–" }),
+  );
+  item.append(number);
 
   const where = el("div", { className: "where" });
   where.append(placeText(stand.place), " ");
@@ -68,8 +80,9 @@ function card(stand, now) {
 
   const button = el("button", { className: "identify primary", type: "button" });
   const sent = identified.get(stand.mac);
-  button.textContent = sent && Date.now() - sent < 6000 ? "Sent" : "Identify";
-  button.setAttribute("aria-label", `Identify stand ${stand.number ?? stand.mac}`);
+  button.textContent = sent && Date.now() - sent < SENT_MS ? "Sent" : "Identify";
+  button.dataset.focus = `identify ${stand.mac}`;
+  button.setAttribute("aria-label", `Identify ${standName(stand)}`);
   button.addEventListener("click", () => identify(stand, button));
   item.append(button);
 
@@ -79,23 +92,25 @@ function card(stand, now) {
   fact(facts, "Last seen", lastSeen(stand.last_seen, now));
   fact(facts, "Network", networkText(stand));
   fact(facts, "Signal", stand.rssi == null ? null : `${stand.rssi} dBm`);
-  fact(facts, "Free heap", stand.free_heap == null ? null : `${Math.round(stand.free_heap / 1024)} KiB heap`);
+  fact(facts, "Free memory", stand.free_heap == null ? null : `${Math.round(stand.free_heap / 1024)} KiB free`);
   fact(facts, "Clock", clockText(stand.clock));
-  fact(facts, "Firmware", stand.firmware && `fw ${stand.firmware}${stand.build ? ` (${stand.build})` : ""}`);
+  fact(facts, "Firmware", stand.firmware && `firmware ${stand.firmware}${stand.build ? ` (${stand.build})` : ""}`);
   item.append(facts);
 
   const details = el("details");
-  details.open = open.has(stand.mac);
+  details.open = openDetails.has(stand.mac);
   details.addEventListener("toggle", () => {
-    if (details.open) open.add(stand.mac);
-    else open.delete(stand.mac);
+    if (details.open) openDetails.add(stand.mac);
+    else openDetails.delete(stand.mac);
   });
-  details.append(el("summary", { textContent: "Details" }));
+  const toggle = el("summary", { textContent: "Details" });
+  toggle.dataset.focus = `details ${stand.mac}`;
+  details.append(toggle);
   const more = el("dl");
   for (const [name, value] of [
+    ["Name", stand.name],
     ["MAC", macText(stand.mac)],
     ["Boot ID", stand.boot_id ?? "–"],
-    ["Round trip", stand.clock?.rtt == null ? "–" : `${(stand.clock.rtt / 1000).toFixed(1)} ms`],
   ]) {
     more.append(el("dt", { textContent: name }), el("dd", { textContent: value }));
   }
@@ -115,6 +130,10 @@ async function identify(stand, button) {
   } finally {
     button.disabled = false;
   }
+}
+
+function standName(stand) {
+  return stand.number == null ? stand.name : `Stand ${stand.number}`;
 }
 
 function placeText(place) {

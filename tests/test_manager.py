@@ -191,15 +191,19 @@ class StandStatus(ManagerTest):
         self.assertIsNone(row["stored_revision"])
         self.assertIsNone(row["playing_revision"])
 
-    def test_the_latest_full_poll_is_kept_in_memory(self):
+    def listed(self, mac):
+        (stand,) = [s for s in self.client.get("/api/stands").json()["stands"] if s["mac"] == mac]
+        return stand
+
+    def test_the_latest_full_poll_is_kept(self):
         stand = self.stand("a0b1c2d3e4f5")
-        stand.poll(rssi=-70)
+        stand.poll(rssi=-70, free_heap=90000)
         stand.poll(rssi=-61, clock={"offset": 1200, "ppm": 3.5, "rtt": 40000})
 
-        latest = self.client.app.state.polls["a0b1c2d3e4f5"]
+        latest = self.listed("a0b1c2d3e4f5")
         self.assertEqual(latest["rssi"], -61)
         self.assertEqual(latest["clock"], {"offset": 1200, "ppm": 3.5, "rtt": 40000})
-        self.assertEqual(latest["counter"], 2)
+        self.assertIsNone(latest["free_heap"])
 
     def test_a_revision_too_large_to_store_is_not_saved(self):
         response = self.stand("a0b1c2d3e4f5").poll(stored_revision=2**64, playing=2**63)
@@ -215,11 +219,11 @@ class StandStatus(ManagerTest):
 
     def test_a_refused_poll_changes_no_status(self):
         stand = self.stand("a0b1c2d3e4f5")
-        stand.poll(firmware="0.5.0")
-        stand.send(stand.body(firmware="6.6.6"), key=stand_key("ffffffffffff"))
+        stand.poll(firmware="0.5.0", rssi=-61)
+        stand.send(stand.body(firmware="6.6.6", rssi=-99), key=stand_key("ffffffffffff"))
 
         self.assertEqual(self.stored("a0b1c2d3e4f5")["firmware"], "0.5.0")
-        self.assertNotIn("6.6.6", json.dumps(self.client.app.state.polls))
+        self.assertEqual(self.listed("a0b1c2d3e4f5")["rssi"], -61)
 
 
 class StandNumbers(ManagerTest):
