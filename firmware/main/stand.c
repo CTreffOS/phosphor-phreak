@@ -545,16 +545,16 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
       memset(grbw, BLINK_LEVEL, STAND_PIXELS * 4);
     return;
   }
-  if (local >= s->number_from && local - s->number_from < NUMBER_US) {
-    show_number(s, local - s->number_from, grbw);
-    return;
-  }
   uint8_t rgbw[4];
   if (test_remaining(s, local)) {
     uint32_t ms = ((local - s->test_from) / 1000) % s->test_length_ms;
     pp_color(s->test, s->test_size, s->test[HEADER + 6], s->test[HEADER + 7], ms, rgbw);
     for (int i = 0; i < STAND_PIXELS; i++)
       put(grbw + 4 * i, rgbw, s->level);
+    return;
+  }
+  if (local >= s->number_from && local - s->number_from < NUMBER_US) {
+    show_number(s, local - s->number_from, grbw);
     return;
   }
   if (!xy) {

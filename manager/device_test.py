@@ -34,7 +34,8 @@ def targets(db, polls, now):
     result = []
     for row in db.execute("SELECT * FROM stands WHERE number IS NOT NULL ORDER BY number"):
         poll = polls.get(row["mac"], {})
-        if (stands.seen(row["last_seen"], now) and is_count(poll.get("test_seen"))
+        if (stands.seen(row["last_seen"], now) and is_count(poll.get("counter"))
+                and is_count(poll.get("test_seen"))
                 and is_count(poll.get("test_remaining")) and not poll.get("updating")):
             result.append({"number": row["number"], "mac": row["mac"],
                            "name": friendly_name(row["mac"])})
@@ -86,7 +87,7 @@ def delivery(db, body, now):
     if not d or d["mac"] != body["mac"]:
         return None
     seen, remaining = body.get("test_seen"), body.get("test_remaining")
-    if not is_count(seen) or not is_count(remaining):
+    if not is_count(seen) or not is_count(remaining) or not is_count(body["counter"]):
         return None
     answer = {"id": d["id"], "boot_id": body["boot_id"]}
     if body["boot_id"] != d["boot"]:

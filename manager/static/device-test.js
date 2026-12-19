@@ -30,12 +30,13 @@ function suggest() {
   controls();
 }
 
-draft.onLoad(({ places }) => {
+export function testPlaces({ places }) {
   const previous = place.value;
   place.replaceChildren(...places.map((p) => new Option(placeLabel(p), p.number)));
   if (places.some((p) => p.number === Number(previous))) place.value = previous;
   suggest();
-});
+}
+draft.onLoad(testPlaces);
 place.addEventListener("change", suggest);
 stand.addEventListener("change", controls);
 

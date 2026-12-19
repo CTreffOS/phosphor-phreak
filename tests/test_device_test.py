@@ -29,6 +29,22 @@ class DeviceTest(OperatorTest):
     def status(self):
         return self.client.get(API).json()["test"]
 
+    def test_first_cue_is_visible_even_just_after_number_assignment(self):
+        spare = Shell(self, "a0b1c2d3e4f7")
+        spare.poll()
+        self.issue(spare.mac)
+        spare.poll()
+        self.assertEqual(spare.core.frame(spare.local()), [(0, 0, 0, 63)] * 12)
+
+    def test_normal_rgbw_level_changes_without_restarting_and_setup_wins(self):
+        self.issue(color="c8645028")
+        for level, expected in [(50, (50, 100, 40, 20)), (0, (0, 0, 0, 0))]:
+            self.client.post("/api/stands/brightness", json={"brightness": level}, headers=OPERATOR)
+            self.target.poll()
+            self.assertEqual(self.target.core.frame(self.target.local()), [expected] * 12)
+        self.target.core.hotspot()
+        self.assertNotEqual(self.target.core.frame(self.target.local())[0], (0, 0, 0, 0))
+
     def test_lost_ack_survives_restart_until_latest_expiry(self):
         self.issue()
         issued = self.now
