@@ -151,6 +151,28 @@ class ProvisionTest(unittest.TestCase):
 
 
 class Provisioning(ProvisionTest):
+    def test_wifi_is_prompted_once_and_only_written_to_each_identity(self):
+        with patch.object(self, "wait", side_effect=["Travel", "", KeyboardInterrupt]), \
+             patch.object(self, "ask", return_value="secret pass") as ask:
+            code, out = self.run_script("--wifi", "--loop")
+        self.assertEqual(code, 0)
+        ask.assert_called_once()
+        self.assertEqual(len(self.esptool.written), 2)
+        for written in self.esptool.written:
+            self.assertIn(b"Travel", written[0x11000])
+            self.assertIn(b"secret pass", written[0x11000])
+        self.assertNotIn("secret pass", str((out, self.manager.requests, self.esptool.runs)))
+
+    def test_bad_wifi_is_rejected_before_registration_or_usb(self):
+        for ssid, password in [("", "password"), ("é"*17, "password"),
+                               ("Travel", "short"), ("Travel", "é"*32), ("a\0b", "password")]:
+            with patch.object(self, "wait", return_value=ssid), \
+                 patch.object(self, "ask", return_value=password):
+                code, _ = self.run_script("--wifi")
+            self.assertNotEqual(code, 0)
+        self.assertEqual(self.manager.requests, [])
+        self.assertEqual(self.esptool.runs, [])
+
     def test_the_stand_is_registered_with_the_manager(self):
         self.run_script()
 

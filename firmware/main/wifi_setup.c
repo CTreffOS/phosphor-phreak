@@ -46,9 +46,15 @@ void wifi_setup_load(nvs_handle_t store, network_settings_t *network) {
 
 bool wifi_setup_testing(void) { return testing; }
 
+bool wifi_setup_save(nvs_handle_t store, const network_settings_t *network) {
+  if (nvs_set_blob(store,"wifi_ok",network,sizeof(*network)) != ESP_OK ||
+      nvs_commit(store) != ESP_OK) return false;
+  testing = false;
+  return true;
+}
+
 void wifi_setup_confirm(nvs_handle_t store,const network_settings_t *network) {
-  if (testing && nvs_set_blob(store,"wifi_ok",network,sizeof(*network))==ESP_OK &&
-      nvs_commit(store)==ESP_OK) testing=false;
+  if (testing) wifi_setup_save(store, network);
 }
 
 void wifi_setup_request(nvs_handle_t store) {

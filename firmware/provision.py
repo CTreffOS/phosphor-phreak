@@ -3,7 +3,8 @@
 
 Reads the stand's MAC, gets its stand number and key from the Manager, and
 writes the firmware build plus an identity record in one esptool run. NVS
-(the stored release, test network and brightness) is left untouched.
+(the stored release, test network and brightness) is never flashed. With
+--wifi the stand imports a new test network on first boot.
 """
 
 import argparse
@@ -36,10 +37,13 @@ IDENTITY_VERSION = 1
 NVS = range(0x9000, 0xF000)
 
 
-def identity_record(number, key):
-    """The raw identity partition: magic, version, stand number, key, CRC32, then 0xFF."""
+def identity_record(number, key, wifi=None):
+    """Keep the original identity intact; optional Wi-Fi starts at byte 64."""
     record = struct.pack("<4sBB32s", b"PPID", IDENTITY_VERSION, number, key)
     record += struct.pack("<I", zlib.crc32(record))
+    if wifi:
+        profile = struct.pack("<4s33s64s7x", b"PPW1", *wifi)
+        record = record.ljust(64, b"\xff") + profile + struct.pack("<I", zlib.crc32(profile))
     return record + b"\xff" * (IDENTITY_SIZE - len(record))
 
 
@@ -184,7 +188,7 @@ def register(manager, password, mac, number, replace):
     return registered
 
 
-def provision_one(args, password, esptool):
+def provision_one(args, password, esptool, wifi):
     build = Build(args.build)
     mac = read_mac(esptool, build, args.port)
     print(f"Stand MAC {mac}: registering with the Manager...", flush=True)
@@ -192,7 +196,7 @@ def provision_one(args, password, esptool):
     with tempfile.TemporaryDirectory() as folder:
         identity = Path(folder) / "identity.bin"
         with os.fdopen(os.open(identity, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
-            f.write(identity_record(number, key))
+            f.write(identity_record(number, key, wifi))
         esptool(build.write_flash(args.port, identity))
     print(f"Stand {number}: check the strip, put the sticker on")
 
@@ -209,6 +213,8 @@ def main(argv=None, *, esptool=run_esptool, ask=getpass.getpass, wait=input, env
                         help="with --number: take the number from the stand that holds it")
     parser.add_argument("--loop", action="store_true",
                         help="provision one stand after another")
+    parser.add_argument("--wifi", action="store_true",
+                        help="prompt once to replace the saved WPA2 test network")
     parser.add_argument("--build", type=Path, default=DEFAULT_BUILD,
                         help="ESP-IDF build directory")
     args = parser.parse_args(argv)
@@ -221,9 +227,18 @@ def main(argv=None, *, esptool=run_esptool, ask=getpass.getpass, wait=input, env
         parser.error("--manager must be an https:// URL (http:// only on this computer).")
     # Kept in memory only, never written anywhere.
     password = environ.get("MANAGER_PASSWORD") or ask("Manager password: ")
+    wifi = None
+    if args.wifi:
+        ssid = wait("Test network SSID: ").encode()
+        if not 1 <= len(ssid) <= 32 or b"\0" in ssid:
+            raise SystemExit("Test network SSID must be 1–32 UTF-8 bytes without NUL.")
+        secret = ask("Test network password: ").encode()
+        if not 8 <= len(secret) <= 63 or b"\0" in secret:
+            raise SystemExit("Test network password must be 8–63 UTF-8 bytes without NUL.")
+        wifi = ssid, secret
     while True:
         try:
-            provision_one(args, password, esptool)
+            provision_one(args, password, esptool, wifi)
         except SystemExit as failure:
             if not args.loop:
                 raise

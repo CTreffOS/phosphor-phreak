@@ -135,6 +135,17 @@ Optionen: `--loop` für mehrere Stände nacheinander (Passwort nur einmal),
 `--port` und `--manager` (Standard `https://manager.phosphor-phreak.de`).
 Ein bekannter Stand behält seine Standnummer.
 
+### Testnetz per USB einstellen
+
+Mit `.venv/bin/python firmware/provision.py --wifi` fragt das Skript einmal
+nach SSID (1–32 UTF-8-Bytes) und verdeckt nach dem WPA2-Passwort (8–63
+UTF-8-Bytes). Mit `--loop` gelten beide Angaben für alle Stände des Laufs.
+Die Zugangsdaten gehen nur per USB an den Stand. Beim ersten Start ersetzt
+er das gespeicherte Testnetz **ohne Verbindungsprüfung**, auch wenn nur
+`40C3` erreichbar ist. Ohne `--wifi` bleibt das Testnetz erhalten.
+`40C3` hat weiterhin Vorrang. Das Testnetz lässt sich später per BOOT-Hotspot
+ändern.
+
 ### Testnetz einstellen (BOOT-Hotspot)
 
 Ein Stand verbindet sich mit `40C3`, wenn er es sieht, sonst mit seinem

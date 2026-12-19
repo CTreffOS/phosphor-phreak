@@ -507,11 +507,26 @@ static void poll_task(void *arg) {
 /* The identity record: the provisioned stand number and the stand's key, or
  * false if the partition is missing or holds no valid record. */
 static bool read_identity(uint16_t *number) {
-  uint8_t rec[STAND_IDENTITY_RECORD];
+  uint8_t rec[STAND_USB_WIFI_OFFSET + STAND_USB_WIFI_SIZE];
   const esp_partition_t *part = esp_partition_find_first(
       ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "identity");
-  return part && esp_partition_read(part, 0, rec, sizeof(rec)) == ESP_OK &&
-         stand_identity(rec, sizeof(rec), number, key);
+  if (!part || esp_partition_read(part, 0, rec, sizeof(rec)) != ESP_OK ||
+      !stand_identity(rec, sizeof(rec), number, key)) return false;
+
+  /* wifi_setup_load has consumed any older hotspot trial. Only clear the
+   * USB profile after commit, so a power cut before then retries the import. */
+  network_settings_t usb = {0};
+  if (stand_usb_wifi(rec, sizeof(rec), usb.ssid, usb.password)) {
+    if (wifi_setup_save(store, &usb)) {
+      network = usb;
+      memset(rec, 0, STAND_USB_WIFI_SIZE);
+      if (esp_partition_write(part, STAND_USB_WIFI_OFFSET, rec, STAND_USB_WIFI_SIZE) != ESP_OK)
+        ESP_LOGE("network", "clearing USB test network failed");
+    } else {
+      ESP_LOGE("network", "saving USB test network failed");
+    }
+  }
+  return true;
 }
 void app_main(void) {
   ESP_ERROR_CHECK(nvs_flash_init());

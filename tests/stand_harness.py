@@ -195,6 +195,15 @@ def identity(record):
     return number.value, key.raw
 
 
+def usb_wifi(record):
+    decode = library().stand_usb_wifi
+    decode.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_char_p]
+    decode.restype = c.c_bool
+    ssid, password = c.create_string_buffer(33), c.create_string_buffer(64)
+    if decode(record, len(record), ssid, password):
+        return ssid.value, password.value
+
+
 def hotspot_channel(heard):
     """The hotspot's channel, given the primary channels of the access points heard."""
     return library().stand_hotspot_channel(bytes(heard), len(heard))

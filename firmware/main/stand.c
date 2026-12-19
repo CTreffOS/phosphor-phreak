@@ -677,13 +677,27 @@ static uint32_t crc32(const uint8_t *p, size_t n) {
   return ~crc;
 }
 
+static bool valid_crc(const uint8_t *record, size_t size) {
+  const uint8_t *p = record + size - 4;
+  return crc32(record, size - 4) ==
+         (p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24);
+}
+
+bool stand_usb_wifi(const uint8_t *record, size_t n, char ssid[33], char password[64]) {
+  if (n < STAND_USB_WIFI_OFFSET + STAND_USB_WIFI_SIZE) return false;
+  const uint8_t *p = record + STAND_USB_WIFI_OFFSET;
+  if (memcmp(p, "PPW1", 4) || !valid_crc(p, STAND_USB_WIFI_SIZE) ||
+      !p[4] || p[4 + 32] || memchr(p + 37, 0, 8) || p[37 + 63])
+    return false;
+  memcpy(ssid, p + 4, 33);
+  memcpy(password, p + 37, 64);
+  return true;
+}
+
 bool stand_identity(const uint8_t *record, size_t n, uint16_t *number,
                     uint8_t key[32]) {
-  enum { CRC_AT = STAND_IDENTITY_RECORD - 4, VERSION = 1 };
-  if (n < STAND_IDENTITY_RECORD || memcmp(record, "PPID", 4) || record[4] != VERSION ||
-      crc32(record, CRC_AT) != (uint32_t)(record[CRC_AT] | record[CRC_AT + 1] << 8 |
-                                          record[CRC_AT + 2] << 16 |
-                                          (uint32_t)record[CRC_AT + 3] << 24))
+  if (n < STAND_IDENTITY_RECORD || memcmp(record, "PPID", 4) || record[4] != 1 ||
+      !valid_crc(record, STAND_IDENTITY_RECORD))
     return false;
   *number = record[5];
   memcpy(key, record + 6, 32);

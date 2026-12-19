@@ -26,6 +26,8 @@ enum {
   STAND_OFFLINE_SHOW = 14 + 8 + 13 * STAND_OFFLINE_CUES,
   /* The identity record: "PPID", version, stand number, key, CRC32. */
   STAND_IDENTITY_RECORD = 4 + 1 + 1 + 32 + 4,
+  STAND_USB_WIFI_OFFSET = 64,
+  STAND_USB_WIFI_SIZE = 112,
 };
 
 /* The network a stand is on: none (not joined, or no address), or an address
@@ -139,6 +141,8 @@ typedef struct {
  * provisioned stand number and the stand's key. */
 bool stand_identity(const uint8_t *record, size_t n, uint16_t *number,
                     uint8_t key[32]);
+/* Optional one-time test network in the same partition. */
+bool stand_usb_wifi(const uint8_t *record, size_t n, char ssid[33], char password[64]);
 
 size_t stand_size(void);
 void stand_init(Stand *s, const uint8_t mac[6]);

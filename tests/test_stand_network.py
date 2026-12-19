@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_stand import MAC, MINUTE, SECOND  # also puts editor/ on the path
 
-from stand_harness import Stand, Wifi, identity
+from stand_harness import Stand, Wifi, identity, usb_wifi
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "firmware"))
 from provision import identity_record
@@ -102,6 +102,16 @@ class NetworkState(unittest.TestCase):
 
 
 class IdentityRecord(unittest.TestCase):
+    def test_optional_usb_network_has_its_own_integrity_check(self):
+        wifi = ("é".encode() * 16, b"x" * 63)
+        record = identity_record(7, KEY, wifi)
+        self.assertEqual(identity(record), (7, KEY))
+        self.assertEqual(usb_wifi(record), wifi)
+        self.assertIsNone(usb_wifi(identity_record(7, KEY)))
+        self.assertIsNone(usb_wifi(record[:100]))
+        self.assertIsNone(usb_wifi(record[:110] + b"!" + record[111:]))
+        self.assertIsNone(usb_wifi(identity_record(7, KEY, (b"Travel", b"short"))))
+
     def test_reads_the_number_and_key_the_provisioning_script_writes(self):
         self.assertEqual(identity(identity_record(7, KEY)), (7, KEY))
 

@@ -13,6 +13,7 @@ typedef struct {
 /* A pending profile is consumed once. The last confirmed profile survives a
  * failed trial or power loss. All profile writes run before restart or at boot. */
 void wifi_setup_load(nvs_handle_t store, network_settings_t *network);
+bool wifi_setup_save(nvs_handle_t store, const network_settings_t *network);
 void wifi_setup_confirm(nvs_handle_t store, const network_settings_t *network);
 bool wifi_setup_testing(void);
 /* Reboot into the setup hotspot; at boot, whether that was asked for. */
