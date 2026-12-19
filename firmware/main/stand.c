@@ -8,6 +8,23 @@
 
 #include "engine.h"
 
+bool stand_verify_firmware(const uint8_t *image, size_t size,
+                           bool (*verify)(const uint8_t *, size_t)) {
+  enum { SECTOR = 4096, SLOT = 0x1e0000, APP_DESC = 24 + 8 };
+  if (!verify || !image || size < 2 * SECTOR || size > SLOT || size % SECTOR ||
+      image[0] != 0xe9 || image[12] != 5 || image[13] != 0 || image[23] != 1 ||
+      memcmp(image + APP_DESC, "\x32\x54\xcd\xab", 4) ||
+      memcmp(image + APP_DESC + 48, "phosphor_phreak", sizeof("phosphor_phreak")))
+    return false;
+  /* Match the Manager's single v2 RSA block. IDF checks the first block;
+   * don't leave room for additional keys in the next running image. */
+  const uint8_t *sig = image + size - SECTOR;
+  if (memcmp(sig, "\xe7\x02\0\0", 4)) return false;
+  for (size_t i = 1200; i < SECTOR; i++)
+    if (sig[i] != (i < 1216 ? 0 : 0xff)) return false;
+  return verify(image, size);
+}
+
 enum { HEADER = 14, PLACE_BYTES = 8, CUE_BYTES = 13, FADE_IN_US = 300000 };
 /* A release fades in over FADE_IN_US, after the one before fades out over
  * SWITCH_FADE_US. At boot the strip waits up to SYNC_WAIT_US for time. */
