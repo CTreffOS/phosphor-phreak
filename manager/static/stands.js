@@ -1,6 +1,7 @@
 // The Stands tab: every stand, refreshed every 2 s, with Identify per stand.
 import { clearNotice, get, notify, post } from "./api.js";
 import { placeLabel } from "./labels.js";
+import { refreshImages } from "./firmware.js";
 
 const REFRESH_MS = 2000;
 // How long an Identify button says "Sent": about one poll and a margin.
@@ -43,6 +44,7 @@ const identified = new Map();
 export function start() {
   if (running) return;
   running = true;
+  refreshImages();
   refresh();
 }
 

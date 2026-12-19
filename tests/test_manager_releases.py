@@ -285,6 +285,96 @@ class Approval(RoomTest):
         self.assertEqual(self.approve().json()["revision"], 52)
 
 
+class Restore(RoomTest):
+    def setUp(self):
+        super().setUp()
+        self.room()
+        self.now = self.approve().json()["start_time"]
+        self.put_draft([place(1, 2, "New"), place(2, 1, active=False),
+                        place(3, 1, "Hackspace")], [FAST])
+        self.live_start = self.approve().json()["start_time"]
+
+    def restore_review(self):
+        return self.client.post("/api/release/restore/review", json={"restore": 1},
+                                headers=OPERATOR)
+
+    def restore(self, repairs, live=2):
+        return self.client.post("/api/release/approve", headers=OPERATOR,
+                                json={"restore": 1, "live": live, "repairs": repairs})
+
+    def test_an_intervening_approval_requires_fresh_review_even_after_start(self):
+        self.now = self.live_start
+        baseline = self.restore_review().json()["live"]
+        next_release = self.approve().json()
+        self.assertEqual(self.restore({"2": 1}, baseline).status_code, 409)
+        self.now = next_release["start_time"]
+        self.assertEqual(self.restore({"2": 1}, baseline).status_code, 409)
+        fresh = self.restore_review().json()["live"]
+        self.assertEqual(self.restore({"2": 1}, fresh).json()["revision"], 4)
+        self.assertEqual(self.restore({"2": 1}, fresh).status_code, 409)
+
+    def test_repairs_are_validated_and_only_used_for_a_fresh_release(self):
+        self.now = self.live_start
+        history = self.client.get("/api/releases").json()
+        draft = self.put_draft([place(1, name="Experiment")]).json()
+        for repairs in ({}, {"2": 2}, {"2": 99}):
+            self.assertEqual(self.restore(repairs).status_code, 422)
+        for repairs in ({"2": True}, {"3": 1}, []):
+            self.assertEqual(self.restore(repairs).status_code, 400)
+        restored = self.restore({"2": 1}).json()
+        self.assertEqual(restored["revision"], 3)
+        self.assertEqual(restored["start_time"], self.now + 32 * SECOND)
+        newest, *prior = self.client.get("/api/releases").json()
+        self.assertEqual(prior, history)
+        self.assertEqual(newest["places"], [
+            place(1, 2, "Hackspace", x=0.25) | {"mac": "a0b1c2d3e4f6"},
+            place(2, 1, x=0.75) | {"mac": "a0b1c2d3e4f5"},
+        ])
+        self.assertEqual(newest["cues"], [DEFAULT])
+        self.assertEqual(self.draft(), draft)
+        self.now = restored["start_time"]
+        self.assertEqual(self.review()["differences"], ["places and assignments"])
+        self.put_draft([place(1, 2, "Hackspace", x=0.25), place(2, 1, x=0.75)], [FAST])
+        self.assertEqual(self.review()["differences"], ["cues"])
+        self.client.post("/api/draft/reset", json={}, headers=OPERATOR)
+        self.assertEqual(self.review()["differences"], [])
+
+    def test_review_waits_then_matches_live_included_places_by_number_only(self):
+        history = self.client.get("/api/releases").json()
+        draft = self.draft()
+        self.client.close()
+        self.client = self.start()  # Review existing Stage 1 history after reopening.
+        self.assertEqual(len(history), 2)
+        self.assertEqual(self.restore_review().status_code, 409)
+        self.now = self.live_start
+        review = self.restore_review().json()
+        self.assertEqual(review["live"], 2)
+        self.assertEqual(review["places"], [place(1, 2, "Hackspace", x=0.25),
+                                            place(2, x=0.75)])
+        self.assertEqual(review["cues"], [DEFAULT])
+        self.assertEqual(review["changes"], [
+            "Place 1 renamed from New to Hackspace.",
+            "Place 2 has no live assignment.",
+            "Place 3 (Hackspace) will be removed.",
+        ])
+        self.assertEqual(review["stands"], [1, 2])
+        self.assertEqual(self.draft(), draft)
+        self.assertEqual(self.client.get("/api/releases").json(), history)
+
+    def test_restoring_an_exclusion_warns_and_does_not_assign_the_excluded_mac(self):
+        self.now = self.live_start
+        self.room()
+        self.now = self.approve().json()["start_time"]
+        review = self.client.post("/api/release/restore/review", headers=OPERATOR,
+                                  json={"restore": 2}).json()
+        self.assertIn("Place 2 will be excluded.", review["changes"])
+        response = self.client.post("/api/release/approve", headers=OPERATOR,
+                                    json={"restore": 2, "live": 3, "repairs": {"3": 2}})
+        self.assertEqual(response.status_code, 200)
+        restored = self.client.get("/api/releases").json()[0]
+        self.assertEqual(restored["places"][1], place(2, 2, active=False))
+
+
 class Reset(RoomTest):
     def reset(self):
         return self.client.post("/api/draft/reset", json={}, headers=OPERATOR)
@@ -485,6 +575,7 @@ class OperatorChanges(OperatorTest):
             ("PUT", "/api/draft"),
             ("POST", "/api/draft/reset"),
             ("POST", "/api/release/approve"),
+            ("POST", "/api/release/restore/review"),
         ):
             with self.subTest(path=path):
                 response = self.client.request(method, path, json={"version": 1})

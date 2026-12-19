@@ -1,0 +1,9 @@
+# Optional, so existing deployments can keep serving shows without a firmware key.
+services:
+  manager:
+    secrets:
+      - firmware_public.pem
+
+secrets:
+  firmware_public.pem:
+    file: /etc/phosphor-phreak/firmware_public.pem
