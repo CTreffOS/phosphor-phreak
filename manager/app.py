@@ -15,7 +15,7 @@ from starlette.staticfiles import StaticFiles
 import show
 from show import MAC
 
-from . import shows, stands
+from . import firmware, shows, stands
 from .checks import is_count, is_int
 
 STATIC = Path(__file__).parent / "static"
@@ -46,7 +46,8 @@ def open_database(path):
     db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
-    db.executescript(stands.SCHEMA + shows.SCHEMA)
+    db.execute("PRAGMA foreign_keys=ON")
+    db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA)
     return db
 
 
@@ -61,7 +62,7 @@ def transaction(db):
     db.execute("COMMIT")
 
 
-def operator_change(handler):
+def operator_change(handler, *, firmware_upload=False):
     """Accept an operator change only as JSON with `X-Manager: 1`.
 
     A cross-site form or fetch can't set the header without a preflight,
@@ -77,7 +78,16 @@ def operator_change(handler):
         ):
             return JSONResponse({"error": "Send JSON."}, status_code=415)
         try:
-            body = json.loads(await request.body())
+            if firmware_upload:
+                # Bound even chunked uploads before decoding JSON/base64.
+                raw = bytearray()
+                async for chunk in request.stream():
+                    if len(raw) + len(chunk) > firmware.SLOT * 4 // 3 + 1024:
+                        return JSONResponse({"error": firmware.SIZE_ERROR}, status_code=413)
+                    raw.extend(chunk)
+            else:
+                raw = await request.body()
+            body = json.loads(raw)
         except (ValueError, RecursionError):
             return JSONResponse({"error": "Send valid JSON."}, status_code=400)
         return await handler(request, body)
@@ -98,6 +108,9 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     manager_now = clock or now_us
     database = database or database_path()
     fleet_key = read_fleet_key(fleet_key_file or fleet_key_path())
+    firmware_key = firmware.public_key(os.environ.get(
+        "MANAGER_FIRMWARE_PUBLIC_KEY", "/run/secrets/firmware_public.pem"
+    ))
     db = open_database(database)
     # Highest counter seen per (MAC, boot ID); in memory only, by design.
     counters = {}
@@ -239,6 +252,28 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     async def get_releases(request):
         return JSONResponse(shows.history(db))
 
+    async def get_firmware(request):
+        return JSONResponse(firmware.listing(db))
+
+    async def post_firmware(request, body):
+        try:
+            with transaction(db):
+                identity, added = firmware.upload(db, body, firmware_key)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        return JSONResponse(identity, status_code=201 if added else 200)
+
+    @operator_change
+    async def delete_firmware(request, body):
+        digest = request.path_params["sha256"]
+        try:
+            deleted = db.execute("DELETE FROM firmware_files WHERE sha256 = ?", (digest,))
+        except sqlite3.IntegrityError:
+            return JSONResponse({"error": "Image in use by a rollout."}, status_code=409)
+        if not deleted.rowcount:
+            return JSONResponse({"error": "No such image."}, status_code=404)
+        return JSONResponse({"deleted": digest})
+
     async def page(request):
         return FileResponse(STATIC / "index.html")
 
@@ -260,6 +295,9 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/stands", get_stands, methods=["GET"]),
             Route("/api/stands/{mac}/identify", post_identify, methods=["POST"]),
             Route("/api/provision", post_provision, methods=["POST"]),
+            Route("/api/firmware", get_firmware, methods=["GET"]),
+            Route("/api/firmware", operator_change(post_firmware, firmware_upload=True), methods=["POST"]),
+            Route("/api/firmware/{sha256}/delete", delete_firmware, methods=["POST"]),
         ]
     )
     return app

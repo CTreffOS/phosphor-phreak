@@ -1,7 +1,6 @@
 esphome==2026.11.0
 # Manager (Starlette app, httpx for its test client) and USB provisioning.
-# esptool matches the version esphome pins.
-esptool==5.6.0
+# manager/requirements.txt pins esptool to the version esphome uses.
 httpx==0.29.0
 # The deploy tests read compose.yaml.
 PyYAML==6.0.3

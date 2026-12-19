@@ -107,6 +107,63 @@ Bereitschaft prüfen, bevor Stände den Manager nutzen:
 - [ ] Ein Sicherungslauf wie oben, dann
       `tar tvf manager-….tar` listet `manager.sqlite3` und `fleet_key`.
 
+## Signierte Firmware für die Bildbibliothek
+
+Einmal auf dem Build-Rechner im Projektverzeichnis (Python-Umgebung aus
+`requirements.txt`, esptool 5.6.0): einen eigenen RSA-3072-Schlüssel für
+ESP-IDF-Signaturen v2 erzeugen. Der Flottenschlüssel bleibt ausschließlich
+für die Anmeldung der Stände zuständig.
+
+```sh
+umask 077
+keys="$HOME/.config/phosphor-phreak"
+mkdir -p "$keys"
+.venv/bin/python -m espsecure generate-signing-key --version 2 "$keys/firmware-signing.pem"
+.venv/bin/python -m espsecure extract-public-key --version 2 \
+  --keyfile "$keys/firmware-signing.pem" "$keys/firmware_public.pem"
+```
+
+`firmware-signing.pem` separat auf einem verschlüsselten Offline-Datenträger
+sichern und die Wiederherstellung prüfen. Nie auf den VPS, ins Repository,
+in Build-Artefakte oder Logs kopieren. Verlust oder Wechsel kann einen
+USB-Besuch an jedem Stand erfordern.
+
+Nur `firmware_public.pem` auf dem VPS unter
+`/etc/phosphor-phreak/firmware_public.pem` ablegen (für UID 10001 lesbar).
+In `.env` `COMPOSE_FILE=compose.yaml:compose.firmware.yaml` ergänzen und den
+Manager wie oben neu bereitstellen. Bei Wiederherstellung auch diesen
+öffentlichen Schlüssel erneut installieren. Ohne Docker den Dateipfad mit
+`MANAGER_FIRMWARE_PUBLIC_KEY` setzen. Fehlt der Schlüssel, bleiben Uploads
+gesperrt. Die Datenbank enthält die hochgeladenen Anwendungen.
+
+Je Version einmal lokal bauen (ESP-IDF 5.5.6 und Rust wie unten; frisches
+Build-Verzeichnis, Versionsnummer anpassen). Die zusätzliche Konfiguration
+aktiviert die Signaturprüfung bei Updates ohne Hardware Secure Boot.
+ESP-IDF verwendet dafür den öffentlichen Schlüssel im Signaturblock der
+laufenden, ursprünglich per USB installierten Anwendung.
+
+```sh
+keys="$HOME/.config/phosphor-phreak"
+out="$PWD/firmware/build/signed"
+idf.py -C firmware -B "$out" -DSDKCONFIG="$out/sdkconfig" \
+  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.signed" \
+  -DIDF_TARGET=esp32c3 -DPROJECT_VER=0.4.0 build
+.venv/bin/python -m espsecure sign-data --version 2 \
+  --keyfile "$keys/firmware-signing.pem" -o "$out/signed.bin" "$out/phosphor_phreak.bin"
+.venv/bin/python -m espsecure verify-signature --version 2 \
+  --keyfile "$keys/firmware_public.pem" "$out/signed.bin"
+sha256sum "$out/signed.bin"
+```
+
+Nur nach erfolgreicher Prüfung **Stands → Firmware images** öffnen,
+`signed.bin` wählen und **Validate and upload** drücken. Version und volle
+SHA-256 mit dem lokalen Ergebnis vergleichen. Die Grenze von 1.966.080 Bytes
+schließt den Signatursektor ein. Dieselbe Datei für alle Stände aufbewahren:
+erneutes Signieren ändert den Hash. Auch ältere signierte Versionen können
+gespeichert werden. Ein Upload startet kein Update. **Delete image** entfernt
+ungenutzte Dateien; die Identität bleibt für die Historie erhalten.
+Der Build allein rüstet vorhandene Stände nicht nach.
+
 ## Show-Firmware per USB einrichten
 
 Voraussetzung: ESP-IDF 5.5.6 mit aktiviertem Build-Environment für ESP32-C3,

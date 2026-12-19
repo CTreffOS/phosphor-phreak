@@ -8,7 +8,19 @@ Spec: [Stage 2](../spec.md), stories 22–25, 38. ADR 0003.
 
 **Status:** ready-for-agent
 
-- [ ] Document a reproducible ESP-IDF signing workflow and separate private key backup off the VPS. Supply only public verification material to the Manager and stands. Keep signing independent of poll authentication and private credentials out of artifacts, logs and Git.
-- [ ] Protect uploads and deletions as operator actions. Validate application format, chip, project, signature and signed size against the 1,966,080-byte slot. Deduplicate using full SHA-256.
-- [ ] Show validation results, version and image hash in Stands. Persist images across restarts. Permit deletion of unused images only, retaining historical identity for rollout records. Upload alone never offers an update.
-- [ ] Test with disposable keys and valid signed images, wrong signer, modified bytes, wrong project or chip, size boundary, duplicate upload and restart. Exercise upload, inspection and deletion in the browser.
+- [x] Document a reproducible ESP-IDF signing workflow and separate private key backup off the VPS. Supply only public verification material to the Manager and stands. Keep signing independent of poll authentication and private credentials out of artifacts, logs and Git.
+- [x] Protect uploads and deletions as operator actions. Validate application format, chip, project, signature and signed size against the 1,966,080-byte slot. Deduplicate using full SHA-256.
+- [x] Show validation results, version and image hash in Stands. Persist images across restarts. Permit deletion of unused images only, retaining historical identity for rollout records. Upload alone never offers an update.
+- [x] Test with disposable keys and valid signed images, wrong signer, modified bytes, wrong project or chip, size boundary, duplicate upload and restart.
+- [ ] Exercise upload, inspection and deletion in the browser.
+
+Verification: built native and WebAssembly engines. ESP-IDF 5.5.6 built the
+ESP32-C3 application with `sdkconfig.signed`; espsecure 5.6.0 signed and
+verified a 1,052,672-byte image with a disposable key. The Manager test client
+accepted it as version 0.4.0. All 289 tests passed before integration.
+Browser checks are reserved for central verification. No deployment or flash.
+
+Integration: ticket 07 should reference `firmware_files(sha256)` from active
+work (foreign keys enabled; deletion returns 409 on conflict). Historical
+records can reference `firmware_images(sha256)` after the bytes are deleted.
+There are no active rollouts to exercise in ticket 05.

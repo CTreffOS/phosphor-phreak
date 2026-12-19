@@ -119,6 +119,16 @@
   </section>
   <section role="tabpanel" id="stands" aria-labelledby="tab-stands" hidden>
     <h2 class="section">Stands</h2>
+    <details id="firmware-library">
+      <summary>Firmware images</summary>
+      <p>Upload a signed ESP32-C3 application (up to 1,966,080 bytes). Uploading never starts an update.</p>
+      <form id="firmware-upload">
+        <input aria-label="Signed firmware image" type="file" accept=".bin" required>
+        <button class="primary">Validate and upload</button>
+      </form>
+      <p id="firmware-result" role="status"></p>
+      <ul id="firmware-images"></ul>
+    </details>
     <p class="summary" id="stands-summary">Loading…</p>
     <ol class="stand-list" id="stand-list"></ol>
   </section>
