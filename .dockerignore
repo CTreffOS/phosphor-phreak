@@ -1,0 +1,6 @@
+# Only what manager/Dockerfile copies; keeps keys, builds and venvs out of the context.
+*
+!manager/
+!editor/show.py
+!editor/plan.py
+manager/__pycache__/

@@ -28,6 +28,65 @@ Weißkanal. **Apply cue** übernimmt eine Bearbeitung in den Entwurf.
 Raumplan, Gerätezuordnung und Timeline gemeinsam. Frühere Raumpläne lassen
 sich als Projekt mit dem lila Standardpuls öffnen.
 
+## Manager auf dem VPS
+
+Der **Manager** läuft als Container hinter dem vorhandenen Traefik im
+externen Netz `proxy-net`, ohne eigene Host-Ports. Die Datenbank liegt im
+benannten Volume `manager-data`. Basicauth schützt jeden Pfad außer
+`/stand/`. Die Stände signieren ihre Abfragen selbst.
+
+Einmalig auf dem VPS:
+
+1. Flottenschlüssel erzeugen. Er liegt außerhalb des Repositorys, gehört dem
+   Container-Benutzer (UID 10001) und wird nie überschrieben:
+   `sudo install -d -m 0700 /etc/phosphor-phreak`, dann
+   `sudo sh -c 'umask 077; set -C; openssl rand -hex 32 > /etc/phosphor-phreak/fleet.key'`
+   und `sudo chown 10001:10001 /etc/phosphor-phreak/fleet.key`. Der Container
+   liest ihn als Docker-Secret `/run/secrets/fleet_key`, schreibgeschützt.
+   Ohne diesen Schlüssel können sich die vorhandenen Stände nicht mehr
+   anmelden. Deshalb in jede Sicherung aufnehmen (siehe unten).
+2. `.env.example` nach `.env` neben `compose.yaml` kopieren (nicht in Git).
+   Den TLS-Entrypoint und den Cert-Resolver aus den Traefik-Labels eines
+   funktionierenden Nachbardienstes übernehmen. Der Resolver muss
+   RSA-Zertifikate ausstellen (`keyType`, Standard `RSA4096`), damit die
+   Kette bei ISRG Root X1 endet. Die Passwortzeile mit
+   `htpasswd -nB operator` (Paket `apache2-utils`) erzeugen und in einfachen
+   Anführungszeichen als `MANAGER_HTPASSWD` eintragen.
+3. DNS: A- und AAAA-Eintrag für `manager.phosphor-phreak.de` auf den VPS.
+
+Bereitstellen und aktualisieren, im Checkout auf dem VPS:
+`git pull && docker compose up -d --build`. Eine laufende Show auf den
+Ständen bemerkt einen Neustart des Managers nicht.
+
+Sichern auf den Laptop, vor und während der Veranstaltung (Datenbank und
+Flottenschlüssel in einem tar, auch bei laufendem Manager):
+
+```sh
+(umask 077; ssh vps 'cd phosphor-phreak && docker compose exec -T manager python -m manager.backup' > manager-$(date +%F-%H%M).tar)
+```
+
+`vps` und den Pfad zum Checkout anpassen; der SSH-Benutzer braucht
+Docker-Rechte. Die Datei enthält den
+Flottenschlüssel und gehört nicht in Git oder eine Cloud.
+
+Bereitschaft prüfen, bevor Stände den Manager nutzen:
+
+- [ ] `dig +short A manager.phosphor-phreak.de` und `… AAAA …` zeigen beide
+      auf den VPS. Die Stände laufen im Veranstaltungsnetz oft nur mit IPv6.
+- [ ] RSA-Zertifikat mit Kette bis ISRG Root X1:
+      `openssl s_client -connect manager.phosphor-phreak.de:443 -servername manager.phosphor-phreak.de -showcerts </dev/null`
+      zeigt einen RSA-Schlüssel (`Server public key is 4096 bit`, kein
+      `ECDSA`), und das letzte `i:` der Kette lautet `ISRG Root X1`.
+- [ ] chrony läuft auf dem VPS und ist synchron (`chronyc tracking`,
+      `Leap status : Normal`). Die Uhr des Managers ist die Uhr der Show.
+- [ ] Basicauth überall außer `/stand/`:
+      `curl -s -o /dev/null -w '%{http_code}\n' https://manager.phosphor-phreak.de/api/draft`
+      ergibt `401`, und
+      `curl -s -X POST -d '{}' https://manager.phosphor-phreak.de/stand/v1/poll`
+      ergibt `{"error":"malformed poll"}` vom Manager, nicht `401`.
+- [ ] Ein Sicherungslauf wie oben, dann
+      `tar tvf manager-….tar` listet `manager.sqlite3` und `fleet_key`.
+
 ## Show-Firmware per USB einrichten
 
 Voraussetzung: ESP-IDF 5.5.6 mit aktiviertem Build-Environment für ESP32-C3,

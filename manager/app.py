@@ -20,6 +20,14 @@ def now_us():
     return time.time_ns() // 1000
 
 
+def database_path():
+    return os.environ.get("MANAGER_DATABASE", "/data/manager.sqlite3")
+
+
+def fleet_key_path():
+    return os.environ.get("MANAGER_FLEET_KEY", "/run/secrets/fleet_key")
+
+
 def read_fleet_key(path):
     key = bytes.fromhex(Path(path).read_text().strip())
     if len(key) != 32:
@@ -81,10 +89,8 @@ def refused():
 def create_app(database=None, fleet_key_file=None, clock=None):
     """The Manager app; `clock` gives Manager time in Unix µs (tests set it)."""
     manager_now = clock or now_us
-    database = database or os.environ.get("MANAGER_DATABASE", "/data/manager.sqlite3")
-    fleet_key = read_fleet_key(
-        fleet_key_file or os.environ.get("MANAGER_FLEET_KEY", "/run/secrets/fleet_key")
-    )
+    database = database or database_path()
+    fleet_key = read_fleet_key(fleet_key_file or fleet_key_path())
     db = open_database(database)
     # Highest counter seen per (MAC, boot ID); in memory only, by design.
     counters = {}
