@@ -6,7 +6,7 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Manager server: auth, dep
 
 **Blocked by:** 03 (Manager answers signed stand polls).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 - [x] Dockerfile (Python stage; leave room for the wasm stage added in 09) and Compose file: `restart: unless-stopped`, external `proxy-net`, no host ports, named volume for SQLite, fleet key as a read-only Docker secret
 - [x] Traefik labels for `Host(manager.phosphor-phreak.de)`: one router with basicauth (htpasswd outside Git), one for the `/stand/` prefix without it; placeholders and a note for copying the entrypoint and cert resolver names from a neighbour service; RSA key noted
@@ -22,4 +22,4 @@ Decisions taken here:
 - The container runs as UID 10001. A Compose file secret is a bind mount that keeps the host file's owner and mode, so the fleet key on the VPS is `chown 10001:10001`, mode 0600.
 - The htpasswd line, the entrypoint name and the cert resolver name live in `.env` next to `compose.yaml` (gitignored; `.env.example` shows the keys). Compose refuses to start while any of them is missing.
 - The backup is `python -m manager.backup` run through `docker compose exec`. It writes SQLite's online backup and the fleet key as a tar to stdout, so the README line needs neither `sqlite3` nor root on the VPS.
-- Restoring is not documented yet. On a fresh volume, `docker compose cp` would leave the database owned by root. Worth a short step before the event.
+- Restoring onto a fresh VPS is in the README. It writes the database through `docker compose run` as UID 10001; it hasn't been tried with Docker, so rehearse it once before the event.

@@ -3,4 +3,6 @@ esphome==2026.11.0
 # esptool matches the version esphome pins.
 esptool==5.6.0
 httpx==0.29.0
+# The deploy tests read compose.yaml.
+PyYAML==6.0.3
 -r manager/requirements.txt

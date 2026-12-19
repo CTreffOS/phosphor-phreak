@@ -17,7 +17,7 @@
 
 From the repository root, rebuild the native preview engine and run the suite
 with the project's virtual environment (`.venv`, from `requirements.txt`; the
-Manager tests need Starlette):
+Manager tests need Starlette and PyYAML):
 
 ```sh
 sh editor/build-engine.sh

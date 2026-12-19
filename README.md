@@ -38,7 +38,8 @@ benannten Volume `manager-data`. Basicauth schützt jeden Pfad außer
 Einmalig auf dem VPS:
 
 1. Flottenschlüssel erzeugen. Er liegt außerhalb des Repositorys, gehört dem
-   Container-Benutzer (UID 10001) und wird nie überschrieben:
+   Container-Benutzer (UID 10001, auf dem VPS sonst unbenutzt) und wird nie
+   überschrieben:
    `sudo install -d -m 0700 /etc/phosphor-phreak`, dann
    `sudo sh -c 'umask 077; set -C; openssl rand -hex 32 > /etc/phosphor-phreak/fleet.key'`
    und `sudo chown 10001:10001 /etc/phosphor-phreak/fleet.key`. Der Container
@@ -62,12 +63,21 @@ Sichern auf den Laptop, vor und während der Veranstaltung (Datenbank und
 Flottenschlüssel in einem tar, auch bei laufendem Manager):
 
 ```sh
-(umask 077; ssh vps 'cd phosphor-phreak && docker compose exec -T manager python -m manager.backup' > manager-$(date +%F-%H%M).tar)
+f=manager-$(date +%F-%H%M).tar; (umask 077; ssh vps 'cd phosphor-phreak && docker compose exec -T manager python -m manager.backup' > "$f") || rm -f "$f"
 ```
 
 `vps` und den Pfad zum Checkout anpassen; der SSH-Benutzer braucht
-Docker-Rechte. Die Datei enthält den
-Flottenschlüssel und gehört nicht in Git oder eine Cloud.
+Docker-Rechte. Schlägt der Lauf fehl, bleibt keine Datei zurück. Die Datei
+enthält den Flottenschlüssel und gehört nicht in Git oder eine Cloud.
+
+Wiederherstellen auf einem neuen VPS (leeres Volume, vor dem ersten
+`docker compose up`; noch nicht mit Docker erprobt): Schritte 2 und 3 oben
+wie beschrieben, Schritt 1 ersetzen durch
+`tar xOf manager-….tar fleet_key | ssh vps "sudo sh -c 'umask 077; set -C; cat > /etc/phosphor-phreak/fleet.key' && sudo chown 10001:10001 /etc/phosphor-phreak/fleet.key"`
+(vorher `/etc/phosphor-phreak` wie in Schritt 1 anlegen), dann
+`tar xOf manager-….tar manager.sqlite3 | ssh vps 'cd phosphor-phreak && docker compose build && docker compose run --rm -T manager sh -c "cat > /data/manager.sqlite3"'`
+und `git pull && docker compose up -d --build` wie gewohnt. Der Container
+schreibt die Datenbank als UID 10001, sodass der Manager sie öffnen kann.
 
 Bereitschaft prüfen, bevor Stände den Manager nutzen:
 
@@ -75,8 +85,10 @@ Bereitschaft prüfen, bevor Stände den Manager nutzen:
       auf den VPS. Die Stände laufen im Veranstaltungsnetz oft nur mit IPv6.
 - [ ] RSA-Zertifikat mit Kette bis ISRG Root X1:
       `openssl s_client -connect manager.phosphor-phreak.de:443 -servername manager.phosphor-phreak.de -showcerts </dev/null`
-      zeigt einen RSA-Schlüssel (`Server public key is 4096 bit`, kein
-      `ECDSA`), und das letzte `i:` der Kette lautet `ISRG Root X1`.
+      zeigt einen RSA-Schlüssel (`Server public key is 2048 bit` oder
+      `4096 bit`, kein `ECDSA`), und das letzte `i:` der Kette lautet
+      `ISRG Root X1`. Steht dort eine neuere Let's-Encrypt-Wurzel, prüfen, ob
+      die Firmware sie eingebettet hat (Root YR).
 - [ ] chrony läuft auf dem VPS und ist synchron (`chronyc tracking`,
       `Leap status : Normal`). Die Uhr des Managers ist die Uhr der Show.
 - [ ] Basicauth überall außer `/stand/`:

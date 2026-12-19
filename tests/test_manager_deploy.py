@@ -1,8 +1,8 @@
 import io
 import os
+import re
 import subprocess
 import sys
-import re
 import tarfile
 import unittest
 from pathlib import Path
@@ -31,7 +31,7 @@ def run_backup(database, key_file):
 
 
 class Backup(ManagerTest):
-    def test_a_backup_restores_the_stands_and_their_keys(self):
+    def test_a_backup_restores_the_stands_and_the_fleet_key(self):
         self.stand("a0b1c2d3e4f5").poll()
         self.stand("b0b1c2d3e4f5").poll()
 
@@ -58,10 +58,7 @@ class Compose(unittest.TestCase):
     def setUp(self):
         self.compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
         self.manager = self.compose["services"]["manager"]
-        labels = self.manager["labels"]
-        if isinstance(labels, list):
-            labels = dict(label.split("=", 1) for label in labels)
-        self.labels = labels
+        self.labels = self.manager["labels"]
 
     def routers(self):
         routers = {}

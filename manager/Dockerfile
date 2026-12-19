@@ -7,9 +7,7 @@ FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/editor \
-    MANAGER_DATABASE=/data/manager.sqlite3 \
-    MANAGER_FLEET_KEY=/run/secrets/fleet_key
+    PYTHONPATH=/app/editor
 
 WORKDIR /app
 COPY manager/requirements.txt manager/

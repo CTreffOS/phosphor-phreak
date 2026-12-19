@@ -11,3 +11,4 @@ __pycache__/
 editor/libphosphor.so
 /.idea/
 .env
+manager-*.tar
