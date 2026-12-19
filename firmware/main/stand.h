@@ -178,6 +178,7 @@ bool stand_download_offer(Stand *s, const char *boot, const char *offered_boot,
                           uint32_t id, uint32_t size, int64_t local);
 bool stand_download_chunk(Stand *s, uint32_t id, uint32_t offset, uint32_t size,
                           int64_t local);
+bool stand_download_expire(Stand *s, int64_t local);
 void stand_download_cancel(Stand *s, uint32_t id);
 
 /* The release the Manager names, to play from `start_time` (Manager µs), even
@@ -263,6 +264,17 @@ typedef struct {
   uint8_t mac[6];
   char previous_boot[17], boot[17], sha256[65];
 } StandTrial;
+
+enum { TRIAL_PREPARED = 1, TRIAL_PROOF, TRIAL_CONFIRMING, TRIAL_CONFIRMED, TRIAL_ROLLBACK };
+
+/* Reconcile a persisted trial against the verified running slot after reset. */
+uint32_t stand_trial_recover(uint32_t phase, bool verified, bool previous, bool target,
+                            bool pending, bool valid, bool rollback_possible, bool new_boot);
+enum { TRIAL_RETAIN, TRIAL_ERASE, TRIAL_RESTART };
+/* Never discard a prepared record if the selector may point at the trial. */
+int stand_trial_after_prepare(bool saved, bool eligible, bool selected, bool old_slot_selected);
+bool stand_trial_outcome_matches(const StandTrial *trial, const StandTrial *ack,
+                                 uint32_t phase, bool confirmed, const char *boot);
 
 /* A boot-bound authorization can switch only the verified image it names. */
 bool stand_trial_switchable(const Stand *s, const StandTrial *offer, const StandTrial *held,

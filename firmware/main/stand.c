@@ -88,6 +88,35 @@ enum { HOTSPOT_HOLD_US = 4000000 };
 
 size_t stand_size(void) { return sizeof(Stand); }
 
+uint32_t stand_trial_recover(uint32_t phase, bool verified, bool previous, bool target,
+                            bool pending, bool valid, bool rollback_possible, bool new_boot) {
+  if ((phase == TRIAL_PREPARED || phase == TRIAL_PROOF || phase == TRIAL_CONFIRMING) &&
+      verified && previous && !pending && valid && new_boot)
+    return TRIAL_ROLLBACK;
+  if (phase == TRIAL_PREPARED && verified && target && pending && rollback_possible && new_boot)
+    return TRIAL_PROOF;
+  if (phase == TRIAL_CONFIRMING && verified && target && !pending && valid)
+    return TRIAL_CONFIRMED;
+  if (phase == TRIAL_ROLLBACK && (!verified || !previous || pending || !valid || !new_boot))
+    return TRIAL_PREPARED;
+  return phase;
+}
+
+int stand_trial_after_prepare(bool saved, bool eligible, bool selected, bool old_slot_selected) {
+  if (saved && eligible && selected) return TRIAL_RESTART;
+  return old_slot_selected ? TRIAL_ERASE : TRIAL_RETAIN;
+}
+
+bool stand_trial_outcome_matches(const StandTrial *trial, const StandTrial *ack,
+                                 uint32_t phase, bool confirmed, const char *boot) {
+  return trial && ack && boot && *boot &&
+         phase == (confirmed ? TRIAL_CONFIRMED : TRIAL_ROLLBACK) &&
+         ack->id == trial->id && ack->revision == trial->revision &&
+         !memcmp(ack->mac, trial->mac, sizeof(trial->mac)) &&
+         !strcmp(ack->sha256, trial->sha256) &&
+         !strcmp(ack->previous_boot, trial->previous_boot) && !strcmp(ack->boot, boot);
+}
+
 bool stand_download_offer(Stand *s, const char *boot, const char *offered_boot,
                           uint32_t id, uint32_t size, int64_t local) {
   if (!boot || !offered_boot || strcmp(boot, offered_boot) || !id ||
@@ -101,13 +130,17 @@ bool stand_download_offer(Stand *s, const char *boot, const char *offered_boot,
   return true;
 }
 
+bool stand_download_expire(Stand *s, int64_t local) {
+  if (!s->downloading || local < s->download_progress_at ||
+      local - s->download_progress_at < 300000000) return false;
+  s->downloading = false;
+  return true;
+}
+
 bool stand_download_chunk(Stand *s, uint32_t id, uint32_t offset, uint32_t size,
                           int64_t local) {
-  if (!s->downloading || id != s->download_seen || local < s->download_progress_at ||
-      local - s->download_progress_at >= 300000000) {
-    if (s->downloading && local >= s->download_progress_at &&
-        local - s->download_progress_at >= 300000000)
-      s->downloading = false;
+  if (stand_download_expire(s, local) || !s->downloading || id != s->download_seen ||
+      local < s->download_progress_at) {
     return false;
   }
   if (!size || offset != s->download_offset || size > s->download_size - offset)

@@ -170,7 +170,8 @@ class Confirmation(OperatorTest):
         outcome = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
                    "trial_sha256": self.image_id, "trial_revision": self.revision,
                    "trial_state": "rollback", "firmware_sha256": "1" * 64}
-        self.assertNotIn("firmware_outcome_ack", self.report(**outcome).json())
+        self.assertEqual(self.report(**outcome).json()["firmware_outcome_ack"]["id"], attempt["id"])
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "withdrawn")
         self.assertEqual(self.client.post("/api/firmware/visual", headers=OPERATOR,
             json={"id": attempt["id"], "sha256": self.image_id, "approved": True}).status_code, 409)
         self.assertEqual(self.client.post(f"/api/firmware/{self.image_id}/delete", headers=OPERATOR, json={}).status_code, 200)
@@ -180,6 +181,23 @@ class Confirmation(OperatorTest):
         self.assertEqual(records[0]["verification"], "powered_off")
         self.assertEqual(records[0]["note"], "Unplugged")
         self.assertEqual(records[0]["sha256"], self.image_id)
+
+    def test_isolated_confirmed_outcome_needs_the_original_proof(self):
+        attempt, _ = self.start_trial()
+        self.target.boot_id, self.target.counter = "trial-boot", 0
+        proof = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
+                 "trial_sha256": self.image_id, "trial_revision": self.revision,
+                 "trial_state": "proof", "firmware_sha256": self.image_id, "firmware": "0.4.0"}
+        self.assertIn("firmware_confirm", self.report(**proof).json())
+        self.now += 195 * SECOND
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "unknown")
+        self.assertEqual(self.client.post("/api/firmware/download/isolate", headers=OPERATOR,
+            json={"id": attempt["id"], "verification": "isolated", "note": "Separated"}).status_code, 200)
+        self.target.boot_id, self.target.counter = "returning", 0
+        outcome = proof | {"trial_state": "confirmed", "trial_boot": "trial-boot"}
+        self.assertNotIn("firmware_outcome_ack", self.report(**(outcome | {"trial_boot": "wrong"})).json())
+        self.assertIn("firmware_outcome_ack", self.report(**outcome).json())
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "withdrawn")
 
     def test_restart_while_awaiting_visual_decision_preserves_but_does_not_grant_it(self):
         attempt, _ = self.start_trial()

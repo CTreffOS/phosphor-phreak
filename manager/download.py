@@ -4,6 +4,8 @@ from . import device_test, shows, stands
 from .checks import is_count, is_int
 from stand_name import friendly_name
 
+WITHDRAWABLE = ("offered", "downloading", "verified")
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS firmware_download (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,7 +59,7 @@ def exclusions(db, polls, row, image, now):
         problems.append("Stand has a device test.")
     if poll.get("identify_seen") != row["identify"]:
         problems.append("Stand has an outstanding Identify request.")
-    test = device_test.current(db, now)
+    test = device_test.current(db)
     if test and test["mac"] == row["mac"]:
         problems.append("Stand has a device test.")
     if image and poll.get("firmware_sha256") == image:
@@ -108,7 +110,7 @@ def delivery(db, body):
     if not attempt or attempt["mac"] != body["mac"]:
         return None
     result = {"id": attempt["id"], "boot_id": attempt["boot"]}
-    if (attempt["file"] and attempt["state"] in ("offered", "downloading", "verified") and attempt["boot"] == body["boot_id"]
+    if (attempt["file"] and attempt["state"] in WITHDRAWABLE and attempt["boot"] == body["boot_id"]
             and body["counter"] > attempt["poll_counter"]):
         result.update(sha256=attempt["sha256"], size=attempt["size"],
                       version=attempt["version"], revision=attempt["revision"],
@@ -125,11 +127,11 @@ def report(db, body, now, deadline_now, clock_epoch):
     expire(db, deadline_now, clock_epoch)
     attempt = latest(db)
     prior = previous_attempt(db, body)
-    if prior and attempt and prior["id"] != attempt["id"] and prior["state"] in ("approved", "rejected", "rolled_back"):
+    if prior and attempt and prior["id"] != attempt["id"] and prior["state"] in ("approved", "rejected", "rolled_back", "withdrawn"):
         return trial_report(db, prior, body, deadline_now)
     if not attempt or attempt["mac"] != body["mac"]:
         return
-    if attempt["state"] in ("rebooting", "confirming", "unknown", "awaiting_visual", "approved", "rejected", "rolled_back"):
+    if attempt["state"] in ("rebooting", "confirming", "unknown", "awaiting_visual", "approved", "rejected", "rolled_back", "withdrawn"):
         return trial_report(db, attempt, body, deadline_now)
     if not attempt["file"]:
         return
@@ -194,14 +196,14 @@ def trial_report(db, attempt, body, now):
             or not is_count(body.get("trial_revision")) or body["trial_revision"] != attempt["revision"]):
         return None
     boot = body["boot_id"]
-    if (body.get("trial_state") == "rollback" and attempt["state"] in ("rebooting", "confirming", "unknown", "rolled_back")
+    if (body.get("trial_state") == "rollback" and attempt["state"] in ("rebooting", "confirming", "unknown", "rolled_back", "withdrawn")
             and boot and boot != attempt["boot"] and body.get("firmware_sha256") == trial["previous_hash"]):
-        if attempt["state"] != "rolled_back":
+        if attempt["state"] not in ("rolled_back", "withdrawn"):
             cancel(db, attempt, "rolled_back", "The stand reported a local rollback.")
         return {"firmware_outcome_ack": {"id": attempt["id"], "sha256": attempt["sha256"],
                                          "previous_boot": attempt["boot"], "revision": attempt["revision"],
                                          "boot_id": boot, "state": "rollback"}}
-    if (body.get("trial_state") == "confirmed" and attempt["state"] in ("confirming", "unknown", "awaiting_visual", "approved", "rejected")
+    if (body.get("trial_state") == "confirmed" and attempt["state"] in ("confirming", "unknown", "awaiting_visual", "approved", "rejected", "withdrawn")
             and boot and boot != attempt["boot"]
             and trial["proof_boot"] and body.get("trial_boot") == trial["proof_boot"]
             and body.get("firmware_sha256") == attempt["sha256"] and body.get("firmware") == attempt["version"]):

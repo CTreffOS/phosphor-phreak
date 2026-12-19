@@ -18,15 +18,23 @@ CREATE TABLE IF NOT EXISTS device_test (
     mac TEXT NOT NULL, boot TEXT NOT NULL, counter INTEGER NOT NULL,
     place INTEGER NOT NULL, pp01 BLOB NOT NULL,
     deadline INTEGER NOT NULL, expires INTEGER NOT NULL,
-    confirmed INTEGER DEFAULT 0, ending INTEGER DEFAULT 0
+    confirmed INTEGER DEFAULT 0, ending INTEGER DEFAULT 0,
+    clock_epoch TEXT NOT NULL DEFAULT '', clock_origin INTEGER NOT NULL DEFAULT 0
 );
 """
 
 
-def current(db, now):
+def current(db):
+    # A host reboot or an old database loses the monotonic reference. Stop
+    # offering and reserve a full maximum lifetime from this new epoch.
+    db.execute("UPDATE device_test SET deadline = device_test_clock(),"
+               " expires = device_test_clock() + ?, ending = 1,"
+               " clock_origin = device_test_clock(), clock_epoch = device_test_epoch()"
+               " WHERE clock_epoch != device_test_epoch() OR device_test_clock() < clock_origin",
+               (OFFER + DURATION,))
+    db.execute("DELETE FROM device_test WHERE expires <= device_test_clock()")
     return db.execute(
         "SELECT d.*, s.last_seen, s.number FROM device_test d JOIN stands s USING(mac)"
-        " WHERE expires > ?", (now,)
     ).fetchone()
 
 
@@ -46,16 +54,17 @@ def targets(db, polls, now):
 
 
 def status(db, polls, now):
-    d = current(db, now)
+    d = current(db)
     test = None
     if d:
         deadline = d["deadline"]
         state = "confirmed" if d["confirmed"] else "pending"
-        if not stands.seen(d["last_seen"], now) or (not d["confirmed"] and now >= deadline):
+        monotonic = db.execute("SELECT device_test_clock()").fetchone()[0]
+        if not stands.seen(d["last_seen"], now) or (not d["confirmed"] and monotonic >= deadline):
             state = "unreachable"
         test = dict(id=d["id"], mac=d["mac"], number=d["number"], name=friendly_name(d["mac"]),
                     place=d["place"], state=state, ending=bool(d["ending"]),
-                    remaining=(deadline if state == "pending" else d["expires"]) - now)
+                    remaining=max(0, (deadline if state == "pending" else d["expires"]) - monotonic))
     return {"targets": targets(db, polls, now), "test": test}
 
 
@@ -69,26 +78,29 @@ def issue(db, polls, body, now):
     mac = body.get("mac")
     if not any(t["mac"] == mac for t in targets(db, polls, now)):
         raise stands.Refused("Choose a reachable, compatible stand that isn't updating.")
-    d = current(db, now)
+    d = current(db)
     if d and d["mac"] != mac:
         raise stands.Refused("Wait for the other device test to end.")
     pp01 = image([place | {"active": True, "device": mac}], cues, 0)
     poll = polls[mac]
-    deadline = now + OFFER
+    monotonic = db.execute("SELECT device_test_clock()").fetchone()[0]
+    ttl = OFFER
     newest = shows.current_release(db)
-    if newest and now < newest["start_time"] < deadline:
-        deadline = newest["start_time"]
+    if newest and now < newest["start_time"] < now + ttl:
+        ttl = newest["start_time"] - now
+    deadline = monotonic + ttl
     db.execute(
-        "INSERT OR REPLACE INTO device_test(mac, boot, counter, place, pp01, deadline, expires)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (mac, poll["boot_id"], poll["counter"], place["number"], pp01, deadline, deadline + DURATION),
+        "INSERT OR REPLACE INTO device_test(mac, boot, counter, place, pp01, deadline, expires, clock_epoch, clock_origin)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, device_test_epoch(), ?)",
+        (mac, poll["boot_id"], poll["counter"], place["number"], pp01, deadline, deadline + DURATION, monotonic),
     )
 
 
 def delivery(db, body, now):
-    d = current(db, now)
+    d = current(db)
     if not d or d["mac"] != body["mac"]:
         return None
+    monotonic = db.execute("SELECT device_test_clock()").fetchone()[0]
     seen, remaining = body.get("test_seen"), body.get("test_remaining")
     if not is_count(seen) or not is_count(remaining) or not is_count(body["counter"]):
         return None
@@ -108,10 +120,10 @@ def delivery(db, body, now):
             db.execute("DELETE FROM device_test")
             return None
         db.execute("UPDATE device_test SET confirmed = 1, expires = min(expires, ?)",
-                   (now + remaining,))
+                   (monotonic + remaining,))
         if not d["ending"]:
             return None
-    ttl = d["deadline"] - now
+    ttl = d["deadline"] - monotonic
     if not d["ending"] and ttl > 0 and not d["confirmed"]:
         answer.update(ttl=ttl, pp01=base64.b64encode(d["pp01"]).decode())
     return answer

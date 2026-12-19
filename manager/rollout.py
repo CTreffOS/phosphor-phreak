@@ -187,7 +187,7 @@ def action(db, polls, body, now):
         db.execute("UPDATE firmware_rollout SET state = 'paused', reason = 'Paused by operator.' WHERE id = ?", (row["id"],))
     else:
         attempt = download.latest(db)
-        if attempt and attempt["file"] and attempt["state"] in ("offered", "downloading", "verified"):
+        if attempt and attempt["file"] and attempt["state"] in download.WITHDRAWABLE:
             download.cancel(db, attempt)
         db.execute("UPDATE firmware_rollout SET state = 'stopped', file = NULL, reason = 'Stopped by operator.' WHERE id = ?", (row["id"],))
         advance(db, polls, now)
@@ -200,6 +200,6 @@ def show_approved(db):
         target = db.execute("SELECT * FROM firmware_rollout_target WHERE rollout = ? AND state = 'active'", (row["id"],)).fetchone()
         if target:
             attempt = db.execute("SELECT * FROM firmware_download WHERE id = ?", (target["attempt"],)).fetchone()
-            if attempt["state"] in ("offered", "downloading", "verified"):
+            if attempt["state"] in download.WITHDRAWABLE:
                 download.cancel(db, attempt)
                 db.execute("UPDATE firmware_rollout_target SET state = 'queued', attempt = NULL WHERE rollout = ? AND position = ?", (row["id"], target["position"]))

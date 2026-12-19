@@ -54,6 +54,11 @@ def open_database(path):
                    " CHECK (adjustment BETWEEN 0 AND 100)")
     if not any(row["name"] == "clock_epoch" for row in db.execute("PRAGMA table_info(firmware_trial)")):
         db.execute("ALTER TABLE firmware_trial ADD COLUMN clock_epoch TEXT NOT NULL DEFAULT ''")
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(device_test)")}
+    if "clock_epoch" not in columns:
+        db.execute("ALTER TABLE device_test ADD COLUMN clock_epoch TEXT NOT NULL DEFAULT ''")
+    if "clock_origin" not in columns:
+        db.execute("ALTER TABLE device_test ADD COLUMN clock_origin INTEGER NOT NULL DEFAULT 0")
     return db
 
 
@@ -109,11 +114,11 @@ def refused():
     return JSONResponse({"error": "refused"}, status_code=403)
 
 
-def create_app(database=None, fleet_key_file=None, clock=None):
+def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=None):
     """The Manager app; `clock` gives Manager time in Unix µs (tests set it)."""
     manager_now = clock or now_us
     # CLOCK_BOOTTIME includes host suspension, unlike the show clock or CLOCK_MONOTONIC.
-    deadline_now = clock or (lambda: time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1000)
+    deadline_now = deadline_clock or clock or (lambda: time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1000)
     try:
         clock_epoch = "injected-clock" if clock else Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     except OSError:
@@ -124,6 +129,8 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         "MANAGER_FIRMWARE_PUBLIC_KEY", "/run/secrets/firmware_public.pem"
     ))
     db = open_database(database)
+    db.create_function("device_test_clock", 0, deadline_now)
+    db.create_function("device_test_epoch", 0, lambda: clock_epoch)
     # Outstanding unswitched work must be explicitly started again after restart.
     db.execute("UPDATE firmware_download SET state = 'cancelled', file = NULL WHERE file IS NOT NULL"
                " AND state IN ('offered', 'downloading', 'verified')")
@@ -287,7 +294,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             attempt = download.latest(db)
             if status == 200:
                 rollout.show_approved(db)
-            if status == 200 and attempt and attempt["file"] and attempt["state"] in ("offered", "downloading", "verified"):
+            if status == 200 and attempt and attempt["file"] and attempt["state"] in download.WITHDRAWABLE:
                 download.cancel(db, attempt)
         return JSONResponse(answer, status_code=status)
 
@@ -343,7 +350,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         with transaction(db):
             counter = stands.identify(db, request.path_params["mac"])
             attempt = download.latest(db)
-            if attempt and attempt["file"] and attempt["state"] in ("offered", "downloading", "verified") and attempt["mac"] == request.path_params["mac"]:
+            if attempt and attempt["file"] and attempt["state"] in download.WITHDRAWABLE and attempt["mac"] == request.path_params["mac"]:
                 download.cancel(db, attempt)
         if counter is None:
             return JSONResponse({"error": "No such stand."}, status_code=404)
@@ -390,7 +397,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         attempt = download.latest(db)
         if not isinstance(body, dict) or not attempt or not is_count(body.get("id")) or body["id"] != attempt["id"]:
             return JSONResponse({"error": "Choose the current download."}, status_code=400)
-        if attempt["state"] not in ("offered", "downloading", "verified"):
+        if attempt["state"] not in download.WITHDRAWABLE:
             return JSONResponse({"error": "An authorized reboot cannot be withdrawn."}, status_code=409)
         download.cancel(db, attempt)
         return await get_download(request)

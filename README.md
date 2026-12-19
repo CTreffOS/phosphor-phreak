@@ -193,8 +193,9 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
    `Running application signature verified` prüfen. Ohne Netz gespeicherte
    Show und Helligkeit prüfen, dann am Reiserouter in **Stands** dieselbe MAC,
    Standnummer, Release, Testnetz und neue Version bestätigen. BOOT-Hotspot
-   separat testen. Ergebnisse für Ticket 11 festhalten. Diese Version prüft
-   Signaturen; sie bietet noch keine Installation über den Manager an.
+   separat testen. Ergebnisse für Ticket 11 festhalten. Der signierte Build
+   unterstützt anschließend Firmware-Rollouts über den Manager; sie sind
+   unabhängig von diesem USB-Rettungsvorgang.
 3. Bei Abbruch, falschem Build oder fehlgeschlagener Prüfung den Stand
    isolieren. BOOT halten, Reset kurz drücken, BOOT loslassen, Port erneut
    prüfen und denselben Befehl mit dem gesicherten Build und passendem

@@ -277,7 +277,7 @@ class Rollout(Confirmation):
         outcome = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
                    "trial_sha256": self.image_id, "trial_revision": self.revision,
                    "trial_state": "rollback", "firmware_sha256": "1" * 64}
-        self.assertNotIn("firmware_outcome_ack", self.peer_report(second, **outcome).json())
+        self.assertEqual(self.peer_report(second, **outcome).json()["firmware_outcome_ack"]["id"], attempt["id"])
         history = self.client.get("/api/firmware/download").json()["history"][0]
         target = history["targets"][0]
         self.assertEqual(target["state"], "skipped")
