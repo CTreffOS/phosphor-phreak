@@ -38,12 +38,14 @@ typedef struct {
 
 /* A release the stand holds: PP01 bytes and its start time (Manager µs). It
  * takes over the strip at `takes_over` (Manager µs): its start time, or when
- * it arrived if that had passed. Empty while `size` is 0. */
+ * it arrived if that had passed. Once `started`, it stays on even if the clock
+ * steps back. Empty while `size` is 0. */
 typedef struct {
   uint8_t pp01[STAND_MAX_SHOW];
   uint16_t size;
   uint32_t length_ms;
   int64_t start_time, takes_over;
+  bool started;
 } StandRelease;
 
 typedef struct {
@@ -93,10 +95,14 @@ void stand_init(Stand *s, const uint8_t mac[6]);
 /* The release the Manager names, to play from `start_time` (Manager µs), even
  * one older than what plays; `local` is the time of the call. Until then the
  * current release keeps playing; a start time already passed plays at once at
- * the matching position. Before the first time sample (at boot, from storage)
- * the strip stays dark for up to 30 s, then plays it from the beginning on the
- * stand's own clock. Feed a poll's time sample before its release.
- * Returns false, keeping what it has, if the PP01 is invalid. */
+ * the matching position. Naming the newest release again changes nothing.
+ *
+ * Before the first time sample, the first release (at boot, from storage)
+ * keeps the strip on the offline animation for up to 30 s, then plays from its
+ * beginning on the stand's own clock. A later one is timed by that clock until
+ * the first sample, then by the Manager's: hand over a stored previous release
+ * before the newest. Returns false, keeping what it has, if the PP01 is
+ * invalid. */
 bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
                    int64_t local);
 

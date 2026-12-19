@@ -31,7 +31,7 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Firmware: stand logic cor
     - if the release wasn't showing, steps the clock at once and fades the release in at the matching position;
     - if it was playing on its own clock, steps it into place with the seek fade (ticket 11).
   - Poll fields gain `stored`: the newest release's revision.
-- **Shell (`node.c`):** the release is stored with its start time (NVS `start`, i64, committed with the blob). At boot and on resume after test mode, it's handed back with that start time. The interim HTTP push still starts a release "now" by the stand's clock, and test mode plays the staged show from its beginning.
+- **Shell (`node.c`):** the release is stored with its start time (see the review notes below for the final layout). At boot and on resume after test mode, it's handed back with that start time. The interim HTTP push still starts a release "now" by the stand's clock, and test mode plays the staged show from its beginning.
 - **Tests:** `tests/test_stand_playback.py`, named in AGENTS.md.
   - A future start time: the old release plays, fades out, then the new one fades in at the start time.
   - A passed start time fades in at once at the matching position, after the old one fades out.
@@ -48,5 +48,37 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Firmware: stand logic cor
   - "Offline animation" is still the core's walking dim pixel, and there's no status pixel yet. Ticket 13 brings both.
   - The core has no network input yet (tickets 13/14). Playback never depends on polls: a day without samples is tested.
   - The interim HTTP `/release` still refuses a lower revision. Ticket 14 removes that path, and the Manager's poll (ticket 15) uses the core's rule.
-  - Only the newest release is stored. A reboot between an approval and its start time shows the offline animation until that start time, then plays it.
 - **Not done:** `node.c` wasn't compiled (no ESP-IDF here), and the native engine wasn't rebuilt (no `rustc`; the engine is unchanged).
+
+**2026-12-19, review fixes.** The Standards and Spec reviews found these; each fix has a test that fails without it.
+
+- **A release named before the first time sample threw away the one playing.** It was cut over at once from its beginning. With ticket 15 dropping a connection's first sample, that would be every first poll.
+  - Only the first release before sync (the stored one at boot) anchors the stand's own clock.
+  - Later ones wait for their start time by that clock, so the stored release keeps playing. The first sample then puts everything on the Manager's clock.
+  - The shell's interim push and test mode, which start "now" by the stand's clock, play at once as before.
+  - I tried rescheduling a pending release at the first sync. It changed only which fade shows, so I removed it.
+- **A reboot before the newest release's start time went dark until then.** The shell now stores the newest release and the previous one, each as one NVS blob (`newest`, `previous`): the start time (i64), then the PP01.
+  - At boot and on resume it hands over the previous release, then the newest, so the previous one plays until the newest one's start time.
+  - Each blob carries its own start time, so the two can't disagree after a failed write or a power cut. If writing `newest` fails after `previous` succeeded, both hold the old release, and the core ignores the repeat.
+  - A stand upgraded from older firmware loads its old `released` blob with start time 0.
+- **A replacement arriving during a fade-out restarted the fade.** A release whose start has passed now finishes the fade-out already under way.
+- **Naming the newest release again faded out and back in.** It now changes nothing.
+- **A backward clock step after a takeover brought the old release back.** A release that took over moves to `playing` and is marked started. A clock step doesn't take it off the strip or fade it in again: the seek fade covers the step.
+- **Cleanups:**
+  - removed a duplicated, outdated comment on `position_ms`;
+  - the boot test now says "offline animation", not "dark".
+- **Not changed:**
+  - `shown`/`showing`, the `takes_over`/`SWITCH_FADE_US` names, and `stored`, which mirrors the poll body's `stored_revision`.
+  - The interim push still stores a start time from the stand's own clock until ticket 15.
+- **New tests:**
+  - a replacement continues the fade-out;
+  - the same release named again;
+  - a backward step after a takeover;
+  - a release named before time waits while the stored one plays;
+  - a release started "now" by the stand's own clock plays at once;
+  - after a reboot, the previous release plays until the newer one starts;
+  - a release named before time plays at its start time once time arrives.
+- **Mutation testing** of the fixes:
+  - caught: no repeat check, no fade-out continuation, anchoring on every release before sync, no fade-in reset after a step;
+  - the "started" check in `shown()` turned out redundant and was removed.
+- `node.c` is still not compiled here.

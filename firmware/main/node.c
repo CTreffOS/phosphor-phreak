@@ -33,9 +33,10 @@ typedef struct {
   uint8_t b[STAND_MAX_SHOW];
 } Show;
 static Stand stand;
-static Show released, stage;
-/* The released show's start time (Manager µs), stored with it. */
-static int64_t released_start;
+/* The newest release and the one before it, each stored with its start time
+ * (Manager µs), so a reboot before the newest starts plays the previous one. */
+static Show released, previous, stage;
+static int64_t released_start, previous_start;
 static uint8_t mac[6];
 static uint64_t setting, live_revision;
 static int64_t trial_until;
@@ -92,6 +93,24 @@ static void load(const char *k, Show *s) {
   if (nvs_get_blob(store, k, s->b, &n) == ESP_OK && pp_length(s->b, n))
     s->n = n;
 }
+/* A release record: its start time, then the PP01, written as one blob so
+ * the two can't disagree after a failed write or a power cut. */
+static uint8_t record[8 + STAND_MAX_SHOW];
+static bool save_release(const char *k, const Show *s, int64_t start) {
+  memcpy(record, &start, 8);
+  memcpy(record + 8, s->b, s->n);
+  return nvs_set_blob(store, k, record, 8 + s->n) == ESP_OK &&
+         nvs_commit(store) == ESP_OK;
+}
+static void load_release(const char *k, Show *s, int64_t *start) {
+  size_t n = sizeof(record);
+  if (nvs_get_blob(store, k, record, &n) != ESP_OK || n <= 8 ||
+      !pp_length(record + 8, n - 8))
+    return;
+  memcpy(start, record, 8);
+  memcpy(s->b, record + 8, n - 8);
+  s->n = n - 8;
+}
 /* Hand a show to the core, to play from `start` (Manager µs). */
 static bool play(const Show *s, int64_t start) {
   int64_t t = now_us();
@@ -103,14 +122,23 @@ static bool play(const Show *s, int64_t start) {
   hex(h, 32, live_hash);
   return true;
 }
+/* Hand the stored releases to the core: the previous one first, so it plays
+ * until the newest one's start time. */
+static void play_stored(void) {
+  if (previous.n)
+    play(&previous, previous_start);
+  play(&released, released_start);
+}
 /* Until the Manager sends start times (ticket 15), a pushed release starts
- * now by the stand's clock. It is stored with its start time, so a reboot
- * resumes it at the matching position. */
+ * now by the stand's clock. The one it replaces is kept as the previous. */
 static bool release_show(Show *s) {
   int64_t start = stand_manager_time(&stand, now_us());
-  if (rev(s) <= rev(&released) || nvs_set_i64(store, "start", start) != ESP_OK ||
-      !save("released", s))
+  if (rev(s) <= rev(&released) ||
+      (released.n && !save_release("previous", &released, released_start)) ||
+      !save_release("newest", s, start))
     return false;
+  previous = released;
+  previous_start = released_start;
   released = *s;
   released_start = start;
   trial = false;
@@ -120,7 +148,7 @@ static bool release_show(Show *s) {
 static void resume(void) {
   trial = false;
   if (released.n)
-    play(&released, released_start);
+    play_stored();
   else {
     stand_stop(&stand);
     live_revision = 0;
@@ -360,8 +388,10 @@ void app_main(void) {
   ESP_ERROR_CHECK(nvs_flash_init());
   ESP_ERROR_CHECK(nvs_open("fleet", NVS_READWRITE, &store));
   wifi_setup_load(store,&network);
-  load("released", &released);
-  nvs_get_i64(store, "start", &released_start);
+  load_release("newest", &released, &released_start);
+  load_release("previous", &previous, &previous_start);
+  if (!released.n)
+    load("released", &released); /* stored by older firmware, start time 0 */
   load("stage", &stage);
   nvs_get_u8(store, "level", &level);
   nvs_get_u64(store, "setting", &setting);
@@ -405,7 +435,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(rmt_new_bytes_encoder(&bytes, &encoder));
   ESP_ERROR_CHECK(rmt_enable(channel));
   if (released.n)
-    play(&released, released_start);
+    play_stored();
   httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
   cfg.max_uri_handlers = 8;
   cfg.stack_size = 8192 + sizeof(Show);

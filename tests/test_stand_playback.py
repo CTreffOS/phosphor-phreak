@@ -112,6 +112,32 @@ class Playback(unittest.TestCase):
         fields = self.stand.poll_fields(self.local(START + 4 * SECOND))
         self.assertEqual((fields.playing, fields.stored), (1, 2))
 
+    def test_a_replacement_whose_start_has_passed_continues_the_fade_out(self):
+        start = START + 60 * SECOND
+        self.stand.release(solid("0000ff00", 2), start, self.local(START + 10 * SECOND))
+        fading = self.pixel(start - 25 * MS)
+
+        self.stand.release(solid("00ff0000", 3), START, self.local(start - 50 * MS))
+
+        self.assertEqual(self.pixel(start - 25 * MS), fading)
+        self.assertEqual(self.pixel(start + 300 * MS), (0xFF, 0, 0, 0))
+
+    def test_the_same_release_named_again_changes_nothing(self):
+        before = self.pixel(START + 4 * SECOND)
+        self.stand.release(solid("ff000040", 1), START, self.local(START + 3 * SECOND))
+        self.assertEqual(self.pixel(START + 3 * SECOND + 100 * MS), RED)
+        self.assertEqual(self.pixel(START + 4 * SECOND), before)
+
+    def test_a_backward_clock_step_after_a_takeover_keeps_the_new_release(self):
+        start = START + 60 * SECOND
+        self.stand.release(solid("0000ff00", 2), start, self.local(START + 10 * SECOND))
+        # The Manager's clock steps back 2 s, a second after the takeover.
+        t4 = self.crystal.poll(61 * SECOND, manager_step=-2 * SECOND)
+
+        for local in range(t4, t4 + 2 * SECOND, 25 * MS):
+            self.assertEqual(self.stand.poll_fields(local).playing, 2)
+        self.assertEqual(self.stand.frame(t4 + SECOND)[0], BLUE)
+
     def test_playback_continues_for_a_day_without_time_samples(self):
         show = release(2)
         self.stand.release(show, START, self.local(START + 3 * SECOND))
@@ -131,7 +157,7 @@ class Boot(unittest.TestCase):
         self.show = release(3)  # 6 s long, started at START
         self.assertTrue(self.stand.release(self.show, START, self.crystal.local(SECOND)))
 
-    def test_it_stays_dark_while_waiting_for_time_then_fades_in_in_place(self):
+    def test_it_shows_the_offline_animation_while_waiting_for_time_then_fades_in_in_place(self):
         local = self.crystal.local(20 * SECOND)
         self.assertEqual(self.stand.frame(local), offline(local))
 
@@ -141,6 +167,21 @@ class Boot(unittest.TestCase):
                          scaled(at_position(self.show, 4151), 0.5))
         self.assertEqual(self.stand.frame(self.crystal.local(23 * SECOND))[0],
                          at_position(self.show, 5000))
+
+    def test_a_release_named_before_time_waits_while_the_stored_one_plays(self):
+        # On its own clock since 30 s; a poll whose time sample was dropped names
+        # release 4, starting at START + 60 s by the Manager's clock.
+        self.stand.release(solid("0000ff00", 4), START + 60 * SECOND, 35 * SECOND)
+        self.assertEqual(self.stand.frame(36 * SECOND)[0], at_position(self.show, 0))
+
+        self.crystal.poll(40 * SECOND, up=0, down=0)
+        self.assertEqual(self.stand.frame(50 * SECOND)[0], at_position(self.show, 2000))
+        self.assertEqual(self.stand.frame(61 * SECOND)[0], BLUE)
+
+    def test_a_release_started_now_on_its_own_clock_plays_at_once(self):
+        # As the shell's interim push and test mode do before time is known.
+        self.stand.release(solid("0000ff00", 4), self.stand.manager_time(35 * SECOND), 35 * SECOND)
+        self.assertEqual(self.stand.frame(35_500 * MS)[0], BLUE)
 
     def test_without_time_after_30_s_it_plays_from_the_beginning_on_its_own_clock(self):
         self.assertEqual(self.stand.frame(31 * SECOND)[0], at_position(self.show, 1000))
@@ -153,6 +194,39 @@ class Boot(unittest.TestCase):
                          scaled(at_position(self.show, 10_075 % 6000), 0.5))
         self.assertEqual(self.stand.frame(self.crystal.local(40 * SECOND + 2 * SECOND))[0],
                          at_position(self.show, 0))
+
+
+class Reboot(unittest.TestCase):
+    """A stand that rebooted between an approval and its start time."""
+
+    def test_the_previous_release_plays_until_the_newer_one_starts(self):
+        crystal = Crystal(ppm=0, boot=0)
+        stand = crystal.stand
+        stand.level(100)
+        # The shell hands over what it stored: the previous release, then the newest.
+        stand.release(solid("ff000040", 1), START, SECOND)
+        stand.release(solid("0000ff00", 2), START + 120 * SECOND, SECOND)
+
+        crystal.poll(10 * SECOND, up=0, down=0)
+
+        self.assertEqual(stand.frame(15 * SECOND)[0], RED)
+        self.assertEqual(stand.frame(121 * SECOND)[0], BLUE)
+        self.assertEqual(stand.poll_fields(15 * SECOND).stored, 2)
+
+    def test_a_release_named_before_time_starts_at_its_start_time_once_time_arrives(self):
+        crystal = Crystal(ppm=0, boot=0)
+        stand = crystal.stand
+        stand.level(100)
+        # Only a release that hadn't started was stored, so the stand's own
+        # clock runs 90 s ahead of the Manager's once it plays it at 30 s.
+        stand.release(solid("ff000040", 1), START + 120 * SECOND, SECOND)
+        # Named at true 35 s, starting at START + 50 s: already passed by the
+        # stand's own clock.
+        stand.release(solid("0000ff00", 2), START + 50 * SECOND, 35 * SECOND)
+
+        crystal.poll(40 * SECOND, up=0, down=0)
+
+        self.assertEqual(stand.frame(51 * SECOND)[0], BLUE)
 
 
 if __name__ == "__main__":

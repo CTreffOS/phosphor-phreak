@@ -49,6 +49,8 @@ static const uint8_t *place(const Stand *s, const StandRelease *r) {
   return NULL;
 }
 
+static int64_t clock_at(const StandClock *c, int64_t local);
+
 /* The release on the strip at Manager time `manager`. Before the first time
  * sample, the stand's own clock reaches a release's start time only once the
  * boot wait is over (see stand_release). */
@@ -60,9 +62,47 @@ static const StandRelease *shown(const Stand *s, int64_t manager) {
   return NULL;
 }
 
+/* Settle what has happened by `local`: a release that took over is started,
+ * and the next one becomes the one playing. */
+static void settle(Stand *s, int64_t local) {
+  int64_t manager = stand_manager_time(s, local);
+  if (s->next.size && manager >= s->next.takes_over) {
+    s->playing = s->next;
+    s->next.size = 0;
+    s->playing.started = true;
+  } else if (s->playing.size && manager >= s->playing.takes_over) {
+    s->playing.started = true;
+  }
+}
+
 /* Whether this stand shows a release at `local`, rather than no release. */
 static bool showing(const Stand *s, int64_t local) {
   return place(s, shown(s, stand_manager_time(s, local))) != NULL;
+}
+
+/* When a release starting at `start_time`, named at `local`, takes over. */
+static int64_t takeover(const Stand *s, int64_t start_time, int64_t local) {
+  /* Manager time as now known, even while a step waits to be shown. */
+  int64_t manager = clock_at(&s->after, local);
+  if (start_time >= manager)
+    return start_time;
+  if (!showing(s, local))
+    return manager;
+  /* Fade out first, or finish a fade-out already under way. */
+  int64_t faded = manager + SWITCH_FADE_US;
+  if (s->next.size && s->next.takes_over > manager && s->next.takes_over < faded)
+    return s->next.takes_over;
+  return faded;
+}
+
+static void hold(StandRelease *r, const uint8_t *pp01, size_t n, uint32_t length,
+                 int64_t start_time, int64_t takes_over) {
+  memcpy(r->pp01, pp01, n);
+  r->size = (uint16_t)n;
+  r->length_ms = length;
+  r->start_time = start_time;
+  r->takes_over = takes_over;
+  r->started = false;
 }
 
 bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
@@ -70,28 +110,22 @@ bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
   uint32_t length = n <= STAND_MAX_SHOW ? pp_length(pp01, n) : 0;
   if (!length)
     return false;
-  int64_t manager = stand_manager_time(s, local);
-  if (!s->synced) {
+  const StandRelease *newest = s->next.size ? &s->next : &s->playing;
+  if (newest->size == n && newest->start_time == start_time &&
+      !memcmp(newest->pp01, pp01, n))
+    return true;
+  settle(s, local);
+  if (!s->synced && !s->playing.size && !s->next.size) {
     /* No time yet: play it from its beginning once the boot wait is over,
      * on the stand's own clock, until a time sample steps it into place. */
     int64_t begin = local > SYNC_WAIT_US ? local : SYNC_WAIT_US;
     s->before = s->after = (StandClock){.local = begin, .manager = start_time,
                                         .slew_until = begin};
     s->change_at = 0;
-    s->next.size = 0;
-    s->playing.size = 0;
-    manager = start_time;
-  } else if (s->next.size && manager >= s->next.takes_over) {
-    s->playing = s->next; /* it took over already */
+    hold(&s->playing, pp01, n, length, start_time, start_time);
+    return true;
   }
-  int64_t takes_over = start_time;
-  if (takes_over < manager)
-    takes_over = manager + (showing(s, local) ? SWITCH_FADE_US : 0);
-  memcpy(s->next.pp01, pp01, n);
-  s->next.size = (uint16_t)n;
-  s->next.length_ms = length;
-  s->next.start_time = start_time;
-  s->next.takes_over = takes_over;
+  hold(&s->next, pp01, n, length, start_time, takeover(s, start_time, local));
   return true;
 }
 
@@ -188,6 +222,10 @@ static void correct(Stand *s, int64_t now) {
     s->after = clock_from(s, s->change_at);
     if (!visible)
       s->before = s->after;
+    /* The seek fade covers the step: a release that took over doesn't fade
+     * in again if the clock passes its takeover once more. */
+    if (s->playing.started)
+      s->playing.takes_over = INT64_MIN / 2;
   }
 }
 
@@ -238,14 +276,15 @@ void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3,
   s->best = *best;
   push_sample(s->fit, STAND_FIT_SAMPLES, &s->fit_next, &s->fit_count, sample);
   fit_drift(s, &sample);
-  bool was_showing = showing(s, t4);
+  settle(s, t4);
+  bool first = !s->synced, was_showing = showing(s, t4);
   correct(s, t4);
-  if (!s->synced) {
+  if (first) {
     s->synced = true;
-    /* A release kept dark through the boot wait fades in now. */
-    int64_t manager = stand_manager_time(s, t4);
-    if (!was_showing && s->next.size && s->next.takes_over < manager)
-      s->next.takes_over = manager;
+    /* A release held back through the boot wait fades in now. */
+    int64_t manager = clock_at(&s->after, t4);
+    if (!was_showing && s->playing.size && s->playing.takes_over < manager)
+      s->playing.takes_over = manager;
   }
 }
 
@@ -291,7 +330,6 @@ void stand_set_level(Stand *s, uint8_t percent) {
     s->level = percent;
 }
 
-/* Position in the show at local time `local`: (Manager time - start) mod length. */
 /* Position in release `r` at Manager time `manager`: (Manager time − start time) mod length. */
 static uint32_t position_ms(const StandRelease *r, int64_t manager) {
   int64_t length = (int64_t)r->length_ms * 1000;
@@ -318,7 +356,7 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
   uint8_t rgbw[4];
   pp_color(r->pp01, r->size, xy[0], xy[1], position_ms(r, manager), rgbw);
   int64_t gain = s->level, since = manager - r->takes_over;
-  if (since < FADE_IN_US)
+  if (since >= 0 && since < FADE_IN_US)
     gain = gain * since / FADE_IN_US;
   if (r == &s->playing && s->next.size) {
     int64_t to_next = s->next.takes_over - manager;
