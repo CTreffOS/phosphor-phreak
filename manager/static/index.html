@@ -153,6 +153,25 @@
         <button type="button" class="primary" id="firmware-approve">Approve lights</button>
         <button type="button" id="firmware-reject">Reject lights</button>
       </div>
+      <section id="firmware-rollout" hidden aria-label="Firmware rollout">
+        <h3>Firmware rollout</h3>
+        <p id="rollout-status" role="status"></p>
+        <div id="rollout-selection" hidden>
+          <p>Choose the remaining stands for this rollout. The selection is fixed when started; later arrivals are not added.</p>
+          <button type="button" id="rollout-select-all">Select all eligible</button>
+          <div id="rollout-choices"></div>
+          <button type="button" id="rollout-start" class="primary">Start selected stands</button>
+          <button type="button" id="rollout-finish">Finish with first stand only</button>
+        </div>
+        <ol id="rollout-queue"></ol>
+        <button type="button" id="rollout-pause" hidden>Pause</button>
+        <button type="button" id="rollout-resume" hidden>Resume</button>
+        <button type="button" id="rollout-stop" hidden>Stop</button>
+      </section>
+      <details id="rollout-history">
+        <summary>Firmware rollout history</summary>
+        <div id="rollout-history-list"></div>
+      </details>
       <ul id="download-exclusions"></ul>
     </details>
     <label for="fleet-brightness">Fleet brightness</label>

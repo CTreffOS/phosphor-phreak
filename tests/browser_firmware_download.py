@@ -42,6 +42,19 @@ def main():
         return request("/stand/v1/poll", "POST", body,
                        {"X-Stand-Signature": hmac.digest(key, raw, "sha256").hex()})
 
+    peer_counters = {}
+    def peer_poll(number, **fields):
+        mac = f"a0b1c2d3e4{number:02x}"
+        peer_counters[number] = peer_counters.get(number, 0) + 1
+        body = {"mac": mac, "stand_number": number, "boot_id": f"peer-{number}",
+                "counter": peer_counters[number], "test_seen": 0, "test_remaining": 0,
+                "identify_seen": 0, "updater": 2, "firmware_sha256": "1" * 64,
+                "fallback": True, "display": "show"} | fields
+        raw = json.dumps(body).encode()
+        key = hmac.digest(KEY, mac.encode(), "sha256")
+        return request("/stand/v1/poll", "POST", body,
+                       {"X-Stand-Signature": hmac.digest(key, raw, "sha256").hex()})
+
     with tempfile.TemporaryDirectory(prefix="firmware-browser-") as temp:
         folder = Path(temp)
         (folder / "fleet-key").write_text(KEY.hex())
@@ -66,8 +79,10 @@ def main():
                 else:
                     raise RuntimeError("Manager failed to start")
                 poll()
-                draft["places"] = [{"number": 1, "x": .2, "y": .3, "active": True,
-                                    "name": "Test place", "stand": 1}]
+                peer_poll(2)
+                peer_poll(3)
+                draft["places"] = [{"number": n, "x": .2 * n, "y": .3, "active": True,
+                                    "name": f"Test place {n}", "stand": n} for n in (1, 2, 3)]
                 draft = request("/api/draft", "PUT", draft)
                 release = request("/api/release/approve", "POST", {"version": draft["version"]})
                 # Synthetic fixture: put the approved show in the past and seed an image.
@@ -79,12 +94,14 @@ def main():
                     db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", ("b" * 64, "browser-older", 8192))
                     db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("b" * 64, bytes(8192)))
                 poll(playing=release["revision"], stored_revision=release["revision"])
+                for n in (2, 3):
+                    peer_poll(n, playing=release["revision"], stored_revision=release["revision"])
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(headless=True, args=["--no-sandbox"])
                     page = browser.new_page(viewport={"width": 390, "height": 844})
                     page.on("dialog", lambda dialog: dialog.accept())
                     page.goto(base + "/#stands")
-                    page.locator("#firmware-library summary").click()
+                    page.locator("#firmware-library > summary").click()
                     page.wait_for_function("document.querySelector('#download-image').options.length === 2")
                     page.select_option("#download-image", "a" * 64)
                     page.wait_for_function("!document.querySelector('#download-start').disabled")
@@ -120,6 +137,8 @@ def main():
                     assert "separate eligible signed rollout or USB" in page.locator("#download-status").inner_text()
                     poll(playing=release["revision"], stored_revision=release["revision"], firmware_sha256="a" * 64)
                     page.select_option("#download-image", "b" * 64)
+                    page.wait_for_function("!document.querySelector('#download-stand').querySelector('[value=\"a0b1c2d3e4f5\"]').disabled")
+                    page.select_option("#download-stand", MAC)
                     page.wait_for_function("!document.querySelector('#download-start').disabled")
                     page.click("#download-start")
                     page.wait_for_function("document.querySelector('#download-status').textContent.includes('offered')")
@@ -137,8 +156,25 @@ def main():
                     page.wait_for_function("!document.querySelector('#firmware-visual').hidden")
                     page.click("#firmware-approve")
                     page.wait_for_function("document.querySelector('#download-status').textContent.includes('approved')")
+                    page.wait_for_function("!document.querySelector('#rollout-selection').hidden && document.querySelectorAll('#rollout-choices input:not(:disabled)').length === 2")
+                    page.locator("#rollout-choices input:not(:disabled)").first.check()
+                    assert page.locator("#rollout-choices input:checked").count() == 1
+                    page.click("#rollout-select-all")
+                    assert page.locator("#rollout-choices input:checked").count() == 2
+                    page.click("#rollout-start")
+                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('running')")
+                    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+                    second = peer_poll(2, playing=release["revision"], stored_revision=release["revision"])
+                    third = peer_poll(3, playing=release["revision"], stored_revision=release["revision"])
+                    assert "firmware_download" in second and "firmware_download" not in third
+                    assert "Stand 2" in page.locator("#rollout-queue").inner_text()
+                    page.click("#rollout-pause")
+                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('paused')")
+                    page.click("#rollout-stop")
+                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('stopped')")
+                    assert "sha256" not in peer_poll(2, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
                     browser.close()
-                print("Synthetic firmware download, visual rejection and separate approval browser check passed")
+                print("Synthetic phone-sized firmware rollout, sequential offers, pause and stop browser check passed")
             finally:
                 server.terminate()
                 server.wait(timeout=10)

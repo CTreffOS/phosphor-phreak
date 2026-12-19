@@ -201,7 +201,11 @@ def trial_report(db, attempt, body, now):
             and trial["proof_boot"] and body.get("trial_boot") == trial["proof_boot"]
             and body.get("firmware_sha256") == attempt["sha256"] and body.get("firmware") == attempt["version"]):
         if attempt["state"] in ("confirming", "unknown"):
-            db.execute("UPDATE firmware_download SET state = 'awaiting_visual' WHERE id = ?", (attempt["id"],))
+            queued = db.execute("SELECT 1 FROM firmware_rollout_target WHERE attempt = ?", (attempt["id"],)).fetchone()
+            if queued:
+                cancel(db, attempt, "approved")
+            else:
+                db.execute("UPDATE firmware_download SET state = 'awaiting_visual' WHERE id = ?", (attempt["id"],))
         return {"firmware_outcome_ack": {"id": attempt["id"], "sha256": attempt["sha256"],
                                          "previous_boot": attempt["boot"], "revision": attempt["revision"],
                                          "boot_id": boot, "state": "confirmed"}}

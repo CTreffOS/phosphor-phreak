@@ -13,6 +13,9 @@ const exclusions = document.getElementById("download-exclusions");
 const cancel = document.getElementById("download-cancel");
 const visual = document.getElementById("firmware-visual");
 let activeDownload = null;
+let activeRollout = null;
+let selectionId = null;
+const targetState = target => target.attempt_state === "approved" ? "confirmed" : target.attempt_state || target.state;
 
 library.addEventListener("toggle", refreshImages);
 
@@ -51,16 +54,86 @@ export async function refreshDownload() {
       return li;
     }));
     activeDownload = status.attempt;
+    activeRollout = status.rollout;
     const a = activeDownload;
     const note = a?.state === "unknown" ? " · Outcome unknown; silence does not prove rollback." :
       a?.state === "rejected" ? " · Lights rejected. Recover with a separate eligible signed rollout or USB." : "";
     downloadStatus.textContent = a ? `Stand ${a.number} · ${a.name} · firmware ${a.version} · SHA-256 ${a.sha256} · ${a.state} · ${a.offset} / ${a.size} bytes${a.error ? ` · ${a.error}` : ""}${note}` : "No update started.";
     cancel.hidden = !a?.file || !["offered", "downloading", "verified"].includes(a.state);
     visual.hidden = a?.state !== "awaiting_visual";
-    document.getElementById("download-start").disabled = !!a?.file || !standChoice.value || standChoice.selectedOptions[0]?.disabled || !imageChoice.value;
+    const r = activeRollout;
+    const busy = ["choosing", "running", "paused"].includes(r?.state);
+    document.getElementById("download-start").disabled = busy || !!a?.file || !standChoice.value || standChoice.selectedOptions[0]?.disabled || !imageChoice.value;
+    if (busy && imageChoice.value !== r.sha256) {
+      imageChoice.value = r.sha256;
+      return refreshDownload();
+    }
+    imageChoice.disabled = busy;
+    renderRollout(r, status.targets);
+    document.getElementById("rollout-history-list").replaceChildren(...status.history.map(entry => {
+      const item = document.createElement("p");
+      const outcomes = entry.targets.map(target => `Stand ${target.number}: ${targetState(target)}${target.attempts.length ? ` [${target.attempts.map(attempt => `attempt ${attempt.id}: ${attempt.state === "approved" ? "confirmed" : attempt.state}${attempt.error ? ` (${attempt.error})` : ""}`).join(", ")}]` : ""}`).join(" · ");
+      item.textContent = `Rollout ${entry.id} · ${entry.first.version} · SHA-256 ${entry.sha256} · first Stand ${entry.first.number}: ${entry.first.state} · ${entry.state}${outcomes ? ` · ${outcomes}` : ""}`;
+      return item;
+    }));
   } catch (error) {
     downloadStatus.textContent = `Can't load download status: ${error.message}`;
   }
+}
+
+function renderRollout(r, targets) {
+  document.getElementById("firmware-rollout").hidden = !r;
+  if (!r) return;
+  document.getElementById("rollout-status").textContent = `Rollout ${r.id} · SHA-256 ${r.sha256} · ${r.state}${r.reason ? ` · ${r.reason}` : ""}`;
+  const choosing = r.state === "choosing";
+  document.getElementById("rollout-selection").hidden = !choosing;
+  for (const action of ["pause", "resume", "stop"]) {
+    document.getElementById(`rollout-${action}`).hidden = action === "pause" ? r.state !== "running" :
+      action === "resume" ? r.state !== "paused" : !["choosing", "running", "paused"].includes(r.state);
+  }
+  const choices = document.getElementById("rollout-choices");
+  if (choosing) {
+    const selected = selectionId === r.id ? new Set([...choices.querySelectorAll("input:checked")].map(input => input.value)) : new Set();
+    selectionId = r.id;
+    choices.replaceChildren(...targets.filter(target => target.mac !== activeDownload?.mac).map(target => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = target.mac;
+      input.disabled = !!target.reasons.length || !target.trial_capable;
+      input.checked = !input.disabled && selected.has(target.mac);
+      label.append(input, ` Stand ${target.number} · ${target.name}${input.disabled ? ` · ${target.reasons.join(" ")}${target.trial_capable ? "" : " Firmware needs the trial-capable USB upgrade."}` : ""}`);
+      return label;
+    }));
+  }
+  document.getElementById("rollout-queue").replaceChildren(...r.targets.map(target => {
+    const li = document.createElement("li");
+    const progress = target.offset == null ? "" : ` · ${target.offset} / ${target.size} bytes`;
+    li.textContent = `Stand ${target.number} · ${target.name} · ${targetState(target)}${progress}${target.error ? ` · ${target.error}` : ""}`;
+    return li;
+  }));
+}
+
+document.getElementById("rollout-select-all").addEventListener("click", () => {
+  document.querySelectorAll("#rollout-choices input:not(:disabled)").forEach(input => { input.checked = true; });
+});
+
+for (const [id, all] of [["rollout-start", true], ["rollout-finish", false]]) {
+  document.getElementById(id).addEventListener("click", async () => {
+    const targets = all ? [...document.querySelectorAll("#rollout-choices input:checked")].map(input => input.value) : [];
+    if (all && !targets.length) { document.getElementById("rollout-status").textContent = "Select at least one stand, or finish with the first stand only."; return; }
+    if (!confirm(`Freeze this selection of ${targets.length} remaining stands?`)) return;
+    try { await post(`${path}/rollout/start`, { id: activeRollout.id, targets }); await refreshDownload(); }
+    catch (error) { document.getElementById("rollout-status").textContent = `Selection failed: ${error.message}`; }
+  });
+}
+
+for (const action of ["pause", "resume", "stop"]) {
+  document.getElementById(`rollout-${action}`).addEventListener("click", async () => {
+    if (action === "stop" && !confirm("Stop this rollout and withdraw unswitched work?")) return;
+    try { await post(`${path}/rollout/control`, { id: activeRollout.id, action }); await refreshDownload(); }
+    catch (error) { document.getElementById("rollout-status").textContent = `Action failed: ${error.message}`; }
+  });
 }
 
 downloadForm.addEventListener("submit", async (event) => {

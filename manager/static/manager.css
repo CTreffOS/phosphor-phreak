@@ -93,6 +93,7 @@ main:has(#room:not([hidden]), #timeline:not([hidden])) { max-width: 1280px; }
 #firmware-images { list-style: none; padding: 0; }
 #firmware-images li { border-top: 1px solid var(--rule); padding: 8px 0; }
 #firmware-images code { display: block; margin: 4px 0; }
+#rollout-choices label { display: block; padding: 5px 0; }
 #brightness-help { margin-top: 0; }
 .stand .brightness { grid-column: 1 / -1; }
 .stand-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
