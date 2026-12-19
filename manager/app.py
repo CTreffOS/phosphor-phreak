@@ -47,6 +47,9 @@ def open_database(path):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(stands.SCHEMA + shows.SCHEMA)
+    if not any(row["name"] == "adjustment" for row in db.execute("PRAGMA table_info(stands)")):
+        db.execute("ALTER TABLE stands ADD COLUMN adjustment INTEGER NOT NULL DEFAULT 100"
+                   " CHECK (adjustment BETWEEN 0 AND 100)")
     return db
 
 
@@ -138,15 +141,15 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         with transaction(db):
             number = stands.stand_number(db, mac, body.get("stand_number"))
             stands.save_status(db, mac, body, t2)
-            (identify,) = db.execute(
-                "SELECT identify FROM stands WHERE mac = ?", (mac,)
+            identify, adjustment = db.execute(
+                "SELECT identify, adjustment FROM stands WHERE mac = ?", (mac,)
             ).fetchone()
             shows.note_revisions(db, body.get("stored_revision"), body.get("playing"))
             release = shows.delivery(db, body.get("stored_revision"))
         polls[mac] = body
         answer = {"stand_number": number, "identify": identify}
         if stands.valid_level(body.get("level")):
-            answer["level"] = stands.brightness(db)
+            answer["level"] = stands.effective_brightness(stands.brightness(db), adjustment)
         if release:
             answer["release"] = release
         return JSONResponse({"t2": t2, "t3": manager_now()} | answer)
@@ -233,6 +236,17 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         return JSONResponse({"brightness": level})
 
     @operator_change
+    async def post_adjustment(request, body):
+        adjustment = body.get("adjustment") if isinstance(body, dict) else None
+        if not stands.valid_level(adjustment):
+            return JSONResponse({"error": "Send an integer from 0 to 100."}, status_code=400)
+        changed = db.execute("UPDATE stands SET adjustment = ? WHERE mac = ?",
+                             (adjustment, request.path_params["mac"]))
+        if not changed.rowcount:
+            return JSONResponse({"error": "No such stand."}, status_code=404)
+        return JSONResponse({"adjustment": adjustment})
+
+    @operator_change
     async def post_identify(request, body):
         with transaction(db):
             counter = stands.identify(db, request.path_params["mac"])
@@ -269,6 +283,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/releases", get_releases, methods=["GET"]),
             Route("/api/stands", get_stands, methods=["GET"]),
             Route("/api/stands/brightness", post_brightness, methods=["POST"]),
+            Route("/api/stands/{mac}/adjustment", post_adjustment, methods=["POST"]),
             Route("/api/stands/{mac}/identify", post_identify, methods=["POST"]),
             Route("/api/provision", post_provision, methods=["POST"]),
         ]

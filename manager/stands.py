@@ -43,6 +43,11 @@ def valid_level(level):
     return is_int(level) and 0 <= level <= 100
 
 
+def effective_brightness(fleet, adjustment):
+    """Round to the nearest whole percent for the stand's level field."""
+    return (fleet * adjustment + 50) // 100
+
+
 def lowest_free_number(db):
     number = 1
     for (taken,) in db.execute(
@@ -206,13 +211,14 @@ def listing(db, polls, refusals, now, stand_key):
             return "waiting for start", place
         return "offline animation", None
 
-    level = brightness(db)
+    fleet = brightness(db)
     stands = []
     for row in db.execute(
         "SELECT stands.*, releases.start_time AS stored_start FROM stands"
         " LEFT JOIN releases ON releases.revision = stands.stored_revision"
     ):
         poll = polls.get(row["mac"], {})
+        level = effective_brightness(fleet, row["adjustment"])
         status = "pending"
         if poll and not valid_level(poll.get("level")):
             status = "unsupported"
@@ -223,6 +229,7 @@ def listing(db, polls, refusals, now, stand_key):
         stands.append(
             {
                 "number": row["number"],
+                "adjustment": row["adjustment"],
                 "effective_brightness": level,
                 "brightness_status": status,
                 "name": friendly_name(row["mac"]),

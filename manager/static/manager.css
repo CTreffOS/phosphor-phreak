@@ -82,7 +82,10 @@ main:has(#room:not([hidden]), #timeline:not([hidden])) { max-width: 1280px; }
 .summary { color: var(--rule); font-weight: bold; margin: 0 0 12px; }
 
 /* Stands: one card per stand, designed for a phone first. */
-#fleet-brightness { display: block; width: 100%; min-height: 44px; margin: 0; accent-color: var(--leaf); }
+#stands input[type="range"] {
+  display: block; width: 100%; min-height: 44px; margin: 0;
+  accent-color: var(--leaf); touch-action: pan-y;
+}
 #brightness-help { margin-top: 0; }
 .stand .brightness { grid-column: 1 / -1; }
 .stand-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

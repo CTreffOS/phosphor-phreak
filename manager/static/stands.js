@@ -9,28 +9,34 @@ const list = document.getElementById("stand-list");
 const summary = document.getElementById("stands-summary");
 const slider = document.getElementById("fleet-brightness");
 const level = document.getElementById("fleet-level");
-let saving = false;
+bindLevel(slider, level, "/api/stands/brightness", "brightness");
 
-slider.addEventListener("input", () => {
-  level.value = `${slider.value}%`;
-});
-
-slider.addEventListener("change", async () => {
-  saving = true;
-  slider.disabled = true;
-  level.value = `${slider.value}% · Saving…`;
-  try {
-    const saved = await post("/api/stands/brightness", { brightness: slider.valueAsNumber });
-    level.value = `${saved.brightness}% · Saved`;
-  } catch (error) {
-    level.value = "Save unconfirmed";
-    notify(`Could not confirm brightness: ${error.message}`);
-  } finally {
-    saving = false;
-    slider.disabled = false;
-    if (running) refresh();
+function bindLevel(input, output, path, key) {
+  // Touch drags don't reliably match :active. Keep the control through refreshes.
+  input.addEventListener("pointerdown", () => input.dataset.dragging = "true");
+  for (const event of ["pointerup", "pointercancel"]) {
+    input.addEventListener(event, () => delete input.dataset.dragging);
   }
-});
+  input.addEventListener("input", () => {
+    output.value = `${input.value}%`;
+  });
+  input.addEventListener("change", async () => {
+    input.dataset.saving = "true";
+    input.disabled = true;
+    output.value = `${input.value}% · Saving…`;
+    try {
+      const saved = await post(path, { [key]: input.valueAsNumber });
+      output.value = `${saved[key]}% · Saved`;
+    } catch (error) {
+      output.value = "Save unconfirmed";
+      notify(`Could not confirm brightness: ${error.message}`);
+    } finally {
+      delete input.dataset.saving;
+      input.disabled = false;
+      if (running) refresh();
+    }
+  });
+}
 
 let timer = null;
 let running = false;
@@ -58,12 +64,13 @@ async function refresh() {
   try {
     const answer = await get("/api/stands");
     if (mine !== loop) return;
-    if (!saving && !slider.matches(":active")) {
+    const busy = "[data-dragging], [data-saving]";
+    if (!slider.matches(busy)) {
       slider.value = answer.brightness;
       slider.disabled = false;
       level.value = `${answer.brightness}% · Saved`;
     }
-    render(answer.stands, answer.now);
+    if (!list.querySelector(busy)) render(answer.stands, answer.now);
     clearNotice("stands");
   } catch {
     if (mine !== loop) return;
@@ -117,6 +124,18 @@ function card(stand, now) {
   item.append(button);
 
   item.append(el("div", { className: "plays", textContent: playsText(stand.plays) }));
+  const adjustment = el("input", {
+    type: "range", min: 0, max: 100, value: stand.adjustment, id: `adjust-${stand.mac}`,
+  });
+  adjustment.dataset.focus = adjustment.id;
+  adjustment.setAttribute("aria-label", `${standName(stand)} adjustment`);
+  adjustment.setAttribute("aria-describedby", "brightness-help");
+  const output = el("output", { value: `${stand.adjustment}% · Saved` });
+  output.htmlFor.add(adjustment.id);
+  bindLevel(adjustment, output, `/api/stands/${stand.mac}/adjustment`, "adjustment");
+  const controls = el("div", { className: "brightness" });
+  controls.append(el("label", { htmlFor: adjustment.id, textContent: "Adjustment " }), output, adjustment);
+  item.append(controls);
   item.append(el("div", {
     className: "brightness",
     textContent: `Brightness ${stand.effective_brightness}% · ${stand.brightness_status}`,
