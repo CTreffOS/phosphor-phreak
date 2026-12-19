@@ -14,6 +14,10 @@
  * against the running application's key, never a key supplied by the Manager. */
 bool stand_verify_firmware(const uint8_t *image, size_t size,
                            bool (*verify)(const uint8_t *, size_t));
+/* A download must also match the Manager's full-image SHA-256. */
+bool stand_verify_download(const uint8_t *image, size_t size, const char *expected,
+                           bool (*sha256)(const uint8_t *, size_t, uint8_t[32]),
+                           bool (*verify)(const uint8_t *, size_t));
 
 enum {
   STAND_PIXELS = 12,
@@ -246,6 +250,8 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]);
 
 /* The poll fields at local time `local`. */
 void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out);
+/* A show must be visible, not overridden by Identify, setup or a test. */
+bool stand_can_download(const Stand *s, int64_t local, uint64_t revision);
 
 /* What the shell adds to a poll body. Strings are NUL-terminated; a channel
  * of 0 means the stand isn't associated, so RSSI and BSSID are unknown. */

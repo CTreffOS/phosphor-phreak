@@ -32,11 +32,14 @@ def current(db, now):
 
 def targets(db, polls, now):
     result = []
+    updating = db.execute("SELECT mac FROM firmware_download WHERE file IS NOT NULL"
+                          " ORDER BY id DESC LIMIT 1").fetchone()
     for row in db.execute("SELECT * FROM stands WHERE number IS NOT NULL ORDER BY number"):
         poll = polls.get(row["mac"], {})
         if (stands.seen(row["last_seen"], now) and is_count(poll.get("counter"))
                 and is_count(poll.get("test_seen"))
-                and is_count(poll.get("test_remaining")) and not poll.get("updating")):
+                and is_count(poll.get("test_remaining")) and not poll.get("updating")
+                and (not updating or updating["mac"] != row["mac"])):
             result.append({"number": row["number"], "mac": row["mac"],
                            "name": friendly_name(row["mac"])})
     return result

@@ -15,7 +15,7 @@ from starlette.staticfiles import StaticFiles
 import show
 from show import MAC
 
-from . import device_test, firmware, shows, stands
+from . import device_test, download, firmware, shows, stands
 from .checks import is_count, is_int
 
 STATIC = Path(__file__).parent / "static"
@@ -47,7 +47,7 @@ def open_database(path):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA + device_test.SCHEMA)
+    db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA + device_test.SCHEMA + download.SCHEMA)
     if not any(row["name"] == "adjustment" for row in db.execute("PRAGMA table_info(stands)")):
         db.execute("ALTER TABLE stands ADD COLUMN adjustment INTEGER NOT NULL DEFAULT 100"
                    " CHECK (adjustment BETWEEN 0 AND 100)")
@@ -115,6 +115,8 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         "MANAGER_FIRMWARE_PUBLIC_KEY", "/run/secrets/firmware_public.pem"
     ))
     db = open_database(database)
+    # Outstanding unswitched work must be explicitly started again after restart.
+    db.execute("UPDATE firmware_download SET state = 'cancelled', file = NULL WHERE file IS NOT NULL")
     # Highest counter seen per (MAC, boot ID); in memory only, by design.
     counters = {}
     # The latest full poll per stand, by MAC.
@@ -160,15 +162,36 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             shows.note_revisions(db, body.get("stored_revision"), body.get("playing"))
             release = shows.delivery(db, body.get("stored_revision"))
             test = device_test.delivery(db, body, t2)
+            download.report(db, body)
+            offered_firmware = download.delivery(db, body)
         polls[mac] = body
         answer = {"stand_number": number, "identify": identify}
         if test:
             answer["device_test"] = test
+        if offered_firmware:
+            answer["firmware_download"] = offered_firmware
         if stands.valid_level(body.get("level")):
             answer["level"] = stands.effective_brightness(stands.brightness(db), adjustment)
         if release:
             answer["release"] = release
         return JSONResponse({"t2": t2, "t3": manager_now()} | answer)
+
+    async def firmware_range(request):
+        raw = await request.body()
+        try:
+            body = json.loads(raw)
+            mac = body["mac"]
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return malformed()
+        if not isinstance(mac, str) or not MAC.fullmatch(mac):
+            return malformed()
+        signature = request.headers.get("X-Stand-Signature", "").lower()
+        expected = hmac.digest(stand_key(mac), raw, "sha256").hex()
+        if not hmac.compare_digest(signature.encode(), expected.encode()):
+            return refused()
+        with transaction(db):
+            data = download.range_data(db, body)
+        return Response(data, media_type="application/octet-stream") if data is not None else refused()
 
     async def get_test(request):
         return JSONResponse(device_test.status(db, polls, manager_now()))
@@ -243,6 +266,9 @@ def create_app(database=None, fleet_key_file=None, clock=None):
                 status, answer = shows.approve(db, version, manager_now())
             else:
                 return JSONResponse({"error": "Send the draft version."}, status_code=400)
+            attempt = download.latest(db)
+            if status == 200 and attempt and attempt["file"]:
+                download.cancel(db, attempt)
         return JSONResponse(answer, status_code=status)
 
     @operator_change
@@ -296,6 +322,9 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     async def post_identify(request, body):
         with transaction(db):
             counter = stands.identify(db, request.path_params["mac"])
+            attempt = download.latest(db)
+            if attempt and attempt["file"] and attempt["mac"] == request.path_params["mac"]:
+                download.cancel(db, attempt)
         if counter is None:
             return JSONResponse({"error": "No such stand."}, status_code=404)
         return JSONResponse({"identify": counter})
@@ -311,6 +340,28 @@ def create_app(database=None, fleet_key_file=None, clock=None):
 
     async def get_firmware(request):
         return JSONResponse(firmware.listing(db))
+
+    async def get_download(request):
+        return JSONResponse(download.status(db, polls, manager_now(), request.query_params.get("sha256")))
+
+    @operator_change
+    async def post_download(request, body):
+        try:
+            with transaction(db):
+                download.issue(db, polls, body, manager_now())
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except stands.Refused as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+        return await get_download(request)
+
+    @operator_change
+    async def cancel_download(request, body):
+        attempt = download.latest(db)
+        if not isinstance(body, dict) or not attempt or not is_count(body.get("id")) or body["id"] != attempt["id"]:
+            return JSONResponse({"error": "Choose the current download."}, status_code=400)
+        download.cancel(db, attempt)
+        return await get_download(request)
 
     async def post_firmware(request, body):
         try:
@@ -340,6 +391,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Mount("/static", StaticFiles(directory=STATIC), name="static"),
             Mount("/fonts", StaticFiles(directory=FONTS), name="fonts"),
             Route("/stand/v1/poll", poll, methods=["POST"]),
+            Route("/stand/v1/firmware/range", firmware_range, methods=["POST"]),
             Route("/api/device-test", get_test, methods=["GET"]),
             Route("/api/device-test", post_test, methods=["POST"]),
             Route("/api/device-test/end", end_test, methods=["POST"]),
@@ -359,6 +411,9 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/stands/{mac}/identify", post_identify, methods=["POST"]),
             Route("/api/provision", post_provision, methods=["POST"]),
             Route("/api/firmware", get_firmware, methods=["GET"]),
+            Route("/api/firmware/download", get_download, methods=["GET"]),
+            Route("/api/firmware/download", post_download, methods=["POST"]),
+            Route("/api/firmware/download/cancel", cancel_download, methods=["POST"]),
             Route("/api/firmware", operator_change(post_firmware, firmware_upload=True), methods=["POST"]),
             Route("/api/firmware/{sha256}/delete", delete_firmware, methods=["POST"]),
         ]

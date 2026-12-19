@@ -25,6 +25,19 @@ bool stand_verify_firmware(const uint8_t *image, size_t size,
   return verify(image, size);
 }
 
+bool stand_verify_download(const uint8_t *image, size_t size, const char *expected,
+                           bool (*sha256)(const uint8_t *, size_t, uint8_t[32]),
+                           bool (*verify)(const uint8_t *, size_t)) {
+  static const char hex[] = "0123456789abcdef";
+  uint8_t digest[32];
+  if (!expected || strlen(expected) != 64 || !sha256 ||
+      !stand_verify_firmware(image, size, verify) || !sha256(image, size, digest)) return false;
+  for (size_t i = 0; i < sizeof(digest); i++)
+    if (expected[2 * i] != hex[digest[i] >> 4] || expected[2 * i + 1] != hex[digest[i] & 15])
+      return false;
+  return true;
+}
+
 enum { HEADER = 14, PLACE_BYTES = 8, CUE_BYTES = 13, FADE_IN_US = 300000 };
 /* A release fades in over FADE_IN_US, after the one before fades out over
  * SWITCH_FADE_US. At boot the strip waits up to SYNC_WAIT_US for time. */
@@ -657,6 +670,13 @@ void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
   out->dns = s->dns;
 }
 
+bool stand_can_download(const Stand *s, int64_t local, uint64_t revision) {
+  StandPollFields f;
+  stand_poll_fields(s, local, &f);
+  return revision && f.playing == revision && !s->hotspot && !test_remaining(s, local) &&
+         !(local >= s->identify_from && local - s->identify_from < IDENTIFY_US);
+}
+
 /* A poll body being written: `n` bytes so far, or more than `cap` once it
  * doesn't fit. */
 typedef struct {
@@ -714,6 +734,10 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
   add_string(&j, status->boot_id);
   add(&j, ",\"test_seen\":%" PRIu32 ",\"test_remaining\":%" PRId64,
       s->test_seen, test_remaining(s, local));
+  const char *display = s->hotspot ? "setup" :
+      local >= s->identify_from && local - s->identify_from < IDENTIFY_US ? "identify" :
+      test_remaining(s, local) ? "test" : f.playing ? "show" : "offline";
+  add(&j, ",\"identify_seen\":%" PRIu32 ",\"display\":\"%s\"", s->identify_seen, display);
   /* Uptime in whole seconds, for reading; t1 carries the µs. */
   add(&j, ",\"counter\":%" PRIu32 ",\"uptime\":%" PRId64 ",\"stored_revision\":",
       status->counter, local / 1000000);

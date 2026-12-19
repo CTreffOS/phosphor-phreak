@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Synthetic browser fixture for download selection and progress (no hardware)."""
+import hmac
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+MAC, KEY = "a0b1c2d3e4f5", bytes(range(32))
+
+
+def main():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+
+    def request(path, method="GET", body=None, headers=None):
+        raw = None if body is None else json.dumps(body).encode()
+        hdr = {"Content-Type": "application/json", "X-Manager": "1"} | (headers or {})
+        with urllib.request.urlopen(urllib.request.Request(base + path, data=raw, headers=hdr, method=method), timeout=5) as response:
+            return json.load(response)
+
+    counter = 0
+    def poll(**fields):
+        nonlocal counter
+        counter += 1
+        body = {"mac": MAC, "stand_number": 1, "boot_id": "browser-boot", "counter": counter,
+                "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 1,
+                "firmware_sha256": "1" * 64, "fallback": True, "display": "show"} | fields
+        raw = json.dumps(body).encode()
+        key = hmac.digest(KEY, MAC.encode(), "sha256")
+        return request("/stand/v1/poll", "POST", body,
+                       {"X-Stand-Signature": hmac.digest(key, raw, "sha256").hex()})
+
+    with tempfile.TemporaryDirectory(prefix="firmware-browser-") as temp:
+        folder = Path(temp)
+        (folder / "fleet-key").write_text(KEY.hex())
+        env = os.environ | {"PYTHONPATH": str(ROOT / "editor"),
+                            "MANAGER_DATABASE": str(folder / "manager.sqlite3"),
+                            "MANAGER_FLEET_KEY": str(folder / "fleet-key")}
+        with (folder / "server.log").open("w+") as log:
+            server = subprocess.Popen([os.environ.get("MANAGER_PYTHON", str(ROOT / ".venv/bin/python")),
+                "-m", "uvicorn", "--factory", "manager.app:create_app", "--workers", "1",
+                "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env,
+                stdout=log, stderr=subprocess.STDOUT)
+            try:
+                for _ in range(100):
+                    try:
+                        draft = request("/api/draft")
+                        break
+                    except OSError:
+                        if server.poll() is not None:
+                            log.seek(0)
+                            raise RuntimeError(log.read())
+                        time.sleep(.1)
+                else:
+                    raise RuntimeError("Manager failed to start")
+                poll()
+                draft["places"] = [{"number": 1, "x": .2, "y": .3, "active": True,
+                                    "name": "Test place", "stand": 1}]
+                draft = request("/api/draft", "PUT", draft)
+                release = request("/api/release/approve", "POST", {"version": draft["version"]})
+                # Synthetic fixture: put the approved show in the past and seed an image.
+                with sqlite3.connect(folder / "manager.sqlite3") as db:
+                    db.execute("UPDATE releases SET start_time = ? WHERE revision = ?",
+                               (int(time.time() * 1_000_000) - 1_000_000, release["revision"]))
+                    db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", ("a" * 64, "browser-fixture", 8192))
+                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("a" * 64, bytes(8192)))
+                poll(playing=release["revision"], stored_revision=release["revision"])
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(headless=True, args=["--no-sandbox"])
+                    page = browser.new_page(viewport={"width": 390, "height": 844})
+                    page.on("dialog", lambda dialog: dialog.accept())
+                    page.goto(base + "/#stands")
+                    page.locator("#firmware-library summary").click()
+                    page.wait_for_function("!document.querySelector('#download-start').disabled")
+                    assert "browser-fixture" in page.locator("#download-image").inner_text()
+                    assert "Stand 1" in page.locator("#download-stand").inner_text()
+                    page.click("#download-start")
+                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('offered')")
+                    offer = poll(playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
+                    poll(playing=release["revision"], stored_revision=release["revision"],
+                         download_id=offer["id"], download_offset=4096, download_state="downloading")
+                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('4096 / 8192')")
+                    page.click("#download-cancel")
+                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('cancelled')")
+                    browser.close()
+                print("Synthetic firmware download browser check passed")
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()
