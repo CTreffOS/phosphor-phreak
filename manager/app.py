@@ -16,7 +16,7 @@ from starlette.staticfiles import StaticFiles
 import show
 from show import MAC
 
-from . import device_test, download, firmware, shows, stands
+from . import device_test, download, firmware, rollout, shows, stands
 from .checks import is_count, is_int
 
 STATIC = Path(__file__).parent / "static"
@@ -48,7 +48,7 @@ def open_database(path):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA + device_test.SCHEMA + download.SCHEMA)
+    db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA + device_test.SCHEMA + download.SCHEMA + rollout.SCHEMA)
     if not any(row["name"] == "adjustment" for row in db.execute("PRAGMA table_info(stands)")):
         db.execute("ALTER TABLE stands ADD COLUMN adjustment INTEGER NOT NULL DEFAULT 100"
                    " CHECK (adjustment BETWEEN 0 AND 100)")
@@ -127,6 +127,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     # Outstanding unswitched work must be explicitly started again after restart.
     db.execute("UPDATE firmware_download SET state = 'cancelled', file = NULL WHERE file IS NOT NULL"
                " AND state IN ('offered', 'downloading', 'verified')")
+    db.execute("UPDATE firmware_rollout SET state = 'paused', reason = 'Manager restarted; resume manually.' WHERE state = 'running'")
     # Highest counter seen per (MAC, boot ID); in memory only, by design.
     counters = {}
     # The latest full poll per stand, by MAC.
@@ -164,6 +165,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         if counter <= counters.get((mac, boot_id), -1):
             return record_refusal(mac, t2)
         counters[mac, boot_id] = counter
+        polls[mac] = body
         with transaction(db):
             number = stands.stand_number(db, mac, body.get("stand_number"))
             stands.save_status(db, mac, body, t2)
@@ -174,9 +176,9 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             release = shows.delivery(db, body.get("stored_revision"))
             test = device_test.delivery(db, body, t2)
             firmware_answer = download.report(db, body, t2, deadline, clock_epoch)
+            rollout.advance(db, polls, t2)
             offered_firmware = download.delivery(db, body)
             switch_firmware = download.switch_offer(db, body, t2, deadline, clock_epoch)
-        polls[mac] = body
         answer = {"stand_number": number, "identify": identify}
         if test:
             answer["device_test"] = test
@@ -283,6 +285,8 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             else:
                 return JSONResponse({"error": "Send the draft version."}, status_code=400)
             attempt = download.latest(db)
+            if status == 200:
+                rollout.show_approved(db)
             if status == 200 and attempt and attempt["file"] and attempt["state"] in ("offered", "downloading", "verified"):
                 download.cancel(db, attempt)
         return JSONResponse(answer, status_code=status)
@@ -358,13 +362,22 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         return JSONResponse(firmware.listing(db))
 
     async def get_download(request):
-        return JSONResponse(download.status(db, polls, manager_now(), request.query_params.get("sha256"),
-                                            deadline_now(), clock_epoch))
+        with transaction(db):
+            result = download.status(db, polls, manager_now(), request.query_params.get("sha256"),
+                                     deadline_now(), clock_epoch)
+            rollout.advance(db, polls, manager_now())
+            result["rollout"] = rollout.status(db)
+            result["history"] = [rollout.status(db, row["id"]) for row in
+                                 db.execute("SELECT id FROM firmware_rollout ORDER BY id DESC")]
+        return JSONResponse(result)
 
     @operator_change
     async def post_download(request, body):
         try:
             with transaction(db):
+                active = rollout.current(db)
+                if active and active["state"] in ("choosing", "running", "paused"):
+                    raise stands.Refused("Finish or stop the current rollout first.")
                 download.issue(db, polls, body, manager_now())
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
@@ -386,7 +399,31 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     async def visual_firmware(request, body):
         try:
             with transaction(db):
+                attempt = download.latest(db)
                 download.visual(db, body)
+                rollout.visual_decision(db, attempt, body["approved"])
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except stands.Refused as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+        return await get_download(request)
+
+    @operator_change
+    async def start_rollout(request, body):
+        try:
+            with transaction(db):
+                rollout.start(db, polls, body, manager_now())
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except stands.Refused as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+        return await get_download(request)
+
+    @operator_change
+    async def control_rollout(request, body):
+        try:
+            with transaction(db):
+                rollout.action(db, polls, body, manager_now())
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except stands.Refused as e:
@@ -445,6 +482,8 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/firmware/download", post_download, methods=["POST"]),
             Route("/api/firmware/download/cancel", cancel_download, methods=["POST"]),
             Route("/api/firmware/visual", visual_firmware, methods=["POST"]),
+            Route("/api/firmware/rollout/start", start_rollout, methods=["POST"]),
+            Route("/api/firmware/rollout/control", control_rollout, methods=["POST"]),
             Route("/api/firmware", operator_change(post_firmware, firmware_upload=True), methods=["POST"]),
             Route("/api/firmware/{sha256}/delete", delete_firmware, methods=["POST"]),
         ]
