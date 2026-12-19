@@ -104,5 +104,39 @@ class Compose(unittest.TestCase):
         self.assertIn("file", self.compose["secrets"]["fleet_key"])
 
 
+class Image(unittest.TestCase):
+    """The image's preview engine is engine.rs built with the native flags, never a local copy."""
+
+    def stages(self):
+        stages = []
+        for line in (ROOT / "manager" / "Dockerfile").read_text().splitlines():
+            if line.startswith("FROM "):
+                stages.append([])
+            elif stages and line.strip() and not line.startswith("#"):
+                stages[-1].append(line)
+        return stages
+
+    def test_the_engine_stage_builds_engine_rs_for_wasm_with_the_native_script(self):
+        engine, python = self.stages()
+        self.assertTrue(
+            any(
+                "editor/build-engine.sh" in line and "--target wasm32-unknown-unknown" in line
+                for line in engine
+                if line.startswith("RUN")
+            )
+        )
+        copied = [line for line in python if line.startswith("COPY --from=")]
+        self.assertEqual(
+            copied, ["COPY --from=engine /src/engine.wasm manager/static/engine.wasm"]
+        )
+
+    def test_a_locally_built_engine_stays_out_of_the_build_context_and_git(self):
+        ignored = (ROOT / ".dockerignore").read_text().splitlines()
+        self.assertIn("manager/static/engine.wasm", ignored)
+        for needed in ("!firmware/engine.rs", "!editor/build-engine.sh"):
+            self.assertIn(needed, ignored)
+        self.assertIn("manager/static/engine.wasm", (ROOT / ".gitignore").read_text().splitlines())
+
+
 if __name__ == "__main__":
     unittest.main()

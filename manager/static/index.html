@@ -48,7 +48,75 @@
       </aside>
     </div>
   </section>
-  <section role="tabpanel" id="timeline" aria-labelledby="tab-timeline" hidden></section>
+  <section role="tabpanel" id="timeline" aria-labelledby="tab-timeline" hidden>
+    <h2 class="section">Timeline</h2>
+    <div class="room">
+      <div class="stage">
+        <div class="toolbar">
+          <div class="switch" role="group" aria-label="Preview">
+            <button type="button" id="view-draft" aria-pressed="true">Draft</button>
+            <button type="button" id="view-live" aria-pressed="false">Live</button>
+          </div>
+          <button type="button" class="primary" id="play">Play</button>
+          <span class="summary" id="preview-status"></span>
+        </div>
+        <canvas id="preview-plan" aria-label="Preview of the show on the room plan"></canvas>
+        <input type="range" id="scrub" min="0" max="0" step="100" value="0" aria-label="Position in the loop">
+        <canvas id="cue-strip" tabindex="0" aria-label="Cue sequence. Click a cue to edit it and move the preview there; arrow keys pick the previous or next cue."></canvas>
+      </div>
+      <aside class="side-panel" aria-label="Cue">
+        <div class="row wrap">
+          <button type="button" id="cue-add">Add cue</button>
+          <button type="button" id="cue-remove">Remove</button>
+          <button type="button" id="cue-earlier">Earlier</button>
+          <button type="button" id="cue-later">Later</button>
+        </div>
+        <span class="summary" id="cue-count"></span>
+        <label>Cue
+          <select id="cue-select"></select>
+        </label>
+        <label>Effect
+          <select id="cue-effect">
+            <option>Solid</option>
+            <option>Fade</option>
+            <option>Pulse</option>
+          </select>
+        </label>
+        <label>Duration (s)
+          <input type="number" id="cue-seconds" min="0.1" max="3600" step="0.1" inputmode="decimal">
+        </label>
+        <div id="cue-motion" class="fields">
+          <label>Travel
+            <select id="cue-direction">
+              <option>Left to right</option>
+              <option>Right to left</option>
+              <option>Top to bottom</option>
+              <option>Bottom to top</option>
+            </select>
+          </label>
+          <label>Pulse width (%)
+            <input type="number" id="cue-width" min="1" max="100" step="1" inputmode="numeric">
+          </label>
+        </div>
+        <fieldset class="cue-color" id="cue-base">
+          <legend>Color</legend>
+          <label>RGB <input type="color"></label>
+          <label>White LED <span class="white-value"></span>
+            <input type="range" min="0" max="100" step="1">
+          </label>
+          <span class="hex"></span>
+        </fieldset>
+        <fieldset class="cue-color" id="cue-accent">
+          <legend>Pulse color</legend>
+          <label>RGB <input type="color"></label>
+          <label>White LED <span class="white-value"></span>
+            <input type="range" min="0" max="100" step="1">
+          </label>
+          <span class="hex"></span>
+        </fieldset>
+      </aside>
+    </div>
+  </section>
   <section role="tabpanel" id="stands" aria-labelledby="tab-stands" hidden>
     <h2 class="section">Stands</h2>
     <p class="summary" id="stands-summary">Loading…</p>

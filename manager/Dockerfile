@@ -1,7 +1,14 @@
 # syntax=docker/dockerfile:1
 # Built from the repository root by compose.yaml.
-# Ticket 09 adds a first stage here that compiles firmware/engine.rs to
-# wasm32-unknown-unknown; this stage then copies only engine.wasm from it.
+
+# The browser preview's engine: firmware/engine.rs for wasm32-unknown-unknown,
+# built by the same script, with the same flags, as the native library.
+FROM rust:1-slim AS engine
+RUN rustup target add wasm32-unknown-unknown
+WORKDIR /src
+COPY firmware/engine.rs firmware/
+COPY editor/build-engine.sh editor/
+RUN sh editor/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
 
 FROM python:3.14-slim
 
@@ -18,6 +25,7 @@ COPY editor/show.py editor/plan.py editor/stand_name.py editor/
 COPY editor/fonts editor/fonts
 COPY manager/*.py manager/
 COPY manager/static manager/static
+COPY --from=engine /src/engine.wasm manager/static/engine.wasm
 
 # A fixed UID, so the fleet key file on the VPS can be owned by it (mode 0600).
 # A fresh named volume takes /data's owner from the image.

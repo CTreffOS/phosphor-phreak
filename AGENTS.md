@@ -26,7 +26,9 @@ sh editor/build-engine.sh
 
 The Manager (`manager/`) runs with the editor modules on the path and one worker:
 `PYTHONPATH=editor .venv/bin/uvicorn --factory manager.app:create_app --workers 1`,
-with `MANAGER_DATABASE` and `MANAGER_FLEET_KEY` (a hex key file) set.
+with `MANAGER_DATABASE` and `MANAGER_FLEET_KEY` (a hex key file) set. Its
+Timeline preview needs `sh manager/build-wasm.sh` (the engine as WebAssembly,
+kept out of Git; the Docker image builds its own).
 
 The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
 `tests/test_stand.py` compiles it with the native engine (`tests/stand_harness.py`)

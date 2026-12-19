@@ -8,7 +8,7 @@ from functools import wraps
 from pathlib import Path
 
 from starlette.applications import Starlette
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -174,6 +174,14 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             return JSONResponse({"error": "There is no release yet."}, status_code=409)
         return JSONResponse(draft)
 
+    @operator_change
+    async def post_preview(request, body):
+        try:
+            pp01 = shows.preview(body)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        return Response(pp01, media_type="application/octet-stream")
+
     async def get_review(request):
         return JSONResponse(shows.review(db, manager_now()))
 
@@ -222,6 +230,9 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             return JSONResponse({"error": "No such stand."}, status_code=404)
         return JSONResponse({"identify": counter})
 
+    async def get_live(request):
+        return JSONResponse(shows.live(db, manager_now()))
+
     async def get_releases(request):
         return JSONResponse(shows.history(db))
 
@@ -237,8 +248,10 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/draft", get_draft, methods=["GET"]),
             Route("/api/draft", put_draft, methods=["PUT"]),
             Route("/api/draft/reset", post_reset, methods=["POST"]),
+            Route("/api/preview", post_preview, methods=["POST"]),
             Route("/api/release/review", get_review, methods=["GET"]),
             Route("/api/release/approve", post_approve, methods=["POST"]),
+            Route("/api/live", get_live, methods=["GET"]),
             Route("/api/releases", get_releases, methods=["GET"]),
             Route("/api/stands", get_stands, methods=["GET"]),
             Route("/api/stands/{mac}/identify", post_identify, methods=["POST"]),

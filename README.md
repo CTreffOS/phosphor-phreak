@@ -35,6 +35,11 @@ externen Netz `proxy-net`, ohne eigene Host-Ports. Die Datenbank liegt im
 benannten Volume `manager-data`. Basicauth schützt jeden Pfad außer
 `/stand/`. Die Stände signieren ihre Abfragen selbst.
 
+Die Vorschau im Reiter **Timeline** rendert mit `firmware/engine.rs` als
+WebAssembly. Das Image baut `engine.wasm` selbst. Für den Manager aus dem
+Checkout einmal `rustup target add wasm32-unknown-unknown`, dann
+`sh manager/build-wasm.sh`; die Datei bleibt außerhalb von Git.
+
 Einmalig auf dem VPS:
 
 1. Flottenschlüssel erzeugen. Er liegt außerhalb des Repositorys, gehört dem

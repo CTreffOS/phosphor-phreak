@@ -103,6 +103,29 @@ def write_draft(db, body):
     return read_draft(db) if updated.rowcount else None
 
 
+def preview(body):
+    """PP01 for the draft the page holds, its places standing in for stands.
+
+    Raises ValueError for a draft the engine can't play.
+    """
+    if not isinstance(body, dict):
+        raise ValueError("Send the draft's places and cues.")
+    places = checked_places(body.get("places"))
+    cues = body.get("cues")
+    if not isinstance(cues, list):
+        raise ValueError("Cues must be a list.")
+    nodes = [
+        {"id": p["number"], "x": p["x"], "y": p["y"], "active": True}
+        for p in places
+        if p["active"]
+    ]
+    try:
+        # With nothing included the plan stays dark, but the cue strip still plays.
+        return image(nodes, cues, 0, preview=True) if nodes else preview_image(cues)
+    except TypeError as e:
+        raise ValueError(str(e)) from e
+
+
 START_DELAY_US = 30_000_000
 
 
@@ -254,6 +277,22 @@ def reset_draft(db):
         (json.dumps(places), release["cues"]),
     )
     return read_draft(db)
+
+
+def live(db, now):
+    """What the room plays at `now`, and the release that starts next, if any."""
+
+    def view(row):
+        return row and {
+            "revision": row["revision"],
+            "start_time": row["start_time"],
+            "pp01": base64.b64encode(row["pp01"]).decode("ascii"),
+            "places": json.loads(row["places"]),
+        }
+
+    newest = current_release(db)
+    pending = newest if newest and newest["start_time"] > now else None
+    return {"now": now, "playing": view(playing_release(db, now)), "next": view(pending)}
 
 
 def delivery(db, stored_revision):

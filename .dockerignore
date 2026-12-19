@@ -5,4 +5,8 @@
 !editor/plan.py
 !editor/stand_name.py
 !editor/fonts/
+!editor/build-engine.sh
+!firmware/engine.rs
 manager/__pycache__/
+# Built in the image from engine.rs, never copied from a checkout.
+manager/static/engine.wasm

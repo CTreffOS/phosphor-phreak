@@ -9,6 +9,7 @@ firmware/sdkconfig
 firmware/sdkconfig.old
 __pycache__/
 editor/libphosphor.so
+manager/static/engine.wasm
 /.idea/
 .env
 manager-*.tar

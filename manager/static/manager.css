@@ -78,7 +78,7 @@ nav [role="tab"][aria-selected="true"] { background: var(--paper); color: var(--
 .notice button { background: transparent; border-color: var(--ink); min-height: 32px; }
 
 main { padding: 12px 16px 32px; max-width: 960px; }
-main:has(#room:not([hidden])) { max-width: 1280px; }
+main:has(#room:not([hidden]), #timeline:not([hidden])) { max-width: 1280px; }
 .summary { color: var(--rule); font-weight: bold; margin: 0 0 12px; }
 
 /* Stands: one card per stand, designed for a phone first. */
@@ -163,3 +163,46 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
 #place-fields { display: grid; gap: 12px; }
 #place-fields[hidden] { display: none; }
 #draft-reset { margin-top: 12px; }
+
+/* Timeline: the preview plan and cue strip beside the cue editor. */
+.stage { display: grid; gap: 8px; min-width: 0; }
+.toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.toolbar .summary { margin: 0; }
+.switch { display: inline-flex; }
+.switch button { border-radius: 0; }
+.switch button:first-child { border-radius: 3px 0 0 3px; }
+.switch button:last-child { border-radius: 0 3px 3px 0; border-left: none; }
+.switch button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+#play { min-width: 7ch; }
+#preview-plan {
+  width: 100%;
+  height: clamp(260px, 46vh, 560px);
+  display: block;
+  border: 1px solid var(--rule);
+}
+#scrub { padding: 0; accent-color: var(--leaf); }
+#cue-strip {
+  width: 100%;
+  height: 48px;
+  display: block;
+  border: 1px solid var(--rule);
+  cursor: pointer;
+  touch-action: none;
+}
+.side-panel .row.wrap { flex-wrap: wrap; gap: 8px; }
+.side-panel .fields { display: grid; gap: 12px; }
+.side-panel [hidden] { display: none; }
+.cue-color {
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  margin: 0;
+  padding: 8px 10px 10px;
+  display: grid;
+  gap: 8px;
+}
+.cue-color legend { font-weight: bold; padding: 0 4px; }
+.cue-color input[type="color"] { padding: 2px; height: 40px; }
+.cue-color input[type="range"] { padding: 0; accent-color: var(--leaf); }
+.cue-color .white-value { font-weight: normal; color: var(--rule); }
+.cue-color .hex { color: var(--rule); }
+input[aria-invalid="true"] { border: 2px solid var(--lilac); }
