@@ -3,6 +3,8 @@
 secrets.yaml
 flotte.txt
 fleet.key
+firmware-signing.pem
+secure_boot_signing_key.pem
 firmware/main/provision.h
 firmware/build/
 firmware/sdkconfig
