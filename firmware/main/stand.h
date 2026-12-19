@@ -10,6 +10,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Complete signed slot image. The verifier must authenticate the image
+ * against the running application's key, never a key supplied by the Manager. */
+bool stand_verify_firmware(const uint8_t *image, size_t size,
+                           bool (*verify)(const uint8_t *, size_t));
+
 enum {
   STAND_PIXELS = 12,
   STAND_FRAME_US = 25000,
