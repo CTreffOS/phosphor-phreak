@@ -30,11 +30,12 @@ def main():
             return json.load(response)
 
     counter = 0
+    boot = "browser-boot"
     def poll(**fields):
         nonlocal counter
         counter += 1
-        body = {"mac": MAC, "stand_number": 1, "boot_id": "browser-boot", "counter": counter,
-                "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 1,
+        body = {"mac": MAC, "stand_number": 1, "boot_id": boot, "counter": counter,
+                "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 2,
                 "firmware_sha256": "1" * 64, "fallback": True, "display": "show"} | fields
         raw = json.dumps(body).encode()
         key = hmac.digest(KEY, MAC.encode(), "sha256")
@@ -75,6 +76,8 @@ def main():
                                (int(time.time() * 1_000_000) - 1_000_000, release["revision"]))
                     db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", ("a" * 64, "browser-fixture", 8192))
                     db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("a" * 64, bytes(8192)))
+                    db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", ("b" * 64, "browser-older", 8192))
+                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("b" * 64, bytes(8192)))
                 poll(playing=release["revision"], stored_revision=release["revision"])
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(headless=True, args=["--no-sandbox"])
@@ -82,6 +85,8 @@ def main():
                     page.on("dialog", lambda dialog: dialog.accept())
                     page.goto(base + "/#stands")
                     page.locator("#firmware-library summary").click()
+                    page.wait_for_function("document.querySelector('#download-image').options.length === 2")
+                    page.select_option("#download-image", "a" * 64)
                     page.wait_for_function("!document.querySelector('#download-start').disabled")
                     assert "browser-fixture" in page.locator("#download-image").inner_text()
                     assert "Stand 1" in page.locator("#download-stand").inner_text()
@@ -93,8 +98,47 @@ def main():
                     page.wait_for_function("document.querySelector('#download-status').textContent.includes('4096 / 8192')")
                     page.click("#download-cancel")
                     page.wait_for_function("document.querySelector('#download-status').textContent.includes('cancelled')")
+                    poll(playing=release["revision"], stored_revision=release["revision"])
+                    page.wait_for_function("!document.querySelector('#download-start').disabled")
+                    page.click("#download-start")
+                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('offered')")
+                    offer = poll(playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
+                    switch = poll(playing=release["revision"], stored_revision=release["revision"],
+                                  download_id=offer["id"], download_offset=8192, download_state="verified")
+                    assert switch["firmware_switch"]["id"] == offer["id"]
+                    boot = "browser-new-boot"
+                    proof = {"playing": release["revision"], "stored_revision": release["revision"],
+                             "firmware_sha256": "a" * 64, "firmware": "browser-fixture",
+                             "trial_id": offer["id"], "trial_previous_boot": "browser-boot",
+                             "trial_sha256": "a" * 64, "trial_revision": release["revision"],
+                             "trial_state": "proof"}
+                    assert poll(**proof)["firmware_confirm"]["id"] == offer["id"]
+                    assert poll(**(proof | {"trial_state": "confirmed", "trial_boot": boot}))["firmware_outcome_ack"]["id"] == offer["id"]
+                    page.wait_for_function("!document.querySelector('#firmware-visual').hidden")
+                    page.click("#firmware-reject")
+                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('rejected')")
+                    assert "separate eligible signed rollout or USB" in page.locator("#download-status").inner_text()
+                    poll(playing=release["revision"], stored_revision=release["revision"], firmware_sha256="a" * 64)
+                    page.select_option("#download-image", "b" * 64)
+                    page.wait_for_function("!document.querySelector('#download-start').disabled")
+                    page.click("#download-start")
+                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('offered')")
+                    offer = poll(playing=release["revision"], stored_revision=release["revision"],
+                                 firmware_sha256="a" * 64)["firmware_download"]
+                    switch = poll(playing=release["revision"], stored_revision=release["revision"],
+                                  firmware_sha256="a" * 64, download_id=offer["id"],
+                                  download_offset=8192, download_state="verified")
+                    assert switch["firmware_switch"]["id"] == offer["id"]
+                    previous_boot, boot = boot, "browser-third-boot"
+                    proof.update(firmware_sha256="b" * 64, firmware="browser-older", trial_id=offer["id"],
+                                 trial_previous_boot=previous_boot, trial_sha256="b" * 64)
+                    assert poll(**proof)["firmware_confirm"]["id"] == offer["id"]
+                    assert poll(**(proof | {"trial_state": "confirmed", "trial_boot": boot}))["firmware_outcome_ack"]["id"] == offer["id"]
+                    page.wait_for_function("!document.querySelector('#firmware-visual').hidden")
+                    page.click("#firmware-approve")
+                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('approved')")
                     browser.close()
-                print("Synthetic firmware download browser check passed")
+                print("Synthetic firmware download, visual rejection and separate approval browser check passed")
             finally:
                 server.terminate()
                 server.wait(timeout=10)

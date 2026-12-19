@@ -19,6 +19,9 @@ bool stand_verify_download(const uint8_t *image, size_t size, const char *expect
                            bool (*sha256)(const uint8_t *, size_t, uint8_t[32]),
                            bool (*verify)(const uint8_t *, size_t));
 
+/* A pending trial must no longer be confirmed at 120 seconds from boot. */
+bool stand_trial_expired(int64_t local);
+
 enum {
   STAND_PIXELS = 12,
   STAND_FRAME_US = 25000,
@@ -252,6 +255,23 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]);
 void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out);
 /* A show must be visible, not overridden by Identify, setup or a test. */
 bool stand_can_download(const Stand *s, int64_t local, uint64_t revision);
+
+/* Persisted identity of a trial, and the Manager's acknowledgement of it. */
+typedef struct {
+  uint32_t id;
+  uint64_t revision;
+  uint8_t mac[6];
+  char previous_boot[17], boot[17], sha256[65];
+} StandTrial;
+
+/* A boot-bound authorization can switch only the verified image it names. */
+bool stand_trial_switchable(const Stand *s, const StandTrial *offer, const StandTrial *held,
+                            bool verified, bool fallback, int64_t local);
+
+/* Acknowledgement alone is insufficient: playback must still be visible and
+ * the boot-local deadline must not have passed when the slot is marked valid. */
+bool stand_trial_confirmable(const Stand *s, const StandTrial *trial,
+                             const StandTrial *ack, int64_t local);
 
 /* What the shell adds to a poll body. Strings are NUL-terminated; a channel
  * of 0 means the stand isn't associated, so RSSI and BSSID are unknown. */

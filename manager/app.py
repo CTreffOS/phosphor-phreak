@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import time
+import uuid
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
@@ -51,6 +52,8 @@ def open_database(path):
     if not any(row["name"] == "adjustment" for row in db.execute("PRAGMA table_info(stands)")):
         db.execute("ALTER TABLE stands ADD COLUMN adjustment INTEGER NOT NULL DEFAULT 100"
                    " CHECK (adjustment BETWEEN 0 AND 100)")
+    if not any(row["name"] == "clock_epoch" for row in db.execute("PRAGMA table_info(firmware_trial)")):
+        db.execute("ALTER TABLE firmware_trial ADD COLUMN clock_epoch TEXT NOT NULL DEFAULT ''")
     return db
 
 
@@ -109,6 +112,12 @@ def refused():
 def create_app(database=None, fleet_key_file=None, clock=None):
     """The Manager app; `clock` gives Manager time in Unix µs (tests set it)."""
     manager_now = clock or now_us
+    # CLOCK_BOOTTIME includes host suspension, unlike the show clock or CLOCK_MONOTONIC.
+    deadline_now = clock or (lambda: time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1000)
+    try:
+        clock_epoch = "injected-clock" if clock else Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        clock_epoch = str(uuid.uuid4())
     database = database or database_path()
     fleet_key = read_fleet_key(fleet_key_file or fleet_key_path())
     firmware_key = firmware.public_key(os.environ.get(
@@ -116,7 +125,8 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     ))
     db = open_database(database)
     # Outstanding unswitched work must be explicitly started again after restart.
-    db.execute("UPDATE firmware_download SET state = 'cancelled', file = NULL WHERE file IS NOT NULL")
+    db.execute("UPDATE firmware_download SET state = 'cancelled', file = NULL WHERE file IS NOT NULL"
+               " AND state IN ('offered', 'downloading', 'verified')")
     # Highest counter seen per (MAC, boot ID); in memory only, by design.
     counters = {}
     # The latest full poll per stand, by MAC.
@@ -135,6 +145,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
 
     async def poll(request):
         t2 = manager_now()
+        deadline = deadline_now()
         raw = await request.body()
         try:
             body = json.loads(raw)
@@ -162,14 +173,19 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             shows.note_revisions(db, body.get("stored_revision"), body.get("playing"))
             release = shows.delivery(db, body.get("stored_revision"))
             test = device_test.delivery(db, body, t2)
-            download.report(db, body)
+            firmware_answer = download.report(db, body, t2, deadline, clock_epoch)
             offered_firmware = download.delivery(db, body)
+            switch_firmware = download.switch_offer(db, body, t2, deadline, clock_epoch)
         polls[mac] = body
         answer = {"stand_number": number, "identify": identify}
         if test:
             answer["device_test"] = test
         if offered_firmware:
             answer["firmware_download"] = offered_firmware
+        if switch_firmware:
+            answer["firmware_switch"] = switch_firmware
+        if firmware_answer:
+            answer.update(firmware_answer)
         if stands.valid_level(body.get("level")):
             answer["level"] = stands.effective_brightness(stands.brightness(db), adjustment)
         if release:
@@ -267,7 +283,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             else:
                 return JSONResponse({"error": "Send the draft version."}, status_code=400)
             attempt = download.latest(db)
-            if status == 200 and attempt and attempt["file"]:
+            if status == 200 and attempt and attempt["file"] and attempt["state"] in ("offered", "downloading", "verified"):
                 download.cancel(db, attempt)
         return JSONResponse(answer, status_code=status)
 
@@ -323,7 +339,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         with transaction(db):
             counter = stands.identify(db, request.path_params["mac"])
             attempt = download.latest(db)
-            if attempt and attempt["file"] and attempt["mac"] == request.path_params["mac"]:
+            if attempt and attempt["file"] and attempt["state"] in ("offered", "downloading", "verified") and attempt["mac"] == request.path_params["mac"]:
                 download.cancel(db, attempt)
         if counter is None:
             return JSONResponse({"error": "No such stand."}, status_code=404)
@@ -342,7 +358,8 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         return JSONResponse(firmware.listing(db))
 
     async def get_download(request):
-        return JSONResponse(download.status(db, polls, manager_now(), request.query_params.get("sha256")))
+        return JSONResponse(download.status(db, polls, manager_now(), request.query_params.get("sha256"),
+                                            deadline_now(), clock_epoch))
 
     @operator_change
     async def post_download(request, body):
@@ -360,7 +377,20 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         attempt = download.latest(db)
         if not isinstance(body, dict) or not attempt or not is_count(body.get("id")) or body["id"] != attempt["id"]:
             return JSONResponse({"error": "Choose the current download."}, status_code=400)
+        if attempt["state"] not in ("offered", "downloading", "verified"):
+            return JSONResponse({"error": "An authorized reboot cannot be withdrawn."}, status_code=409)
         download.cancel(db, attempt)
+        return await get_download(request)
+
+    @operator_change
+    async def visual_firmware(request, body):
+        try:
+            with transaction(db):
+                download.visual(db, body)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except stands.Refused as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
         return await get_download(request)
 
     async def post_firmware(request, body):
@@ -414,6 +444,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/firmware/download", get_download, methods=["GET"]),
             Route("/api/firmware/download", post_download, methods=["POST"]),
             Route("/api/firmware/download/cancel", cancel_download, methods=["POST"]),
+            Route("/api/firmware/visual", visual_firmware, methods=["POST"]),
             Route("/api/firmware", operator_change(post_firmware, firmware_upload=True), methods=["POST"]),
             Route("/api/firmware/{sha256}/delete", delete_firmware, methods=["POST"]),
         ]

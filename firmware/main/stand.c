@@ -8,6 +8,8 @@
 
 #include "engine.h"
 
+bool stand_trial_expired(int64_t local) { return local >= 120000000; }
+
 bool stand_verify_firmware(const uint8_t *image, size_t size,
                            bool (*verify)(const uint8_t *, size_t)) {
   enum { SECTOR = 4096, SLOT = 0x1e0000, APP_DESC = 24 + 8 };
@@ -675,6 +677,41 @@ bool stand_can_download(const Stand *s, int64_t local, uint64_t revision) {
   stand_poll_fields(s, local, &f);
   return revision && f.playing == revision && !s->hotspot && !test_remaining(s, local) &&
          !(local >= s->identify_from && local - s->identify_from < IDENTIFY_US);
+}
+
+bool stand_trial_switchable(const Stand *s, const StandTrial *offer, const StandTrial *held,
+                            bool verified, bool fallback, int64_t local) {
+  if (!s || !offer || !held || !verified || !fallback || local < 0 || !offer->id ||
+      !offer->revision || offer->id != held->id || offer->revision != held->revision ||
+      memcmp(s->mac, offer->mac, sizeof(offer->mac)) ||
+      memcmp(offer->mac, held->mac, sizeof(offer->mac)) || !offer->previous_boot[0] ||
+      !memchr(offer->previous_boot, 0, sizeof(offer->previous_boot)) ||
+      !memchr(held->previous_boot, 0, sizeof(held->previous_boot)) ||
+      strcmp(offer->previous_boot, held->previous_boot) || offer->sha256[64] || held->sha256[64] ||
+      memcmp(offer->sha256, held->sha256, sizeof(offer->sha256))) return false;
+  for (int i = 0; i < 64; i++)
+    if (!((offer->sha256[i] >= '0' && offer->sha256[i] <= '9') ||
+          (offer->sha256[i] >= 'a' && offer->sha256[i] <= 'f'))) return false;
+  return stand_can_download(s, local, offer->revision);
+}
+
+bool stand_trial_confirmable(const Stand *s, const StandTrial *trial,
+                             const StandTrial *ack, int64_t local) {
+  if (!s || !trial || !ack || local < 0 || stand_trial_expired(local) || !trial->id ||
+      !trial->revision || memcmp(s->mac, trial->mac, sizeof(trial->mac)) ||
+      memcmp(trial->mac, ack->mac, sizeof(trial->mac)) || trial->id != ack->id ||
+      trial->revision != ack->revision || !trial->previous_boot[0] || !trial->boot[0] ||
+      !memchr(trial->previous_boot, 0, sizeof(trial->previous_boot)) ||
+      !memchr(trial->boot, 0, sizeof(trial->boot)) ||
+      !memchr(ack->previous_boot, 0, sizeof(ack->previous_boot)) ||
+      !memchr(ack->boot, 0, sizeof(ack->boot)) ||
+      strcmp(trial->previous_boot, trial->boot) == 0 ||
+      strcmp(trial->previous_boot, ack->previous_boot) || strcmp(trial->boot, ack->boot) ||
+      trial->sha256[64] || ack->sha256[64] || memcmp(trial->sha256, ack->sha256, 65)) return false;
+  for (int i = 0; i < 64; i++)
+    if (!((trial->sha256[i] >= '0' && trial->sha256[i] <= '9') ||
+          (trial->sha256[i] >= 'a' && trial->sha256[i] <= 'f'))) return false;
+  return stand_can_download(s, local, trial->revision);
 }
 
 /* A poll body being written: `n` bytes so far, or more than `cap` once it
