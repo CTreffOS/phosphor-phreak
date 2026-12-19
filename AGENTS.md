@@ -15,12 +15,18 @@
 
 ## Verification
 
-From the repository root, rebuild the native preview engine and run the suite:
+From the repository root, rebuild the native preview engine and run the suite
+with the project's virtual environment (`.venv`, from `requirements.txt`; the
+Manager tests need Starlette):
 
 ```sh
 sh editor/build-engine.sh
-python3 -m unittest discover -s tests
+.venv/bin/python -m unittest discover -s tests
 ```
+
+The Manager (`manager/`) runs with the editor modules on the path and one worker:
+`PYTHONPATH=editor .venv/bin/uvicorn --factory manager.app:create_app --workers 1`,
+with `MANAGER_DATABASE` and `MANAGER_FLEET_KEY` (a hex key file) set.
 
 The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
 `tests/test_stand.py` compiles it with the native engine (`tests/stand_harness.py`)
