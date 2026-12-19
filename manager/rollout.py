@@ -39,6 +39,8 @@ def isolate(db, polls, attempt, body, now):
         raise ValueError("Record power-off or isolation and how it was verified.")
     if not attempt or attempt["state"] != "unknown":
         raise stands.Refused("This attempt is not awaiting isolation verification.")
+    if not db.execute("SELECT switch_isolation_ready()").fetchone()[0]:
+        raise stands.Refused("Wait for the previous switch authorization to expire.")
     db.execute("INSERT INTO firmware_isolation VALUES (?, ?, ?, ?)",
                (attempt["id"], body["verification"], body["note"].strip(), now))
     download.cancel(db, attempt, "withdrawn", "Operator verified " + body["verification"].replace("_", " ") + ".")

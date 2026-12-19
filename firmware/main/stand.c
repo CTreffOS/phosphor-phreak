@@ -155,15 +155,48 @@ bool stand_usb_erased(const uint8_t *bytes, size_t size) {
   return true;
 }
 
-int stand_usb_trial_bootstrap(const uint8_t *marker, size_t size, bool verified, const char *running_hash,
-                              bool selectors_empty, bool running_ota0, bool (*erase)(void *, const char *),
-                              bool (*commit)(void *), bool (*consume)(void *), void *context) {
+bool stand_usb_initial_selector(const uint8_t *bytes, size_t size) {
+  if (!bytes || size < 32) return false;
+  if (stand_usb_erased(bytes, size)) return true;
+  /* IDF 5.5 bootloader's first ota_0 entry after two erased sectors. */
+  static const uint8_t entry[32] = {
+    1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    2, 0, 0, 0, 0x9a, 0x98, 0x43, 0x47
+  };
+  return !memcmp(bytes, entry, sizeof(entry)) &&
+         (size == sizeof(entry) || stand_usb_erased(bytes + sizeof(entry), size - sizeof(entry)));
+}
+
+bool stand_usb_receipt_matches(const uint8_t *marker, size_t marker_size,
+                               const uint8_t *receipt, size_t receipt_size) {
+  return marker && receipt && marker_size == USB_TRIAL_MARKER_SIZE && receipt_size == USB_TRIAL_RECEIPT_SIZE &&
+         !memcmp(marker + 4, receipt, USB_TRIAL_RECEIPT_SIZE);
+}
+
+int stand_usb_trial_bootstrap_v4(const uint8_t *marker, size_t size, bool verified, const char *running_hash,
+                                 bool selectors_initial, bool running_ota0, bool receipt_match, bool trial_state_clean,
+                                 bool (*erase)(void *, const char *), bool (*save_receipt)(void *, const uint8_t *, size_t),
+                                 bool (*commit)(void *), bool (*consume)(void *), void *context) {
   if (!marker || size != USB_TRIAL_MARKER_SIZE) return USB_TRIAL_BLOCKED;
-  if (marker[0] == 0 || marker[0] == 0xff) return USB_TRIAL_NONE;
-  if (memcmp(marker, "PPR3", 4) || !verified || !running_hash || strlen(running_hash) != 64 ||
-      memcmp(marker + 4, running_hash, 64) || !selectors_empty || !running_ota0 || !erase || !commit || !consume)
+  if (marker[0] == 0) return USB_TRIAL_NONE;
+  if (marker[0] == 0xff) return stand_usb_erased(marker, size) ? USB_TRIAL_NONE : USB_TRIAL_BLOCKED;
+  bool legacy = !memcmp(marker + 1, "PR3", 3) && stand_usb_erased(marker + 68, 16);
+  if ((marker[0] != 'P' && marker[0] != 0x40 && marker[0] != 0x10) ||
+      (!legacy && memcmp(marker + 1, "PR4", 3)) ||
+      !verified || !running_hash || strlen(running_hash) != 64 || memcmp(marker + 4, running_hash, 64) ||
+      !selectors_initial || !running_ota0 || !erase || !save_receipt || !commit || !consume)
     return USB_TRIAL_BLOCKED;
-  if (!erase(context, "fw_trial") || !erase(context, "ota_seed") || !commit(context) || !consume(context))
+  /* The legacy installer consumed the marker only after committing both erases. */
+  if (legacy && marker[0] != 'P') return consume(context) ? USB_TRIAL_DONE : USB_TRIAL_BLOCKED;
+  if (receipt_match) {
+    if (!trial_state_clean) return USB_TRIAL_BLOCKED;
+  } else {
+    if (marker[0] != 'P' || !erase(context, "fw_trial") || !erase(context, "ota_seed") ||
+        !save_receipt(context, marker + 4, USB_TRIAL_RECEIPT_SIZE) || !commit(context))
+      return USB_TRIAL_BLOCKED;
+  }
+  if (!consume(context))
     return USB_TRIAL_BLOCKED;
   return USB_TRIAL_DONE;
 }
@@ -192,11 +225,6 @@ int stand_trial_finish_confirmation(StandTrialRecord *record, bool marked, int64
   return expired ? TRIAL_MARK_ROLLBACK : TRIAL_MARK_CONFIRMED;
 }
 
-int stand_trial_after_prepare(bool saved, bool eligible, bool selected, bool old_slot_selected) {
-  if (saved && eligible && selected) return TRIAL_RESTART;
-  return old_slot_selected ? TRIAL_ERASE : TRIAL_RETAIN;
-}
-
 int stand_trial_prepare(StandTrialRecord *record, const StandTrial *offer, const char *previous_hash,
                         bool eligible, bool (*save)(void *, const StandTrialRecord *), void *context) {
   if (!record || record->phase || !offer || !previous_hash || strlen(previous_hash) != 64 ||
@@ -208,13 +236,35 @@ int stand_trial_prepare(StandTrialRecord *record, const StandTrial *offer, const
   return save(context, record) ? TRIAL_PREPARE_SAVED : TRIAL_PREPARE_UNSAVED;
 }
 
-int stand_trial_retry_prepared(const StandTrialRecord *record, const char *boot, bool saved,
-                               bool running_previous_valid, bool selected_running,
-                               bool selected_target_valid, bool eligible) {
-  if (!record || record->phase != TRIAL_PREPARED || !boot ||
-      strcmp(boot, record->trial.previous_boot) || !running_previous_valid) return TRIAL_RETAIN;
-  if (selected_running) return TRIAL_ERASE;
-  return saved && selected_target_valid && eligible ? TRIAL_RESTART : TRIAL_RETAIN;
+bool stand_trial_authorization_valid(int64_t ttl, int64_t request_start, int64_t local) {
+  return ttl > 0 && ttl <= 5000000 && request_start >= 0 && local >= request_start &&
+         local - request_start < ttl;
+}
+
+bool stand_trial_restart_authorized(bool switched, bool target_selected, int64_t ttl,
+                                    int64_t request_start, int64_t local) {
+  return switched && target_selected && stand_trial_authorization_valid(ttl, request_start, local);
+}
+
+int stand_trial_restore_step(StandTrialRecord *record, const char *boot, bool running_previous_verified,
+                             bool selected_running, bool marked_this_boot,
+                             bool (*save)(void *, const StandTrialRecord *), void *context) {
+  if (!record || !boot || !*boot || !running_previous_verified || !save) return TRIAL_RESTORE_WAIT;
+  if (record->phase == TRIAL_PREPARED) {
+    if (strcmp(boot, record->trial.previous_boot)) return TRIAL_RESTORE_WAIT;
+    StandTrialRecord candidate = *record;
+    candidate.phase = TRIAL_RESTORING;
+    if (!save(context, &candidate)) return TRIAL_RESTORE_WAIT;
+    *record = candidate;
+  }
+  if (record->phase != TRIAL_RESTORING) return TRIAL_RESTORE_WAIT;
+  if (!selected_running) return TRIAL_RESTORE_SELECT;
+  if (!marked_this_boot) return TRIAL_RESTORE_MARK;
+  if (!strcmp(boot, record->trial.previous_boot)) return TRIAL_RESTORE_CLEAR;
+  StandTrialRecord candidate = *record;
+  candidate.phase = TRIAL_ROLLBACK;
+  if (save(context, &candidate)) *record = candidate;
+  return TRIAL_RESTORE_WAIT;
 }
 
 bool stand_trial_outcome_matches(const StandTrial *trial, const StandTrial *ack,

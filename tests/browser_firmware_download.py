@@ -35,7 +35,7 @@ def main():
         nonlocal counter
         counter += 1
         body = {"mac": MAC, "stand_number": 1, "boot_id": boot, "counter": counter,
-                 "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 3,
+                 "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 4,
                 "firmware_sha256": "1" * 64, "fallback": True, "display": "show"} | fields
         raw = json.dumps(body).encode()
         key = hmac.digest(KEY, MAC.encode(), "sha256")
@@ -48,7 +48,7 @@ def main():
         peer_counters[number] = peer_counters.get(number, 0) + 1
         body = {"mac": mac, "stand_number": number, "boot_id": f"peer-{number}",
                 "counter": peer_counters[number], "test_seen": 0, "test_remaining": 0,
-                "identify_seen": 0, "updater": 3, "firmware_sha256": "1" * 64,
+                "identify_seen": 0, "updater": 4, "firmware_sha256": "1" * 64,
                 "fallback": True, "display": "show"} | fields
         raw = json.dumps(body).encode()
         key = hmac.digest(KEY, mac.encode(), "sha256")

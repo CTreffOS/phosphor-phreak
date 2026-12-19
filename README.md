@@ -159,8 +159,9 @@ Nur nach erfolgreicher Prüfung **Stands → Firmware images** öffnen,
 `signed.bin` wählen und **Validate and upload** drücken. Version und volle
 SHA-256 mit dem lokalen Ergebnis vergleichen. Die Grenze von 1.966.080 Bytes
 schließt den Signatursektor ein. Dieselbe Datei für alle Stände aufbewahren:
-erneutes Signieren ändert den Hash. Ältere signierte Versionen sind nur als
-Netzwerkziel zulässig, wenn sie das Wiederherstellungsprotokoll 3 unterstützen.
+erneutes Signieren ändert den Hash. Die bestehende Prüfung lässt ältere
+signierte Netzwerkziele nur mit Wiederherstellungsprotokoll 3 zu; ob diese
+Einschränkung dauerhaft gelten soll, ist eine noch offene Produktentscheidung.
 Der Manager und der Stand prüfen die signierte Protokollkennung; sie ist eine
 Zusicherung des Build-Verantwortlichen, kein Beweis für korrektes Verhalten.
 Ein Upload startet kein Update. **Delete image** entfernt
@@ -174,11 +175,15 @@ Stage-1-Partitionstabelle (`firmware/partitions.csv`) und Rollback-Bootloader.
 **Auch ein bereits über USB installierter älterer Updater muss einmalig auf
 diesen recovery-fähigen Build aufgerüstet werden.** Die Wiederherstellung nach
 einem Rollback läuft in der bisherigen Firmware; alte Builds können den neuen
-Zustand nicht nachträglich verstehen. Der Manager lehnt Updater vor Protokoll 3
-ab und zeigt den nötigen USB-Schritt an. Vor der Aufrüstung den Manager mit
+Zustand nicht nachträglich verstehen. Für zeitlich begrenzte Schaltfreigaben
+benötigt der Manager einen Stand mit Updater-Protokoll 4; ältere Updater, auch
+Protokoll 3, benötigen den USB-Schritt. Diese Standvoraussetzung ändert nicht
+die bestehende Prüfung hochgeladener Images. Vor der Aufrüstung den Manager mit
 dieser Prüfung bereitstellen und alte Manager abschalten: Ein alter Manager
 kann die neue Sperre nicht durchsetzen. Erst nach dieser Aufrüstung und einer
 erfolgreichen Prüfung eines einzelnen Teststands Netzwerk-Updates einsetzen.
+Wird ein älteres, weiterhin zugelassenes Image mit Updater 3 installiert,
+benötigt dieser Stand vor dem nächsten Netzwerk-Update erneut den USB-Schritt.
 Zuerst einen einzelnen Teststand wählen. MAC, Standnummer, laufende Release
 und Helligkeit festhalten. Einen bekannten funktionierenden signierten
 Build samt `config/sdkconfig.json`, `phosphor_phreak.bin`, `signed.bin`,
@@ -194,15 +199,20 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
    ```
 
    Das Skript prüft Profil, Build und Signatur vor dem ersten USB-Zugriff.
-   Es schreibt zuerst einen an den signierten Image-Hash gebundenen
+   Es schreibt zuerst einen an den signierten Image-Hash und eine einmalige
+   Installationskennung gebundenen
    Wiederherstellungsmarker in den freien Sektor 0x12000, dann die signierte
    Anwendung einschließlich öffentlichem Schlüssel
    nach `ota_0` (0x20000) und setzt die Bootauswahl zurück (0xf000–0x10fff).
    Bootloader, Partitionstabelle, Identität, Testnetz, Release und Einstellungen
    sowie `ota_1` bleiben erhalten. Nach erfolgreichem USB-Start und Prüfung von
-   Hash und leerer Bootauswahl löscht die Firmware ausschließlich `fw_trial`
-   und `ota_seed` aus NVS und verbraucht den Marker; bei Unterbrechung wird das
-   sicher wiederholt. Ein zuvor unbekannter Manager-Rollout muss dort weiterhin
+   Hash und initialer Bootauswahl (leer oder vom Bootloader als gültiges `ota_0`
+   eingetragen) löscht die Firmware ausschließlich `fw_trial` und `ota_seed`
+   aus NVS und speichert eine Installationsquittung `usb_done`, bevor sie den
+   Marker verbraucht. Ein unterbrochener Marker-Schreibvorgang wird anhand der
+   Quittung fortgesetzt, ohne einen späteren Trial erneut zu löschen. Bereits
+   teilweise verbrauchte Marker des vorigen Installers werden ebenfalls ohne
+   erneutes Löschen zu Ende verarbeitet. Ein zuvor unbekannter Manager-Rollout muss weiterhin
    ausdrücklich behandelt werden. Keine Manager-Anmeldung,
    keine eFuses, kein Hardware Secure Boot. Kein `erase-flash`, `idf.py flash`
    oder `provision.py` verwenden: das Zwischenprodukt ist unsigniert.
@@ -227,6 +237,12 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
    Ein Reset während der noch nicht dauerhaft gespeicherten Bestätigung führt
    vorsichtshalber ebenfalls zum Rollback, auch wenn der neue Slot schon als
    gültig markiert wurde.
+   Nach einer fehlgeschlagenen oder abgelaufenen Schaltfreigabe versucht der
+   Stand, die bisherige Bootauswahl wiederherzustellen, und startet nicht
+   selbständig neu. Wenn NVS oder Flash diese Wiederherstellung dauerhaft
+   verweigert, kann die Bootauswahl ungewiss bleiben: Stand isolieren und per
+   USB retten; ein Stromausfall in diesem Zustand ist nicht softwareseitig
+   auszuschließen.
 
 ## Show-Firmware per USB einrichten
 

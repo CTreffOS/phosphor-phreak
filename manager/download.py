@@ -5,6 +5,10 @@ from .checks import is_count, is_int
 from stand_name import friendly_name
 
 WITHDRAWABLE = ("offered", "downloading", "verified")
+SWITCH_TTL = 5_000_000
+# Allow for the stand and Manager's monotonic clocks running at different rates.
+SWITCH_MARGIN = 50_000
+SWITCH_WINDOW = 75_000_000
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS firmware_download (
@@ -43,8 +47,8 @@ def exclusions(db, polls, row, image, now):
     problems = []
     if not stands.seen(row["last_seen"], now):
         problems.append("Stand is not online.")
-    if type(poll.get("updater")) is not int or poll.get("updater") != 3:
-        problems.append("USB bootstrap to recovery-capable firmware is required.")
+    if type(poll.get("updater")) is not int or poll.get("updater") != 4:
+        problems.append("USB bootstrap to firmware with bounded switch authorization is required.")
     if (not isinstance(poll.get("firmware_sha256"), str)
             or len(poll["firmware_sha256"]) != 64
             or any(ch not in "0123456789abcdef" for ch in poll["firmware_sha256"])
@@ -80,7 +84,7 @@ def status(db, polls, now, image=None, deadline_now=None, clock_epoch=""):
             "SELECT i.*, d.mac, d.sha256, s.number FROM firmware_isolation i"
             " JOIN firmware_download d ON d.id = i.attempt JOIN stands s ON s.mac = d.mac ORDER BY i.attempt DESC")],
         "targets": [{"mac": row["mac"], "number": row["number"], "name": friendly_name(row["mac"]),
-                     "trial_capable": polls.get(row["mac"], {}).get("updater") == 3,
+                     "trial_capable": polls.get(row["mac"], {}).get("updater") == 4,
                      "reasons": exclusions(db, polls, row, image, now)}
                     for row in db.execute("SELECT * FROM stands WHERE number IS NOT NULL ORDER BY number")],
     }
@@ -159,7 +163,7 @@ def report(db, body, now, deadline_now, clock_epoch):
     elif state in ("downloading", "verified") and (state != "verified" or offset == attempt["size"]):
         db.execute("UPDATE firmware_download SET offset = ?, state = ? WHERE id = ?",
                    (offset, state, attempt["id"]))
-        if state == "verified" and body.get("updater") == 3:
+        if state == "verified" and body.get("updater") == 4:
             row = db.execute("SELECT * FROM stands WHERE mac = ?", (body["mac"],)).fetchone()
             if not exclusions(db, {body["mac"]: body}, row, attempt["sha256"], now):
                 db.execute("INSERT INTO firmware_trial(id, authorized_at, previous_hash, clock_epoch) VALUES (?, ?, ?, ?)",
@@ -173,14 +177,16 @@ def switch_offer(db, body, now, deadline_now, clock_epoch):
         return None
     trial = db.execute("SELECT * FROM firmware_trial WHERE id = ?", (attempt["id"],)).fetchone()
     row = db.execute("SELECT * FROM stands WHERE mac = ?", (body["mac"],)).fetchone()
-    if (trial["clock_epoch"] != clock_epoch or not 0 <= deadline_now - trial["authorized_at"] < 75_000_000
+    elapsed = deadline_now - trial["authorized_at"]
+    if (trial["clock_epoch"] != clock_epoch or not 0 <= elapsed < SWITCH_WINDOW - SWITCH_MARGIN
             or body.get("download_id") != attempt["id"] or body.get("download_state") != "verified"
             or body.get("download_offset") != attempt["size"]
             or body.get("firmware_sha256") != trial["previous_hash"]
             or exclusions(db, {body["mac"]: body}, row, attempt["sha256"], now)):
         return None
     return {"id": attempt["id"], "boot_id": attempt["boot"],
-            "sha256": attempt["sha256"], "revision": attempt["revision"]}
+            "sha256": attempt["sha256"], "revision": attempt["revision"],
+            "ttl": min(SWITCH_TTL, SWITCH_WINDOW - SWITCH_MARGIN - elapsed)}
 
 
 def expire(db, now, clock_epoch):

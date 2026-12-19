@@ -131,6 +131,15 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
     db = open_database(database)
     db.create_function("device_test_clock", 0, deadline_now)
     db.create_function("device_test_epoch", 0, lambda: clock_epoch)
+    # A previous host epoch may have sent a switch just before reboot.  Wait
+    # out its maximum transit-charged lifetime before allowing isolation.
+    uncertain_switch = db.execute(
+        "SELECT 1 FROM firmware_download d JOIN firmware_trial t USING(id)"
+        " WHERE d.state IN ('rebooting', 'confirming', 'unknown') AND t.clock_epoch != ? LIMIT 1",
+        (clock_epoch,),
+    ).fetchone()
+    isolation_after = deadline_now() + download.SWITCH_TTL + download.SWITCH_MARGIN if uncertain_switch else 0
+    db.create_function("switch_isolation_ready", 0, lambda: deadline_now() >= isolation_after)
     # Outstanding unswitched work must be explicitly started again after restart.
     db.execute("UPDATE firmware_download SET state = 'cancelled', file = NULL WHERE file IS NOT NULL"
                " AND state IN ('offered', 'downloading', 'verified')")

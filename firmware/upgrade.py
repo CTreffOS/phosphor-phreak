@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import secrets
 import tempfile
 from pathlib import Path
 
@@ -38,7 +39,7 @@ def main(argv=None, *, esptool=run_esptool):
     # Clear both boot selectors so even a stand using ota_1 starts ota_0.
     with tempfile.TemporaryDirectory() as folder:
         marker = Path(folder) / "recovery.bin"
-        marker.write_bytes(b"PPR3" + hashlib.sha256(image).hexdigest().encode("ascii"))
+        marker.write_bytes(b"PPR4" + hashlib.sha256(image).hexdigest().encode("ascii") + secrets.token_bytes(16))
         esptool(["--chip", "esp32c3", "--port", args.port, "--after", "no-reset",
                  "write-flash", "0x12000", str(marker)])
         selector = Path(folder) / "otadata.bin"

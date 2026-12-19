@@ -44,7 +44,7 @@ class FirmwareDownload(OperatorTest):
 
     def report(self, **fields):
         values = dict(playing=self.revision, stored_revision=self.revision,
-                      updater=3, firmware_sha256="1" * 64, fallback=True, display="show",
+                      updater=4, firmware_sha256="1" * 64, fallback=True, display="show",
                       identify_seen=0, test_seen=0, test_remaining=0)
         return self.target.poll(**(values | fields))
 

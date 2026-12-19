@@ -182,11 +182,12 @@ class Upgrade(ProvisionTest):
         import hashlib
         out = io.StringIO()
         with redirect_stdout(out), patch.dict(os.environ, {"MANAGER_PASSWORD": PASSWORD}), \
+             patch("firmware.upgrade.secrets.token_bytes", return_value=b"0" * 16), \
              patch("socket.create_connection", side_effect=AssertionError("unexpected network access")):
             self.upgrade()
         image = self.signed.read_bytes()
         marker, install = self.esptool.written
-        self.assertEqual(marker, {0x12000: b"PPR3" + hashlib.sha256(image).hexdigest().encode()})
+        self.assertEqual(marker, {0x12000: b"PPR4" + hashlib.sha256(image).hexdigest().encode() + b"0" * 16})
         self.assertEqual(install, {0xf000: b"\xff" * 8192, 0x20000: image})
         self.assertEqual(self.manager.requests, [])
         first, run = self.esptool.runs

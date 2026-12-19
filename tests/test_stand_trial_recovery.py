@@ -1,7 +1,9 @@
 """The native trial decisions used at reset and selector-write failure."""
 
 import ctypes as c
+import struct
 import unittest
+import zlib
 
 from stand_harness import library
 from test_stand_firmware import Trial
@@ -38,17 +40,6 @@ class TrialRecovery(unittest.TestCase):
         self.assertEqual(self.recover(5, True, False, True, True, False, True, True), 5)
         self.assertEqual(self.recover(5, True, True, False, False, False, False, True), 5)
         self.assertEqual(self.recover(5, True, True, False, False, True, False, True), 5)
-
-    def test_failed_selector_may_be_forgotten_only_if_old_slot_is_selected(self):
-        after = self.lib.stand_trial_after_prepare
-        after.argtypes = [c.c_bool, c.c_bool, c.c_bool, c.c_bool]
-        after.restype = c.c_int
-        # 0 retain, 1 erase the record, 2 restart.
-        for saved, eligible, written in ((False, True, False), (True, False, False),
-                                         (True, True, False)):
-            self.assertEqual(after(saved, eligible, written, True), 1)
-            self.assertEqual(after(saved, eligible, written, False), 0)
-        self.assertEqual(after(True, True, True, False), 2)
 
     def test_returning_rollback_is_forgotten_only_after_matching_ack(self):
         match = self.lib.stand_trial_outcome_matches
@@ -175,18 +166,54 @@ class TrialRecovery(unittest.TestCase):
             self.assertEqual(record.phase, expected)
 
     def test_prepared_selector_retry_is_safe_and_can_make_progress(self):
-        retry = self.lib.stand_trial_retry_prepared
-        retry.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool,
-                          c.c_bool, c.c_bool, c.c_bool]
+        retry = self.lib.stand_trial_restore_step
+        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
+        retry.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool, c.c_bool,
+                          save_type, c.c_void_p]
         retry.restype = c.c_int
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
         record = TrialRecord(1, 1, trial, b"b" * 64)
-        self.assertEqual(retry(c.byref(record), b"old", False, True, True, False, False), 1)
-        self.assertEqual(retry(c.byref(record), b"old", False, True, False, True, True), 0)
-        self.assertEqual(retry(c.byref(record), b"old", True, True, False, True, True), 2)
-        self.assertEqual(retry(c.byref(record), b"old", True, True, False, True, False), 0)
-        self.assertEqual(retry(c.byref(record), b"old", True, True, False, False, True), 0)
-        self.assertEqual(retry(c.byref(record), b"another-boot", True, True, True, False, True), 0)
+        allowed = [False]
+        @save_type
+        def save(_, candidate):
+            return allowed[0]
+        self.assertEqual(retry(c.byref(record), b"old", True, False, False, save, None), 0)
+        self.assertEqual(record.phase, 1)
+        allowed[0] = True
+        self.assertEqual(retry(c.byref(record), b"old", True, False, False, save, None), 1)
+        self.assertEqual(record.phase, 7)
+        # A failed selector write or a missing selector keeps requesting restoration, never reboot.
+        self.assertEqual(retry(c.byref(record), b"old", True, False, False, save, None), 1)
+        self.assertEqual(retry(c.byref(record), b"old", True, True, False, save, None), 2)
+        self.assertEqual(retry(c.byref(record), b"old", True, True, True, save, None), 3)
+        self.assertEqual(retry(c.byref(record), b"old", False, False, False, save, None), 0)
+        # A reset after selecting the previous slot must mark it valid again;
+        # it reports rollback rather than starting the abandoned target.
+        record.phase = 7
+        self.assertEqual(retry(c.byref(record), b"new", True, True, False, save, None), 2)
+        allowed[0] = False
+        self.assertEqual(retry(c.byref(record), b"new", True, True, True, save, None), 0)
+        self.assertEqual(record.phase, 7)
+        allowed[0] = True
+        self.assertEqual(retry(c.byref(record), b"new", True, True, True, save, None), 0)
+        self.assertEqual(record.phase, 5)
+
+    def test_switch_authorization_charges_transit_and_expires_locally(self):
+        valid = self.lib.stand_trial_authorization_valid
+        valid.argtypes = [c.c_int64, c.c_int64, c.c_int64]
+        valid.restype = c.c_bool
+        self.assertTrue(valid(5 * SECOND, 100, 5 * SECOND + 99))
+        self.assertFalse(valid(5 * SECOND, 100, 5 * SECOND + 100))
+        self.assertFalse(valid(5 * SECOND + 1, 100, 101))
+        self.assertFalse(valid(SECOND, 100, 99))
+        self.assertFalse(valid(0, 100, 100))
+        restart = self.lib.stand_trial_restart_authorized
+        restart.argtypes = [c.c_bool, c.c_bool, c.c_int64, c.c_int64, c.c_int64]
+        restart.restype = c.c_bool
+        self.assertTrue(restart(True, True, 5 * SECOND, 100, 5 * SECOND + 99))
+        self.assertFalse(restart(True, True, 5 * SECOND, 100, 5 * SECOND + 100))
+        self.assertFalse(restart(False, True, 5 * SECOND, 100, 101))
+        self.assertFalse(restart(True, False, 5 * SECOND, 100, 101))
 
     def test_prepare_persists_identity_before_selector_can_be_written(self):
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
@@ -208,19 +235,24 @@ class TrialRecovery(unittest.TestCase):
         self.assertEqual(record.previous_hash, b"b" * 64)
 
     def test_usb_bootstrap_clears_only_trial_state_after_verified_usb_install(self):
-        run = self.lib.stand_usb_trial_bootstrap
+        run = self.lib.stand_usb_trial_bootstrap_v4
         callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
         erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
+        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
         run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
-                        erase_type, callback, callback, c.c_void_p]
+                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
         run.restype = c.c_int
         data = {"fw_trial": "trial", "ota_seed": "seed", "identity": "key",
                 "network": "wifi", "release": "show"}
-        marker = b"PPR3" + b"a" * 64
+        marker = b"PPR4" + b"a" * 64 + b"0" * 16
         consumed = []
         @erase_type
         def erase(_, key):
             data.pop(key.decode(), None)
+            return True
+        @save_type
+        def save(_, value, length):
+            data["usb_done"] = c.string_at(value, length)
             return True
         @callback
         def commit(_):
@@ -230,21 +262,32 @@ class TrialRecovery(unittest.TestCase):
             consumed.append(True)
             return True
         def invoke(verified=True, digest=b"a" * 64, empty=True, ota0=True):
-            return run(marker, len(marker), verified, digest, empty, ota0, erase, commit, consume, None)
+            return run(marker, len(marker), verified, digest, empty, ota0, False, False, erase, save, commit, consume, None)
         for kwargs in ({"verified": False}, {"digest": b"b" * 64}, {"empty": False}, {"ota0": False}):
             self.assertEqual(invoke(**kwargs), 1)
             self.assertEqual(data["fw_trial"], "trial")
             self.assertEqual(consumed, [])
-        self.assertEqual(invoke(), 2)
-        self.assertEqual(data, {"identity": "key", "network": "wifi", "release": "show"})
+        selector = self.lib.stand_usb_initial_selector
+        selector.argtypes = [c.c_char_p, c.c_size_t]
+        selector.restype = c.c_bool
+        erased = self.lib.stand_usb_erased
+        erased.argtypes = [c.c_char_p, c.c_size_t]
+        erased.restype = c.c_bool
+        seq = struct.pack("<I", 1)
+        first = struct.pack("<I20sII", 1, b"\xff" * 20, 2, zlib.crc32(seq, 0xffffffff)) + b"\xff" * 224
+        initial = selector(first, len(first)) and erased(b"\xff" * (8192 - len(first)), 8192 - len(first))
+        self.assertEqual(invoke(empty=initial), 2)
+        self.assertEqual(data, {"identity": "key", "network": "wifi", "release": "show",
+                                "usb_done": b"a" * 64 + b"0" * 16})
         self.assertEqual(consumed, [True])
 
     def test_usb_bootstrap_retries_failed_nvs_or_marker_writes(self):
-        run = self.lib.stand_usb_trial_bootstrap
+        run = self.lib.stand_usb_trial_bootstrap_v4
         callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
         erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
+        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
         run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
-                        erase_type, callback, callback, c.c_void_p]
+                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
         run.restype = c.c_int
         events = []
         failures = {"erase": True, "consume": True}
@@ -252,6 +295,10 @@ class TrialRecovery(unittest.TestCase):
         def erase(_, key):
             events.append("erase:" + key.decode())
             return not failures["erase"]
+        @save_type
+        def save(_, value, length):
+            events.append("receipt")
+            return True
         @callback
         def commit(_):
             events.append("commit")
@@ -260,15 +307,15 @@ class TrialRecovery(unittest.TestCase):
         def consume(_):
             events.append("consume")
             return not failures["consume"]
-        args = (b"PPR3" + b"a" * 64, 68, True, b"a" * 64, True, True, erase, commit, consume, None)
-        self.assertEqual(run(*args), 1)
+        marker = b"PPR4" + b"a" * 64 + b"0" * 16
+        args = (marker, len(marker), True, b"a" * 64, True, True)
+        self.assertEqual(run(*args, False, False, erase, save, commit, consume, None), 1)
         self.assertEqual(events, ["erase:fw_trial"])
         failures["erase"] = False
-        self.assertEqual(run(*args), 1)
+        self.assertEqual(run(*args, False, False, erase, save, commit, consume, None), 1)
         failures["consume"] = False
-        self.assertEqual(run(*args), 2)
-        self.assertEqual(events, ["erase:fw_trial", "erase:fw_trial", "erase:ota_seed", "commit", "consume",
-                                  "erase:fw_trial", "erase:ota_seed", "commit", "consume"])
+        self.assertEqual(run(*args, True, True, erase, save, commit, consume, None), 2)
+        self.assertEqual(events, ["erase:fw_trial", "erase:fw_trial", "erase:ota_seed", "receipt", "commit", "consume", "consume"])
 
     def test_usb_bootstrap_requires_all_erased_selector_bytes(self):
         erased = self.lib.stand_usb_erased
@@ -277,3 +324,155 @@ class TrialRecovery(unittest.TestCase):
         self.assertTrue(erased(b"\xff" * 256, 256))
         self.assertFalse(erased(b"\xff" * 128 + b"\x00" + b"\xff" * 127, 256))
         self.assertFalse(erased(b"", 0))
+
+    def test_usb_accepts_only_bootloaders_initial_ota0_selector(self):
+        check = self.lib.stand_usb_initial_selector
+        check.argtypes = [c.c_char_p, c.c_size_t]
+        check.restype = c.c_bool
+        seq = struct.pack("<I", 1)
+        crc = zlib.crc32(seq, 0xffffffff)
+        bootloader = struct.pack("<I20sII", 1, b"\xff" * 20, 2, crc) + b"\xff" * 224
+        self.assertTrue(check(b"\xff" * 256, 256))
+        self.assertTrue(check(bootloader, 256))
+        for offset in (0, 4, 24, 28, 32, 255):
+            corrupted = bytearray(bootloader)
+            corrupted[offset] ^= 1
+            self.assertFalse(check(bytes(corrupted), len(corrupted)), offset)
+        self.assertFalse(check(bootloader[:31], 31))
+
+    def test_torn_usb_marker_never_clears_a_trial_twice(self):
+        run = self.lib.stand_usb_trial_bootstrap_v4
+        callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
+        erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
+        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
+        run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
+                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
+        run.restype = c.c_int
+        digest, nonce = b"a" * 64, b"0123456789abcdef"
+        for torn in (0x50, 0x40, 0x10, 0):
+            data = {"fw_trial": "trial", "ota_seed": "seed", "identity": "key", "network": "wifi"}
+            events, receipt = [], []
+            @erase_type
+            def erase(_, key):
+                events.append("erase:" + key.decode())
+                data.pop(key.decode(), None)
+                return True
+            @save_type
+            def save(_, value, length):
+                receipt.append(c.string_at(value, length))
+                return True
+            @callback
+            def commit(_):
+                return True
+            @callback
+            def consume(_):
+                return False
+            marker = b"PPR4" + digest + nonce
+            args = (True, digest, True, True)
+            self.assertEqual(run(marker, len(marker), *args, False, False, erase, save, commit, consume, None), 1)
+            self.assertEqual(receipt, [digest + nonce])
+            first_events = list(events)
+            marker = bytes([torn]) + marker[1:]
+            @callback
+            def finish(_):
+                return True
+            result = run(marker, len(marker), *args, True, True, erase, save, commit, finish, None)
+            self.assertEqual(result, 0 if torn == 0 else 2)
+            self.assertEqual(events, first_events)
+            self.assertEqual(data, {"identity": "key", "network": "wifi"})
+            if torn:
+                self.assertEqual(run(marker, len(marker), *args, True, False, erase, save, commit, finish, None), 1)
+                self.assertEqual(events, first_events)
+                if torn != 0x50:
+                    self.assertEqual(run(marker, len(marker), *args, False, True, erase, save, commit, finish, None), 1)
+                    self.assertEqual(events, first_events)
+                wrong = marker[:4] + b"b" * 64 + marker[68:]
+                self.assertEqual(run(wrong, len(wrong), *args, True, True, erase, save, commit, finish, None), 1)
+                self.assertEqual(events, first_events)
+
+    def test_usb_receipt_must_persist_before_marker_consumption(self):
+        run = self.lib.stand_usb_trial_bootstrap_v4
+        callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
+        erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
+        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
+        run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
+                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
+        run.restype = c.c_int
+        marker = b"PPR4" + b"a" * 64 + b"0" * 16
+        events = []
+        @erase_type
+        def erase(_, key):
+            events.append(key.decode())
+            return True
+        for failing in ("save", "commit"):
+            events.clear()
+            @save_type
+            def save(_, value, length):
+                events.append("save")
+                return failing != "save"
+            @callback
+            def commit(_):
+                events.append("commit")
+                return failing != "commit"
+            @callback
+            def consume(_):
+                events.append("consume")
+                return True
+            result = run(marker, len(marker), True, b"a" * 64, True, True, False, False,
+                         erase, save, commit, consume, None)
+            self.assertEqual(result, 1)
+            self.assertNotIn("consume", events)
+
+    def test_usb_receipt_is_bound_to_both_image_and_installation(self):
+        match = self.lib.stand_usb_receipt_matches
+        match.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t]
+        match.restype = c.c_bool
+        marker = b"PPR4" + b"a" * 64 + b"0" * 16
+        self.assertTrue(match(marker, len(marker), b"a" * 64 + b"0" * 16, 80))
+        self.assertFalse(match(marker, len(marker), b"b" * 64 + b"0" * 16, 80))
+        self.assertFalse(match(marker, len(marker), b"a" * 64 + b"1" * 16, 80))
+        self.assertFalse(match(marker, len(marker), b"a" * 64, 64))
+
+    def test_legacy_torn_marker_resumes_consumption_without_clearing_again(self):
+        run = self.lib.stand_usb_trial_bootstrap_v4
+        callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
+        erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
+        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
+        run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
+                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
+        run.restype = c.c_int
+        events = []
+        @erase_type
+        def erase(_, key):
+            events.append("erase")
+            return True
+        @save_type
+        def save(_, value, length):
+            events.append("save")
+            return True
+        @callback
+        def commit(_):
+            events.append("commit")
+            return True
+        @callback
+        def consume(_):
+            events.append("consume")
+            return True
+        marker = b"PPR3" + b"a" * 64 + b"\xff" * 16
+        self.assertEqual(run(marker, len(marker), True, b"a" * 64, True, True, False, False,
+                             erase, save, commit, consume, None), 2)
+        self.assertEqual(events, ["erase", "erase", "save", "commit", "consume"])
+        for torn in (0x10, 0x40):
+            events.clear()
+            marker = bytes([torn]) + b"PR3" + b"a" * 64 + b"\xff" * 16
+            self.assertEqual(run(marker, len(marker), True, b"a" * 64, True, True, False, False,
+                                 erase, save, commit, consume, None), 2)
+            self.assertEqual(events, ["consume"])
+            self.assertEqual(run(marker, len(marker), True, b"b" * 64, True, True, False, False,
+                                 erase, save, commit, consume, None), 1)
+            self.assertEqual(events, ["consume"])
+        events.clear()
+        marker = b"\x00PR3" + b"a" * 64 + b"\xff" * 16
+        self.assertEqual(run(marker, len(marker), True, b"a" * 64, True, True, False, False,
+                             erase, save, commit, consume, None), 0)
+        self.assertEqual(events, [])
