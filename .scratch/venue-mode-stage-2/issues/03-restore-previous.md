@@ -14,13 +14,13 @@ Spec: [Stage 2](../spec.md), stories 10–15, 19. ADRs 0001 and 0002.
 - [x] Preserve prior history, draft contents and version, and independent brightness settings. Show Draft/Live differences when applicable.
 - [ ] Exercise browser review and Manager-to-stand playback with a replacement stand, changed names, missing and duplicate assignments, overlapping approvals and a late join. Confirm existing Stage 1 history works and cancel leaves everything unchanged.
 
-Verification on `s2-03`: rebuilt the native engine, passed all 289 Python tests
+Verification on `s2-03` after integrating `c65aa8f`: rebuilt the native engine, passed all 293 Python tests
 and `node --check manager/static/release.js`. Manager tests reopen Stage 1-format
 history, abandon a review without writes, reject invalid assignments and stale
 reviews, and check draft and history preservation. Signed native polls verify
-replacement and late-joining stands play the same restored white cue.
+replacement and late-joining stands play the same restored white cue at the
+preserved 50% fleet brightness.
 
 Central verification pending: exercise Release → History → Restore previous,
-including Cancel, in the browser. Restore writes only release data and the
-revision counter. Independent brightness controls were absent at `bc1b313`;
-verify their settings survive restore after integration. No hardware tested.
+including Cancel, in the browser. Check per-stand adjustments after their
+integration. No hardware tested.
