@@ -164,6 +164,44 @@ gespeichert werden. Ein Upload startet kein Update. **Delete image** entfernt
 ungenutzte Dateien; die Identität bleibt für die Historie erhalten.
 Der Build allein rüstet vorhandene Stände nicht nach.
 
+### Bestehenden Stage-1-Stand einmalig per USB aufrüsten oder retten
+
+Nur für bereits eingerichtete ESP32-C3 mit der unveränderten
+Stage-1-Partitionstabelle (`firmware/partitions.csv`) und Rollback-Bootloader.
+Zuerst einen einzelnen Teststand wählen. MAC, Standnummer, laufende Release
+und Helligkeit festhalten. Einen bekannten funktionierenden signierten
+Build samt `config/sdkconfig.json`, `phosphor_phreak.bin`, `signed.bin`,
+SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
+
+1. Wie oben frisch bauen, signieren und prüfen. Den öffentlichen Schlüssel
+   aus der eigenen gesicherten Quelle nehmen. Nur den gewünschten Stand
+   anschließen, Port prüfen und aus dem Projektverzeichnis ausführen:
+
+   ```sh
+   .venv/bin/python -m firmware.upgrade --build "$out" \
+     --public-key "$keys/firmware_public.pem" --port /dev/ttyACM0
+   ```
+
+   Das Skript prüft Profil, Build und Signatur vor dem ersten USB-Zugriff.
+   Es schreibt die signierte Anwendung einschließlich öffentlichem Schlüssel
+   nach `ota_0` (0x20000) und setzt die Bootauswahl zurück (0xf000–0x10fff).
+   Bootloader, Partitionstabelle, Identität, NVS mit Testnetz, Release und
+   Einstellungen sowie `ota_1` bleiben erhalten. Keine Manager-Anmeldung,
+   keine eFuses, kein Hardware Secure Boot. Kein `erase-flash`, `idf.py flash`
+   oder `provision.py` verwenden: das Zwischenprodukt ist unsigniert.
+2. Version und SHA-256 abgleichen. Nach Reset im USB-Log bei 115200 Baud
+   `Running application signature verified` prüfen. Ohne Netz gespeicherte
+   Show und Helligkeit prüfen, dann am Reiserouter in **Stands** dieselbe MAC,
+   Standnummer, Release, Testnetz und neue Version bestätigen. BOOT-Hotspot
+   separat testen. Ergebnisse für Ticket 11 festhalten. Diese Version prüft
+   Signaturen; sie bietet noch keine Installation über den Manager an.
+3. Bei Abbruch, falschem Build oder fehlgeschlagener Prüfung den Stand
+   isolieren. BOOT halten, Reset kurz drücken, BOOT loslassen, Port erneut
+   prüfen und denselben Befehl mit dem gesicherten Build und passendem
+   öffentlichen Schlüssel wiederholen. Danach normal zurücksetzen und
+   Schritt 2 wiederholen. USB setzt die Bootauswahl zurück; für diesen
+   Vorgang gibt es keinen automatischen Rücksprung zur vorigen Anwendung.
+
 ## Show-Firmware per USB einrichten
 
 Voraussetzung: ESP-IDF 5.5.6 mit aktiviertem Build-Environment für ESP32-C3,

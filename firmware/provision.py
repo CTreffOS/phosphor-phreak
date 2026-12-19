@@ -79,6 +79,9 @@ class Build:
         path = self.directory / "flasher_args.json"
         try:
             args = json.loads(path.read_text())
+            config = self.directory / "config/sdkconfig.json"
+            if config.exists() and json.loads(config.read_text()).get("SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT"):
+                raise SystemExit("Signed build: use python -m firmware.upgrade on a provisioned stand.")
         except (OSError, ValueError) as e:
             raise SystemExit(f"Can't read {path}: build the firmware first ({e}).")
         extra = args["extra_esptool_args"]

@@ -15,6 +15,10 @@
 #include "esp_eap_client.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+#include "esp_image_format.h"
+#include "esp_secure_boot.h"
+#endif
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
@@ -571,7 +575,41 @@ static bool load_provisioning(uint16_t *number) {
   }
   return true;
 }
+
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+static bool verify_signature(const uint8_t *image, size_t size) {
+  uint8_t digest[32];
+  const size_t body = size - 4096;
+  const ets_secure_boot_signature_t *sig = (const void *)(image + body);
+  return mbedtls_sha256(image, body, digest, 0) == 0 &&
+         !memcmp(sig->block[0].image_digest, digest, sizeof(digest)) &&
+         esp_secure_boot_verify_sbv2_signature_block(sig, digest, NULL) == ESP_OK;
+}
+
+static bool verify_application(const esp_partition_t *part) {
+  if (!part) return false;
+  esp_partition_pos_t pos = {.offset = part->address, .size = part->size};
+  esp_image_metadata_t meta = {0};
+  if (esp_image_get_metadata(&pos, &meta) != ESP_OK) return false;
+  /* IDF metadata excludes sector padding and the RSA signature sector. */
+  size_t size = ((meta.image_len + 4095) & ~4095U) + 4096;
+  const void *image;
+  esp_partition_mmap_handle_t handle;
+  if (esp_partition_mmap(part, 0, size, ESP_PARTITION_MMAP_DATA, &image, &handle) != ESP_OK)
+    return false;
+  bool valid = stand_verify_firmware(image, size, verify_signature);
+  esp_partition_munmap(handle);
+  return valid;
+}
+#endif
+
 void app_main(void) {
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+  if (verify_application(esp_ota_get_running_partition()))
+    ESP_LOGI("firmware", "Running application signature verified");
+  else
+    ESP_LOGE("firmware", "Application verification failed; recover over USB");
+#endif
   ESP_ERROR_CHECK(nvs_flash_init());
   ESP_ERROR_CHECK(nvs_open("fleet", NVS_READWRITE, &store));
   wifi_setup_load(store, &network);

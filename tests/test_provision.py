@@ -8,7 +8,7 @@ import tempfile
 import threading
 import unittest
 import zlib
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -148,6 +148,79 @@ class ProvisionTest(unittest.TestCase):
     def flashed(self):
         (written,) = self.esptool.written
         return written
+
+
+class Upgrade(ProvisionTest):
+    @classmethod
+    def setUpClass(cls):
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        cls.key = rsa.generate_private_key(65537, 3072)
+
+    def setUp(self):
+        super().setUp()
+        from cryptography.hazmat.primitives import serialization
+        from test_manager_firmware import application, sign
+        self.public = self.folder / "public.pem"
+        self.public.write_bytes(self.key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+        self.app = self.build / "phosphor_phreak.bin"
+        self.app.write_bytes(application())
+        self.signed = self.build / "signed.bin"
+        self.signed.write_bytes(sign(self.app.read_bytes(), self.key))
+        self.config = self.build / "config/sdkconfig.json"
+        self.config.parent.mkdir()
+        self.config.write_text(json.dumps(dict(
+            SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=True, SECURE_SIGNED_APPS_RSA_SCHEME=True,
+            BOOTLOADER_APP_ROLLBACK_ENABLE=True, SECURE_BOOT=False, SECURE_FLASH_ENC_ENABLED=False)))
+
+    def upgrade(self):
+        from firmware import upgrade
+        upgrade.main(["--build", str(self.build), "--public-key", str(self.public),
+                      "--port", "/dev/ttyACM3"], esptool=self.esptool)
+
+    def test_only_signed_app_and_boot_selection_change(self):
+        import hashlib
+        out = io.StringIO()
+        with redirect_stdout(out), patch.dict(os.environ, {"MANAGER_PASSWORD": PASSWORD}), \
+             patch("socket.create_connection", side_effect=AssertionError("unexpected network access")):
+            self.upgrade()
+        image = self.signed.read_bytes()
+        self.assertEqual(self.flashed(), {0xf000: b"\xff" * 8192, 0x20000: image})
+        self.assertEqual(self.manager.requests, [])
+        run, = self.esptool.runs
+        self.assertIn("/dev/ttyACM3", run)
+        self.assertNotIn("--erase-all", run)
+        self.assertIn(hashlib.sha256(image).hexdigest(), out.getvalue())
+        self.assertIn("0.4.0", out.getvalue())
+        for secret in (PASSWORD, KEY.hex(), "PRIVATE KEY"):
+            self.assertNotIn(secret, str((run, out.getvalue())))
+            self.assertNotIn(secret.encode(), image)
+
+    def test_bad_signature_wrong_build_or_unsafe_profile_never_reach_usb(self):
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from test_manager_firmware import sign
+        image = self.signed.read_bytes()
+        for path, replacement in [
+            (self.app, bytes(4096)),
+            (self.signed, image[:100] + b"!" + image[101:]),
+            (self.signed, sign(self.app.read_bytes(), rsa.generate_private_key(65537, 3072))),
+            (self.public, b"not a public key"),
+            (self.config, b"{}"),
+            (self.config, self.config.read_bytes().replace(b'"SECURE_BOOT": false', b'"SECURE_BOOT": true')),
+        ]:
+            original = path.read_bytes()
+            path.write_bytes(replacement)
+            with self.subTest(path=path), redirect_stderr(io.StringIO()), \
+                 redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                self.upgrade()
+            path.write_bytes(original)
+        self.assertEqual(self.esptool.runs, [])
+
+    def test_provision_cannot_accidentally_flash_unsigned_intermediate(self):
+        code, _ = self.run_script()
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.manager.requests, [])
+        self.assertEqual(self.esptool.runs, [])
 
 
 class Provisioning(ProvisionTest):
