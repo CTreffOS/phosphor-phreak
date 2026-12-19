@@ -280,7 +280,7 @@ class Correction(unittest.TestCase):
             with self.subTest(step=step):
                 stand = Stand(MAC)
                 exchange(stand, SECOND, 5 * MS, 5 * MS)
-                self.assertTrue(stand.release(release(), START, 0))
+                self.assertTrue(stand.release(release(), START - MINUTE, 0))
                 t4 = exchange(stand, 6 * SECOND, 2 * MS, 2 * MS, OFFSET + step * MS)
                 # Switch at 6.155 s, after the old grid's 6.150 s frame.
                 at = stand.next_frame(t4 + 145 * MS)
@@ -299,12 +299,6 @@ class Correction(unittest.TestCase):
             self.stand.manager_time(t4 + 150 * MS) - (t4 + 150 * MS), offset_of(crystal) + 200 * MS
         )
         self.assertEqual(self.stand.frame(t4 + 450 * MS), self.full)
-
-    def test_a_stand_playing_on_its_own_clock_steps_into_place_with_the_fade(self):
-        t4 = self.poll(1 * SECOND)
-
-        self.assertEqual(self.stand.frame(t4 + 75 * MS), [(0, 0x7F, 0, 0x20)] * 12)
-        self.assertEqual(self.crystal.error(1 * SECOND + 11 * MS + 150 * MS), 0)
 
     def test_a_slew_during_the_fade_in_keeps_the_fade(self):
         self.poll(1 * SECOND)

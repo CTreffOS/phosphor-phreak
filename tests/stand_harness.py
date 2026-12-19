@@ -53,6 +53,7 @@ def library():
 class PollFields(c.Structure):
     _fields_ = [
         ("playing", c.c_uint64),
+        ("stored", c.c_uint64),
         ("clock_offset", c.c_int64),
         ("clock_rtt", c.c_int64),
         ("clock_ppb", c.c_int32),

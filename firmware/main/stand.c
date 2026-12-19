@@ -5,6 +5,9 @@
 #include "engine.h"
 
 enum { HEADER = 14, PLACE_BYTES = 8, FADE_IN_US = 300000, IDENTIFY_US = 3000000 };
+/* A release fades in over FADE_IN_US, after the one before fades out over
+ * SWITCH_FADE_US. At boot the strip waits up to SYNC_WAIT_US for time. */
+enum { SWITCH_FADE_US = 150000, SYNC_WAIT_US = 30000000 };
 /* A poll slower than this says little about the time. */
 enum { MAX_RTT_US = 200000, WINDOW_SPAN_US = STAND_CLOCK_WINDOW * STAND_POLL_US };
 /* The frequency is fitted over the last 10 min of polls once they span 3 min:
@@ -27,23 +30,39 @@ void stand_init(Stand *s, const uint8_t mac[6]) {
   s->rtt_limit = MAX_RTT_US;
 }
 
-static uint64_t revision(const Stand *s) {
+static uint64_t revision(const StandRelease *r) {
   uint64_t v = 0;
-  if (s->show_size)
-    memcpy(&v, s->show + 4, 8);
+  if (r && r->size)
+    memcpy(&v, r->pp01 + 4, 8);
   return v;
 }
 
-/* This stand's x, y in the release, or NULL without a place. */
-static const uint8_t *place(const Stand *s) {
-  if (!s->show_size)
+/* This stand's x, y in release `r`, or NULL without a place. */
+static const uint8_t *place(const Stand *s, const StandRelease *r) {
+  if (!r || !r->size)
     return NULL;
-  for (int i = 0; i < s->show[12]; i++) {
-    const uint8_t *p = s->show + HEADER + PLACE_BYTES * i;
+  for (int i = 0; i < r->pp01[12]; i++) {
+    const uint8_t *p = r->pp01 + HEADER + PLACE_BYTES * i;
     if (!memcmp(p, s->mac, 6))
       return p + 6;
   }
   return NULL;
+}
+
+/* The release on the strip at Manager time `manager`. Before the first time
+ * sample, the stand's own clock reaches a release's start time only once the
+ * boot wait is over (see stand_release). */
+static const StandRelease *shown(const Stand *s, int64_t manager) {
+  if (s->next.size && manager >= s->next.takes_over)
+    return &s->next;
+  if (s->playing.size && manager >= s->playing.takes_over)
+    return &s->playing;
+  return NULL;
+}
+
+/* Whether this stand shows a release at `local`, rather than no release. */
+static bool showing(const Stand *s, int64_t local) {
+  return place(s, shown(s, stand_manager_time(s, local))) != NULL;
 }
 
 bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
@@ -51,15 +70,32 @@ bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
   uint32_t length = n <= STAND_MAX_SHOW ? pp_length(pp01, n) : 0;
   if (!length)
     return false;
-  memcpy(s->show, pp01, n);
-  s->show_size = n;
-  s->length_ms = length;
-  s->start_time = start_time;
-  s->faded_in_at = local;
+  int64_t manager = stand_manager_time(s, local);
+  if (!s->synced) {
+    /* No time yet: play it from its beginning once the boot wait is over,
+     * on the stand's own clock, until a time sample steps it into place. */
+    int64_t begin = local > SYNC_WAIT_US ? local : SYNC_WAIT_US;
+    s->before = s->after = (StandClock){.local = begin, .manager = start_time,
+                                        .slew_until = begin};
+    s->change_at = 0;
+    s->next.size = 0;
+    s->playing.size = 0;
+    manager = start_time;
+  } else if (s->next.size && manager >= s->next.takes_over) {
+    s->playing = s->next; /* it took over already */
+  }
+  int64_t takes_over = start_time;
+  if (takes_over < manager)
+    takes_over = manager + (showing(s, local) ? SWITCH_FADE_US : 0);
+  memcpy(s->next.pp01, pp01, n);
+  s->next.size = (uint16_t)n;
+  s->next.length_ms = length;
+  s->next.start_time = start_time;
+  s->next.takes_over = takes_over;
   return true;
 }
 
-void stand_stop(Stand *s) { s->show_size = 0; }
+void stand_stop(Stand *s) { s->playing.size = s->next.size = 0; }
 
 /* Each exchange bounds the offset by its midpoint +/- half its RTT.
  * Project those intervals to the newest poll. The width of their intersection
@@ -137,9 +173,9 @@ static void correct(Stand *s, int64_t now) {
   }
   s->before = s->after;
   int64_t error = estimate(s, now) - clock_at(&s->before, now);
-  /* Nothing shows the jump unless a show plays here. */
-  bool showing = place(s) != NULL;
-  if (showing && error > -SLEW_LIMIT_US && error < SLEW_LIMIT_US) {
+  /* Nothing shows the jump unless a release plays here. */
+  bool visible = showing(s, now);
+  if (visible && error > -SLEW_LIMIT_US && error < SLEW_LIMIT_US) {
     int64_t size = error < 0 ? -error : error;
     s->after = (StandClock){.local = now, .manager = clock_at(&s->before, now),
                             .drift_ppb = s->drift_ppb,
@@ -147,10 +183,10 @@ static void correct(Stand *s, int64_t now) {
                             .slew_until = now + size * 1000000000 / SLEW_PPB};
     s->change_at = now;
   } else {
-    s->change_at = s->stepped_at = showing ? now + SEEK_FADE_US : now;
-    s->seek_fade = showing;
+    s->change_at = s->stepped_at = visible ? now + SEEK_FADE_US : now;
+    s->seek_fade = visible;
     s->after = clock_from(s, s->change_at);
-    if (!showing)
+    if (!visible)
       s->before = s->after;
   }
 }
@@ -202,7 +238,15 @@ void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3,
   s->best = *best;
   push_sample(s->fit, STAND_FIT_SAMPLES, &s->fit_next, &s->fit_count, sample);
   fit_drift(s, &sample);
+  bool was_showing = showing(s, t4);
   correct(s, t4);
+  if (!s->synced) {
+    s->synced = true;
+    /* A release kept dark through the boot wait fades in now. */
+    int64_t manager = stand_manager_time(s, t4);
+    if (!was_showing && s->next.size && s->next.takes_over < manager)
+      s->next.takes_over = manager;
+  }
 }
 
 int64_t stand_manager_time(const Stand *s, int64_t local) {
@@ -248,15 +292,18 @@ void stand_set_level(Stand *s, uint8_t percent) {
 }
 
 /* Position in the show at local time `local`: (Manager time - start) mod length. */
-static uint32_t position_ms(const Stand *s, int64_t local) {
-  int64_t length = (int64_t)s->length_ms * 1000;
-  int64_t since = (stand_manager_time(s, local) - s->start_time) % length;
+/* Position in release `r` at Manager time `manager`: (Manager time − start time) mod length. */
+static uint32_t position_ms(const StandRelease *r, int64_t manager) {
+  int64_t length = (int64_t)r->length_ms * 1000;
+  int64_t since = (manager - r->start_time) % length;
   return (uint32_t)((since < 0 ? since + length : since) / 1000);
 }
 
 void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) {
   memset(grbw, 0, STAND_PIXELS * 4);
-  const uint8_t *xy = place(s);
+  int64_t manager = stand_manager_time(s, local);
+  const StandRelease *r = shown(s, manager);
+  const uint8_t *xy = place(s, r);
   if (local < s->identify_until) {
     if ((local / 200000) % 2 == 0)
       memset(grbw, 55, STAND_PIXELS * 4);
@@ -269,10 +316,15 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
     return;
   }
   uint8_t rgbw[4];
-  pp_color(s->show, s->show_size, xy[0], xy[1], position_ms(s, local), rgbw);
-  int64_t gain = s->level, fade = local - s->faded_in_at;
-  if (fade < FADE_IN_US)
-    gain = fade > 0 ? gain * fade / FADE_IN_US : 0;
+  pp_color(r->pp01, r->size, xy[0], xy[1], position_ms(r, manager), rgbw);
+  int64_t gain = s->level, since = manager - r->takes_over;
+  if (since < FADE_IN_US)
+    gain = gain * since / FADE_IN_US;
+  if (r == &s->playing && s->next.size) {
+    int64_t to_next = s->next.takes_over - manager;
+    if (to_next < SWITCH_FADE_US)
+      gain = gain * to_next / SWITCH_FADE_US;
+  }
   if (s->seek_fade) {
     int64_t to_step = s->stepped_at - local;
     if (to_step > 0 && to_step < SEEK_FADE_US)
@@ -286,7 +338,9 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
 }
 
 void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
-  out->playing = place(s) ? revision(s) : 0;
+  const StandRelease *r = shown(s, stand_manager_time(s, local));
+  out->playing = place(s, r) ? revision(r) : 0;
+  out->stored = revision(s->next.size ? &s->next : &s->playing);
   out->clock_offset = stand_manager_time(s, local) - local;
   out->clock_rtt = s->best.rtt;
   /* The offset shrinks as fast as the timer gains. */

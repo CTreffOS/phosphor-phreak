@@ -34,6 +34,8 @@ typedef struct {
 } Show;
 static Stand stand;
 static Show released, stage;
+/* The released show's start time (Manager µs), stored with it. */
+static int64_t released_start;
 static uint8_t mac[6];
 static uint64_t setting, live_revision;
 static int64_t trial_until;
@@ -90,10 +92,10 @@ static void load(const char *k, Show *s) {
   if (nvs_get_blob(store, k, s->b, &n) == ESP_OK && pp_length(s->b, n))
     s->n = n;
 }
-/* Until the Manager sends start times, a show starts now on the stand's clock. */
-static bool play(const Show *s) {
+/* Hand a show to the core, to play from `start` (Manager µs). */
+static bool play(const Show *s, int64_t start) {
   int64_t t = now_us();
-  if (!stand_release(&stand, s->b, s->n, stand_manager_time(&stand, t), t))
+  if (!stand_release(&stand, s->b, s->n, start, t))
     return false;
   live_revision = rev(s);
   uint8_t h[32];
@@ -101,18 +103,24 @@ static bool play(const Show *s) {
   hex(h, 32, live_hash);
   return true;
 }
+/* Until the Manager sends start times (ticket 15), a pushed release starts
+ * now by the stand's clock. It is stored with its start time, so a reboot
+ * resumes it at the matching position. */
 static bool release_show(Show *s) {
-  if (rev(s) <= rev(&released) || !save("released", s))
+  int64_t start = stand_manager_time(&stand, now_us());
+  if (rev(s) <= rev(&released) || nvs_set_i64(store, "start", start) != ESP_OK ||
+      !save("released", s))
     return false;
   released = *s;
+  released_start = start;
   trial = false;
-  play(&released);
+  play(&released, released_start);
   return true;
 }
 static void resume(void) {
   trial = false;
   if (released.n)
-    play(&released);
+    play(&released, released_start);
   else {
     stand_stop(&stand);
     live_revision = 0;
@@ -313,7 +321,8 @@ static esp_err_t command(httpd_req_t *r) {
     stand_identify(&stand, now_us());
   else if (!strcmp(r->uri, "/test")) {
     ok = body.n == 8 && stage.n && !memcmp(stage.b + 4, body.b, 8);
-    ok = ok && play(&stage);
+    /* Test mode plays the staged show from its beginning, now. */
+    ok = ok && play(&stage, stand_manager_time(&stand, now_us()));
     if (ok) {
       trial = true;
       trial_until = now_ms() + TRIAL_MS;
@@ -352,6 +361,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(nvs_open("fleet", NVS_READWRITE, &store));
   wifi_setup_load(store,&network);
   load("released", &released);
+  nvs_get_i64(store, "start", &released_start);
   load("stage", &stage);
   nvs_get_u8(store, "level", &level);
   nvs_get_u64(store, "setting", &setting);
@@ -395,7 +405,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(rmt_new_bytes_encoder(&bytes, &encoder));
   ESP_ERROR_CHECK(rmt_enable(channel));
   if (released.n)
-    play(&released);
+    play(&released, released_start);
   httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
   cfg.max_uri_handlers = 8;
   cfg.stack_size = 8192 + sizeof(Show);

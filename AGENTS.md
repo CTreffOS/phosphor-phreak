@@ -31,8 +31,9 @@ Timeline preview needs `sh manager/build-wasm.sh` (the engine as WebAssembly,
 kept out of Git; the Docker image builds its own).
 
 The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
-`tests/test_stand.py` compiles it with the native engine (`tests/stand_harness.py`)
-and drives it through `stand.h`. `node.c` is only the ESP-IDF shell.
+`tests/test_stand.py` (the clock) and `tests/test_stand_playback.py` (releases,
+start times, boot) compile it with the native engine (`tests/stand_harness.py`)
+and drive it through `stand.h`. `node.c` is only the ESP-IDF shell.
 
 For editor changes, exercise the affected controls in the GTK app.
 **Fleet → Simulate 3 stands** tests assignment and show release without hardware.
