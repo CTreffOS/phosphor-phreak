@@ -119,6 +119,12 @@
   </section>
   <section role="tabpanel" id="stands" aria-labelledby="tab-stands" hidden>
     <h2 class="section">Stands</h2>
+    <label for="fleet-brightness">Fleet brightness</label>
+    <output id="fleet-level" for="fleet-brightness"></output>
+    <input id="fleet-brightness" type="range" min="0" max="100" value="25" disabled
+           aria-describedby="brightness-help">
+    <p id="brightness-help">Release to save. At 0% the show is dark. Offline animation,
+      the status pixel, stand number, Identify and setup displays stay visible.</p>
     <p class="summary" id="stands-summary">Loading…</p>
     <ol class="stand-list" id="stand-list"></ol>
   </section>
