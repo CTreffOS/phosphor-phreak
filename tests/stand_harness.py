@@ -95,7 +95,7 @@ class Stand:
         raw = out.raw
         return [tuple(raw[i:i + 4]) for i in range(0, len(raw), 4)]
 
-    def poll_fields(self, local=0):
+    def poll_fields(self, local):
         f = PollFields()
         self.lib.stand_poll_fields(self.state, local, c.byref(f))
         return f

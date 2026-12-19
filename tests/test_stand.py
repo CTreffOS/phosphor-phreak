@@ -11,11 +11,21 @@ from stand_harness import Stand
 MAC = "b81f3f2d9588"
 START = 1_766_000_000_000_000  # Manager time of the release's start, Unix µs
 SECOND = 1_000_000
+MS = 1000
+MINUTE = 60 * SECOND
+FRAME = 25 * MS
+# Manager time = local time + OFFSET for a stand whose crystal is exact.
+OFFSET = START - 7 * SECOND
 
 
 def cue(effect, seconds, base, accent="00000000"):
     return {"effect": effect, "seconds": seconds, "direction": "Left to right",
             "width": 50, "base": base, "accent": accent}
+
+
+def offset_of(crystal):
+    """Manager − local time for an exact crystal."""
+    return START - crystal.boot
 
 
 def release(revision=1):
@@ -57,13 +67,8 @@ class StoredRelease(unittest.TestCase):
         later = self.manager_to_local(START + 100 * SECOND)
         self.stand.stop()
         self.assertEqual(self.stand.frame(later), Stand(MAC).frame(later))
-        self.assertEqual(self.stand.poll_fields().playing, 0)
-        self.assertEqual(self.stand.poll_fields().clock_offset, START + 90 * SECOND)
-
-
-MS = 1000
-# Manager time = local time + OFFSET for a stand whose crystal is exact.
-OFFSET = START - 7 * SECOND
+        self.assertEqual(self.stand.poll_fields(later).playing, 0)
+        self.assertEqual(self.stand.poll_fields(later).clock_offset, START + 90 * SECOND)
 
 
 def exchange(stand, t1, up, down, offset=OFFSET, new_connection=False):
@@ -149,9 +154,12 @@ class Crystal:
     def local(self, true):
         return self.boot + round(true * (1 + self.ppm / 1e6))
 
-    def poll(self, true, up=5 * MS, down=5 * MS, new_connection=False):
-        """A poll sent at true time `true`, taking `up` and `down` µs on the way."""
-        t2 = START + true + up
+    def poll(self, true, up=5 * MS, down=5 * MS, new_connection=False, manager_step=0):
+        """A poll sent at true time `true`, taking `up` and `down` µs on the way.
+
+        `manager_step` is how far the Manager's clock was stepped forward.
+        """
+        t2 = START + true + up + manager_step
         t4 = self.local(true + up + MS + down)
         self.stand.time_sample(self.local(true), t2, t2 + MS, t4, new_connection)
         return t4
@@ -159,9 +167,6 @@ class Crystal:
     def error(self, true):
         """How far the stand's Manager time is off at true time `true`, µs."""
         return self.stand.manager_time(self.local(true)) - (START + true)
-
-
-MINUTE = 60 * SECOND
 
 
 class FrequencyFit(unittest.TestCase):
@@ -187,10 +192,25 @@ class FrequencyFit(unittest.TestCase):
             crystal.poll(sent * MS, up * MS, down * MS)
         self.assertLess(abs(crystal.error(3141250 * MS)), 10 * MS)
 
+    def test_a_short_return_between_outages_keeps_the_learned_frequency(self):
+        # Seed 2 of a sweep: 27.4 ppm, 145 ms off when one minute of polls refits.
+        rng = random.Random(2)
+        crystal = Crystal(ppm=rng.uniform(-30, 30))
+
+        def poll_for(start, minutes):
+            for true in range(start, start + minutes * MINUTE, 5 * SECOND):
+                crystal.poll(true, up=rng.randint(2, 10) * MS, down=rng.randint(2, 10) * MS)
+            return start + minutes * MINUTE
+
+        back = poll_for(0, 20) + 30 * MINUTE
+        # One minute of polls, then another 30 min without any.
+        gone = poll_for(back, 1)
+        self.assertLess(abs(crystal.error(gone + 30 * MINUTE)), 10 * MS)
+
     def test_the_crystal_error_is_fitted_and_reported(self):
         crystal = Crystal(ppm=40)
         self.polled_for(crystal, 10)
-        self.assertAlmostEqual(crystal.stand.poll_fields().clock_ppb, 40_000, delta=500)
+        self.assertAlmostEqual(crystal.stand.poll_fields(crystal.local(10 * MINUTE)).clock_ppb, 40_000, delta=500)
 
     def test_the_clock_stays_in_step_without_samples(self):
         crystal = Crystal(ppm=-65)
@@ -203,7 +223,7 @@ class FrequencyFit(unittest.TestCase):
             with self.subTest(ppm=ppm):
                 crystal = Crystal(ppm=ppm)
                 self.polled_for(crystal, 10)
-                self.assertEqual(crystal.stand.poll_fields().clock_ppb, 100_000 * ppm // 300)
+                self.assertEqual(crystal.stand.poll_fields(crystal.local(10 * MINUTE)).clock_ppb, 100_000 * ppm // 300)
 
     def test_a_slow_sample_does_not_skew_the_fit(self):
         crystal = Crystal(ppm=20)
@@ -212,7 +232,7 @@ class FrequencyFit(unittest.TestCase):
             if true > 5 * MINUTE:
                 # Waiting 25 ms on the way back: 3x the minimum, reading 12.5 ms early.
                 crystal.poll(true + 2 * SECOND, down=30 * MS)
-        self.assertAlmostEqual(crystal.stand.poll_fields().clock_ppb, 20_000, delta=500)
+        self.assertAlmostEqual(crystal.stand.poll_fields(crystal.local(10 * MINUTE)).clock_ppb, 20_000, delta=500)
 
 
 class Correction(unittest.TestCase):
@@ -252,8 +272,8 @@ class Correction(unittest.TestCase):
         # 3937 Manager µs to go. At 4000 local µs the slew has taken 64.
         at = self.stand.next_frame(t4)
         self.assertEqual(at, t4 + 4001)
-        self.assertEqual(self.stand.manager_time(at) % (25 * MS), 0)
-        self.assertGreater(self.stand.next_frame(at) - at, 25 * MS)
+        self.assertEqual(self.stand.manager_time(at) % FRAME, 0)
+        self.assertGreater(self.stand.next_frame(at) - at, FRAME)
 
     def test_next_frame_uses_the_new_grid_across_a_clock_step(self):
         for step, expected_ms in [(-203, 178), (203, 172)]:
@@ -268,11 +288,8 @@ class Correction(unittest.TestCase):
 
     def test_a_larger_error_steps_with_the_seek_fade(self):
         self.poll(1 * SECOND)
-        # The Manager's clock was stepped 200 ms forward.
         crystal = self.crystal
-        t2 = START + 6 * SECOND + 2 * MS + 200 * MS
-        t4 = crystal.local(6 * SECOND + 5 * MS)
-        self.stand.time_sample(crystal.local(6 * SECOND), t2, t2 + MS, t4)
+        t4 = self.poll(6 * SECOND, up=2 * MS, down=2 * MS, manager_step=200 * MS)
 
         # The old clock fades out over 150 ms, then the new one fades in.
         self.assertEqual(self.stand.manager_time(t4 + 100 * MS) - (t4 + 100 * MS), offset_of(crystal))
@@ -289,12 +306,31 @@ class Correction(unittest.TestCase):
         self.assertEqual(self.stand.frame(t4 + 75 * MS), [(0, 0x7F, 0, 0x20)] * 12)
         self.assertEqual(self.crystal.error(1 * SECOND + 11 * MS + 150 * MS), 0)
 
+    def test_a_slew_during_the_fade_in_keeps_the_fade(self):
+        self.poll(1 * SECOND)
+        t4 = self.poll(6 * SECOND, up=2 * MS, down=2 * MS, manager_step=200 * MS)
+        fading = self.stand.frame(t4 + 250 * MS)
+        self.assertNotEqual(fading, self.full)
+
+        # Read 3 ms early: a small error, slewed.
+        self.poll(6 * SECOND + 250 * MS, up=0, down=6 * MS, manager_step=200 * MS)
+
+        self.assertEqual(self.stand.frame(t4 + 250 * MS), fading)
+
+    def test_a_sample_during_a_pending_step_sets_where_it_lands(self):
+        self.poll(1 * SECOND)
+        t4 = self.poll(6 * SECOND, up=2 * MS, down=2 * MS, manager_step=200 * MS)
+        # 50 ms later, before the step: the Manager went another 100 ms forward.
+        self.poll(6 * SECOND + 50 * MS, up=MS, down=MS, manager_step=300 * MS)
+
+        self.assertEqual(
+            self.stand.manager_time(t4 + 200 * MS) - (t4 + 200 * MS), offset_of(self.crystal) + 300 * MS
+        )
+
     def test_a_stand_that_plays_nothing_steps_at_once(self):
         self.stand.stop()
         self.poll(1 * SECOND)
-        t2 = START + 6 * SECOND + 2 * MS + 200 * MS
-        t4 = self.crystal.local(6 * SECOND + 5 * MS)
-        self.stand.time_sample(self.crystal.local(6 * SECOND), t2, t2 + MS, t4)
+        t4 = self.poll(6 * SECOND, up=2 * MS, down=2 * MS, manager_step=200 * MS)
 
         self.assertEqual(self.stand.manager_time(t4) - t4, offset_of(self.crystal) + 200 * MS)
 
@@ -309,15 +345,15 @@ class FrameGrid(unittest.TestCase):
         at = crystal.stand.next_frame(local)
 
         self.assertGreater(at, local)
-        self.assertLessEqual(at - local, 25 * MS + 10)
+        self.assertLessEqual(at - local, FRAME + 10)
         manager = crystal.stand.manager_time(at)
-        self.assertLessEqual(min(manager % (25 * MS), -manager % (25 * MS)), 1)
+        self.assertLessEqual(min(manager % FRAME, -manager % FRAME), 1)
 
 
 def frame_spread(crystals, true):
     """Compare display times for the same Manager frame on every stand."""
     def frame_number(crystal, at):
-        return round((crystal.stand.manager_time(at) - START) / (25 * MS))
+        return round((crystal.stand.manager_time(at) - START) / (FRAME))
 
     deadlines = [(c, c.stand.next_frame(c.local(true))) for c in crystals]
     target = max(frame_number(c, at) for c, at in deadlines)
@@ -341,7 +377,7 @@ class Room(unittest.TestCase):
         first.poll(SECOND)
         # 50 ms on the way back biases the clock by a full frame.
         late.poll(SECOND, up=0, down=50 * MS)
-        self.assertEqual(frame_spread([first, late], 2 * SECOND), 25 * MS)
+        self.assertEqual(frame_spread([first, late], 2 * SECOND), FRAME)
 
     def test_frames_agree_within_10_ms_through_jitter_and_an_outage(self):
         for seed in range(100):
@@ -378,11 +414,6 @@ class Room(unittest.TestCase):
             # Measure after all responses for this round have arrived.
             spread.append(frame_spread(crystals, true + 1250 * MS))
         self.assertLess(max(spread), 10 * MS)
-
-
-def offset_of(crystal):
-    """Manager − local time for an exact crystal."""
-    return START - crystal.boot
 
 
 if __name__ == "__main__":

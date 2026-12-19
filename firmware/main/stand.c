@@ -6,10 +6,14 @@
 
 enum { HEADER = 14, PLACE_BYTES = 8, FADE_IN_US = 300000, IDENTIFY_US = 3000000 };
 /* A poll slower than this says little about the time. */
-enum { MAX_RTT_US = 200000, WINDOW_SPAN_US = STAND_CLOCK_WINDOW * 5000000 };
-/* The frequency is fitted over the last 10 min once samples span 30 s, and
- * a crystal is trusted to within 100 ppm. */
-enum { FIT_SPAN_US = 600000000, FIT_MIN_SPAN_US = 30000000, MAX_DRIFT_PPB = 100000 };
+enum { MAX_RTT_US = 200000, WINDOW_SPAN_US = STAND_CLOCK_WINDOW * STAND_POLL_US };
+/* The frequency is fitted over the last 10 min of polls once they span 3 min:
+ * a shorter span can't tell 100 ppm from a few ms of queueing, and would throw
+ * away a frequency learned before an outage. A crystal is trusted to within
+ * 100 ppm. */
+enum { FIT_MIN_SPAN_US = 180000000, MAX_DRIFT_PPB = 100000 };
+/* How far a fitted frequency is trusted, for weighing a sample's age. */
+enum { FITTED_DRIFT_PPB = 2000 };
 /* Errors under 125 ms are slewed at 1.6 %; larger ones step, fading out over
  * 150 ms first while a show plays. */
 enum { SLEW_LIMIT_US = 125000, SLEW_PPB = 16000000, SEEK_FADE_US = 150000 };
@@ -62,7 +66,7 @@ void stand_stop(Stand *s) { s->show_size = 0; }
  * is concave in drift: its slope is the age of the tightest upper bound
  * minus the age of the tightest lower bound. Find the middle of the range
  * maximizing this width, so queuing on either path has little influence. */
-static int32_t fit_edge(const Stand *s, const StandSample *newest, bool right) {
+static int32_t fit_edge(const Stand *s, const StandSample *newest, bool upper_end) {
   int32_t lo = -MAX_DRIFT_PPB, hi = MAX_DRIFT_PPB;
   while (lo < hi) {
     int32_t slope = lo + (hi - lo) / 2;
@@ -70,10 +74,8 @@ static int32_t fit_edge(const Stand *s, const StandSample *newest, bool right) {
     for (int i = 0; i < s->fit_count; i++) {
       const StandSample *p = &s->fit[i];
       int64_t age = newest->mid - p->mid;
-      if (age > FIT_SPAN_US)
-        continue;
-      /* Even 100 ppm over ten minutes plus two RTTs is under a second.
-       * Exclude clock discontinuities before scaling to ppb units. */
+      /* 100 ppm drifts 1 s in 2.7 h: anything further apart is a clock
+       * discontinuity, or too old to trust. Also keeps the scaling in range. */
       int64_t delta = p->offset - newest->offset;
       if (delta < -1000000 || delta > 1000000)
         continue;
@@ -88,7 +90,7 @@ static int32_t fit_edge(const Stand *s, const StandSample *newest, bool right) {
         down_age = age;
       }
     }
-    if (up_age > down_age || (right && up_age == down_age))
+    if (up_age > down_age || (upper_end && up_age == down_age))
       lo = slope + 1;
     else
       hi = slope;
@@ -99,8 +101,9 @@ static int32_t fit_edge(const Stand *s, const StandSample *newest, bool right) {
 static void fit_drift(Stand *s, const StandSample *newest) {
   for (int i = 0; i < s->fit_count; i++) {
     int64_t age = newest->mid - s->fit[i].mid;
-    if (age >= FIT_MIN_SPAN_US && age <= FIT_SPAN_US) {
+    if (age >= FIT_MIN_SPAN_US) {
       s->drift_ppb = (fit_edge(s, newest, false) + fit_edge(s, newest, true)) / 2;
+      s->fitted = true;
       return;
     }
   }
@@ -127,9 +130,9 @@ static StandClock clock_from(const Stand *s, int64_t local) {
 
 /* Bring the clock played by toward the estimate, from local time `now`. */
 static void correct(Stand *s, int64_t now) {
-  if (now < s->switch_at) {
+  if (now < s->change_at) {
     /* A step is under way: step to the newer estimate instead. */
-    s->after = clock_from(s, s->switch_at);
+    s->after = clock_from(s, s->change_at);
     return;
   }
   s->before = s->after;
@@ -142,12 +145,11 @@ static void correct(Stand *s, int64_t now) {
                             .drift_ppb = s->drift_ppb,
                             .slew_ppb = error < 0 ? -SLEW_PPB : SLEW_PPB,
                             .slew_until = now + size * 1000000000 / SLEW_PPB};
-    s->switch_at = now;
-    s->seek_fade = false;
+    s->change_at = now;
   } else {
-    s->switch_at = showing ? now + SEEK_FADE_US : now;
+    s->change_at = s->stepped_at = showing ? now + SEEK_FADE_US : now;
     s->seek_fade = showing;
-    s->after = clock_from(s, s->switch_at);
+    s->after = clock_from(s, s->change_at);
     if (!showing)
       s->before = s->after;
   }
@@ -174,16 +176,25 @@ void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3,
   s->usable[s->window_next] = accepted;
   push_sample(s->window, STAND_CLOCK_WINDOW, &s->window_next, &s->window_count,
               accepted ? sample : (StandSample){.rtt = sample.rtt});
+  /* The best sample has the tightest bound on the offset now: half its round
+   * trip, plus what an unknown frequency error adds over its age. Once the
+   * frequency is fitted, that is the smallest round trip. */
   const StandSample *best = NULL;
-  int64_t minimum = MAX_RTT_US;
+  int64_t minimum = MAX_RTT_US, tightest = INT64_MAX;
+  int32_t unknown_ppb = s->fitted ? FITTED_DRIFT_PPB : MAX_DRIFT_PPB;
   for (int i = 0; i < s->window_count; i++) {
     const StandSample *p = &s->window[i];
     if (p->rtt < minimum)
       minimum = p->rtt;
+    int64_t age = sample.mid - p->mid;
     /* Expire old offsets after eight poll periods, retaining RTT screening. */
-    if (s->usable[i] && sample.mid - p->mid <= WINDOW_SPAN_US &&
-        (!best || p->rtt < best->rtt))
+    if (!s->usable[i] || age > WINDOW_SPAN_US)
+      continue;
+    int64_t bound = p->rtt / 2 + scaled(age, unknown_ppb);
+    if (bound < tightest) {
+      tightest = bound;
       best = p;
+    }
   }
   s->rtt_limit = 2 * minimum;
   if (!accepted)
@@ -195,7 +206,7 @@ void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3,
 }
 
 int64_t stand_manager_time(const Stand *s, int64_t local) {
-  return clock_at(local < s->switch_at ? &s->before : &s->after, local);
+  return clock_at(local < s->change_at ? &s->before : &s->after, local);
 }
 
 /* Solve for a grid deadline within one continuous clock segment. */
@@ -215,14 +226,14 @@ static int64_t next_on_grid(const StandClock *clock, int64_t local) {
 }
 
 int64_t stand_next_frame(const Stand *s, int64_t local) {
-  if (local < s->switch_at) {
+  if (local < s->change_at) {
     int64_t at = next_on_grid(&s->before, local);
-    if (at < s->switch_at)
+    if (at < s->change_at)
       return at;
-    /* A step can skip or repeat grid times. Include the switch itself. */
+    /* A step can skip or repeat grid times. Include the change itself. */
     if (s->after.manager % STAND_FRAME_US == 0)
-      return s->switch_at;
-    local = s->switch_at;
+      return s->change_at;
+    local = s->change_at;
   }
   return next_on_grid(&s->after, local);
 }
@@ -263,7 +274,7 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
   if (fade < FADE_IN_US)
     gain = fade > 0 ? gain * fade / FADE_IN_US : 0;
   if (s->seek_fade) {
-    int64_t to_step = s->switch_at - local;
+    int64_t to_step = s->stepped_at - local;
     if (to_step > 0 && to_step < SEEK_FADE_US)
       gain = gain * to_step / SEEK_FADE_US;
     else if (to_step <= 0 && -to_step < FADE_IN_US)

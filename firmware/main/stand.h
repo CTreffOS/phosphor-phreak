@@ -13,9 +13,11 @@
 enum {
   STAND_PIXELS = 12,
   STAND_FRAME_US = 25000,
+  /* A stand polls the Manager every 5 s. */
+  STAND_POLL_US = 5000000,
   STAND_CLOCK_WINDOW = 8,
-  /* 10 min of polls every 5 s, and a margin. */
-  STAND_FIT_SAMPLES = 128,
+  /* The frequency fit's samples: 10 min of polls and a margin. */
+  STAND_FIT_SAMPLES = 600000000 / STAND_POLL_US + 8,
   STAND_MAX_PLACES = 255,
   STAND_MAX_CUES = 32,
   STAND_MAX_SHOW = 14 + 8 * STAND_MAX_PLACES + 13 * STAND_MAX_CUES,
@@ -50,17 +52,20 @@ typedef struct {
   bool usable[STAND_CLOCK_WINDOW];
   /* 2x the window's minimum round trip: the slowest exchange accepted next. */
   int64_t rtt_limit;
-  /* Samples for the frequency fit: those within 2x the window's minimum. */
+  /* Samples for the frequency fit: those within 2x the window's minimum,
+   * the most recent kept however old, so a fit spans an outage. */
   StandSample fit[STAND_FIT_SAMPLES];
   uint8_t fit_count, fit_next;
   /* How fast the offset changes, in ns per second of local time (ppb). */
   int32_t drift_ppb;
+  bool fitted; /* whether drift_ppb has been fitted yet */
   /* The window's best sample. */
   StandSample best;
-  /* The clock played by: `before` until local time `switch_at`, then `after`.
-   * A step fades out before `switch_at` and in after it if `seek_fade`. */
+  /* The clock played by: `before` until local time `change_at`, then `after`.
+   * The latest step, at `stepped_at`, faded out before and in after it if
+   * `seek_fade`. */
   StandClock before, after;
-  int64_t switch_at;
+  int64_t change_at, stepped_at;
   bool seek_fade;
   uint8_t level; /* percent */
 } Stand;
@@ -84,7 +89,8 @@ bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
 void stand_stop(Stand *s);
 
 /* One poll's four timestamps: t1 sent and t4 received (local), t2 received and
- * t3 sent (Manager). `new_connection` is set for the first poll over a new
+ * t3 sent (Manager). Call it as soon as the answer arrives: a correction
+ * starts at t4. `new_connection` is set for the first poll over a new
  * connection, whose handshake makes its round trip meaningless. */
 void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3, int64_t t4,
                        bool new_connection);

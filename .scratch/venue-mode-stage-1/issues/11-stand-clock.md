@@ -56,3 +56,24 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Firmware: clock; Testing 
 - Under a negative slew, the old grid solver could stop 1 µs early and schedule another frame 1 µs later. It now checks the first local tick reaching the requested Manager grid point.
 - The room test now assigns all four stands to the release and runs seeds 0–99. All passed, worst 9.464 ms (seed 65). Replaying the original assignment fixture also passed all 100, worst 9.465 ms. These are simulated results.
 - All 176 host tests passed with the existing native engine. The stand core passed the strict C warning check including -Wshadow. Missing rustc prevented rebuilding the native engine. ESP-IDF build, fit runtime on the C3 and physical timing remain unverified.
+
+**2026-12-19, third review (both axes over `962a261..HEAD`).**
+
+Fixed:
+- **A short return between outages threw away the learned frequency.** The fit started at 30 s of span and skipped samples over 10 min old. One minute of polls after an outage refitted to noise, often the ±100 ppm cap. In a sweep of 60 seeds (−30 to +30 ppm, 20 min of polls, 30 min out, 1 min back, 30 min out), 36 ended over 10 ms, seed 2 at 145 ms. Now the fit uses the last 128 accepted polls (about 10 min of polling) however old, so it spans an outage, and the first fit needs 3 min of span. The ±1 s offset filter still drops samples across a discontinuity, or beyond about 2.7 h at 100 ppm. The sweep now has 0 of 60 over 10 ms.
+- **Picking the window's best sample before a fit.** With the fit starting later, a 40 s-old minimum-RTT sample at 90 ppm with no frequency drifted 3.6 ms. The room test went just over 10 ms on 4 of 100 seeds. The best sample is now the one with the tightest bound: RTT/2 plus its age times 100 ppm before a fit and 2 ppm after. Once the frequency is fitted, that is the minimum RTT, as the spec says. The room test's worst case is now 9.02 ms over 100 seeds, at startup.
+- **A slew during the fade-in cut the fade.** Slews no longer touch the step's fade, which keeps its own `stepped_at`.
+- **Naming:** `switch_at` is now `change_at`, since the glossary avoids "switch time". The 5 s poll period is `STAND_POLL_US`, and the window age and fit size derive from it.
+- **Tests:** a short return between outages (seed 2); a slew during the fade-in; a sample during a pending step (that branch was untested). The step exchanges use `Crystal.poll(manager_step=…)`. `poll_fields` needs its local time. Constants are at the top, with `FRAME` for 25 ms.
+
+Left as is:
+- **`stand_time_sample` times a correction from t4.** The header now says to call it as soon as the answer arrives. Ticket 15 should feed samples promptly.
+- **Render-task priority:** frame timing depends on the render task (priority 5) running right after the esp_timer task. Check this when ticket 15 adds the poll and TLS tasks.
+- **A 60 s backoff leaves one usable sample in the 40 s window.** That's acceptable while the Manager is unreachable.
+- **Refactors not done:**
+  - a ring struct for the two buffers;
+  - a shared fade ramp;
+  - a separate `stand_clock.c`;
+  - distinct types for local and Manager µs.
+- **Untested branches:** the ±1 s discontinuity filter, and a step landing exactly on a grid point.
+- **Not done:** as before, no ESP-IDF, 32-bit or `rustc` build, and no timing on a C3.
