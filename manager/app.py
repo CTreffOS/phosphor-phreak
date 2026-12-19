@@ -219,7 +219,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
 
     async def get_stands(request):
         now = manager_now()
-        listed = stands.listing(db, polls, refusals, now)
+        listed = stands.listing(db, polls, refusals, now, stand_key)
         return JSONResponse({"now": now, "stands": listed})
 
     @operator_change

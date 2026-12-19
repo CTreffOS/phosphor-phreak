@@ -135,28 +135,42 @@ Optionen: `--loop` für mehrere Stände nacheinander (Passwort nur einmal),
 `--port` und `--manager` (Standard `https://manager.phosphor-phreak.de`).
 Ein bekannter Stand behält seine Standnummer.
 
-### WLAN ohne erneuten USB-Flash wechseln
+### Testnetz einstellen (BOOT-Hotspot)
 
-Nach normalem Start **BOOT** etwa fünf Sekunden halten und loslassen,
-ohne RESET zu drücken. Ohne freigegebene Show öffnet der Stand die
-Einrichtung auch automatisch, wenn er beim Start innerhalb von 45 Sekunden
-keine IP erhält. Im Einrichtungsmodus pausiert die Show.
+Ein Stand verbindet sich mit `40C3`, wenn er es sieht, sonst mit seinem
+gespeicherten **Testnetz** (WPA2-Personal), etwa dem Reiserouter. So stellt
+man das Testnetz ein:
 
-Firmware, die mit `firmware/provision.py` eingerichtet wurde, hat keinen
-Flottenschlüssel mehr und öffnet den Einrichtungs-Hotspot bis zum neuen
-BOOT-Hotspot für das Testnetz nicht; ein bereits gespeichertes WLAN bleibt
-erhalten. Für ältere Firmware gilt: Ab 0.3.1 verwenden Hotspot und
-DHCP-Hostname denselben Namen. Firmware 0.3.2 kombiniert 64 Farbnamen mit 64 Lichtmotiven,
-z. B. `Phosphor-Berry-Bolt-2D9588`. Beim Update von 0.3.1 können sich
-die Wörter ändern; MAC, Zuordnung und Hotspot-Passwort bleiben gleich. Die beiden Wörter
-entsprechen dem Gerätenamen im Editor. Mit dem angezeigten Hotspot verbinden,
-**http://192.168.4.1/** öffnen und Netzname, Passwort sowie den festen
-2,4-GHz-Kanal (1–11) eingeben. Unterstützt wird WPA2-Personal, nicht
-802.1X. Sobald der Stand eine IP bekommt, speichert er die Einstellungen.
-Bei einem Fehlversuch erscheint der Hotspot erneut; die vorherige
-bestätigte Konfiguration bleibt erhalten. Ohne Eingabe startet der
-Stand nach zehn Minuten neu. Anschließend den Laptop mit dem Ziel-WLAN
-verbinden und im Editor die Geräteerkennung prüfen.
+1. Nach normalem Start **BOOT** etwa vier Sekunden halten und loslassen,
+   ohne RESET zu drücken. Nur diese Geste öffnet den Hotspot. Während eine
+   Firmware zur Probe läuft, wirkt sie nicht.
+2. Der Stand startet neu und öffnet den Einrichtungs-Hotspot. Die Show
+   stoppt, der Streifen zeigt dauerhaft die **Standnummer**.
+3. Name und Passwort des Hotspots stehen im **Manager** im Reiter **Stands**
+   unter **Details** (*Setup hotspot*, *Hotspot password*). Das Passwort
+   leitet der Stand aus seinem Standschlüssel ab; ohne gültigen
+   Identitätsdatensatz öffnet er keinen Hotspot.
+4. Mit dem Hotspot verbinden, **http://192.168.4.1/** öffnen, Netzname und
+   Passwort des Testnetzes eingeben und speichern. Der Stand startet neu.
+   Sobald er im Testnetz eine Adresse bekommt, behält er die Einstellungen;
+   bis dahin bringt ein Neustart die vorherigen zurück. Ohne Eingabe startet
+   er nach zehn Minuten neu.
+
+Der Hotspot hält überall die Regeln der Venue für eigene Access Points ein:
+Kanal 1, 5 oder 9 (der am wenigsten belegte) mit 20 MHz, kein 802.11b,
+mindestens 12 Mbit/s, etwa 6 dBm und eine SSID, die mit `Phosphor-` beginnt.
+Den Hotspot nur abseits der Venue öffnen.
+
+### Ältere Firmware
+
+Firmware vor `firmware/provision.py` öffnet ihren Einrichtungs-Hotspot mit
+BOOT (etwa fünf Sekunden) oder automatisch, wenn sie ohne freigegebene Show
+beim Start innerhalb von 45 Sekunden keine IP erhält. Ab 0.3.1 verwenden
+Hotspot und DHCP-Hostname denselben Namen. Firmware 0.3.2 kombiniert 64
+Farbnamen mit 64 Lichtmotiven, z. B. `Phosphor-Berry-Bolt-2D9588`. Beim Update
+von 0.3.1 können sich die Wörter ändern; MAC, Zuordnung und Hotspot-Passwort
+bleiben gleich. Auf ihrer Einrichtungsseite werden zusätzlich der feste
+2,4-GHz-Kanal (1–11) und nach einem Fehlversuch erneut der Hotspot angezeigt.
 
 Für mehrere Stände kann ein Linux-Rechner mit NetworkManager die Einrichtung
 übernehmen. Den Namen der WLAN-Schnittstelle mit `nmcli device status` ablesen.

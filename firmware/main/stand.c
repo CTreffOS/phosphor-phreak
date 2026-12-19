@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "engine.h"
@@ -50,6 +51,8 @@ enum { WIFI_JOIN_US = 60000000, WIFI_RETRY_US = 300000000 };
 enum { MAX_BACKOFF_US = 60000000 };
 /* With no network to join, scan again this often. */
 enum { WIFI_SCAN_US = 10000000 };
+/* BOOT held this long, then released, opens the setup hotspot. */
+enum { HOTSPOT_HOLD_US = 4000000 };
 
 size_t stand_size(void) { return sizeof(Stand); }
 
@@ -453,6 +456,11 @@ static const uint8_t *status_color(const Stand *s) {
 
 void stand_identify(Stand *s, int64_t local) { s->identify_from = local; }
 
+void stand_hotspot(Stand *s) {
+  stand_stop(s);
+  s->hotspot = true;
+}
+
 void stand_set_level(Stand *s, uint8_t percent) {
   if (percent <= 100)
     s->level = percent;
@@ -489,6 +497,10 @@ static uint32_t position_ms(const StandRelease *r, int64_t manager) {
 
 void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) {
   memset(grbw, 0, STAND_PIXELS * 4);
+  if (s->hotspot) {
+    show_number(s, NUMBER_US, grbw);
+    return;
+  }
   int64_t manager = stand_manager_time(s, local);
   const StandRelease *r = shown(s, manager);
   const uint8_t *xy = place(s, r);
@@ -719,4 +731,29 @@ StandNetwork stand_wifi_check(StandWifi *w, int64_t local) {
       local - w->since >= WIFI_JOIN_US)
     return join(w, STAND_NETWORK_TEST, local);
   return STAND_NETWORK_NONE;
+}
+
+bool stand_button(StandButton *b, bool pressed, int64_t local) {
+  bool released = b->pressed && !pressed;
+  if (pressed && !b->pressed)
+    b->pressed_at = local;
+  b->pressed = pressed;
+  return released && local - b->pressed_at >= HOTSPOT_HOLD_US;
+}
+
+uint8_t stand_hotspot_channel(const uint8_t *heard, size_t n) {
+  /* 20 MHz channels 5 MHz apart overlap when fewer than 4 apart. */
+  static const uint8_t allowed[] = {1, 5, 9};
+  uint8_t best = allowed[0];
+  size_t fewest = SIZE_MAX;
+  for (size_t i = 0; i < sizeof(allowed); i++) {
+    size_t overlapping = 0;
+    for (size_t j = 0; j < n; j++)
+      overlapping += abs(heard[j] - allowed[i]) < 4;
+    if (overlapping < fewest) {
+      fewest = overlapping;
+      best = allowed[i];
+    }
+  }
+  return best;
 }

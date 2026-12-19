@@ -67,6 +67,11 @@ def library():
         lib.stand_wifi_address.argtypes = [c.c_void_p, c.c_bool, c.c_int64]
         lib.stand_wifi_check.argtypes = [c.c_void_p, c.c_int64]
         lib.stand_wifi_check.restype = c.c_int
+        lib.stand_hotspot.argtypes = [c.c_void_p]
+        lib.stand_hotspot_channel.argtypes = [c.c_char_p, c.c_size_t]
+        lib.stand_hotspot_channel.restype = c.c_uint8
+        lib.stand_button.argtypes = [c.c_void_p, c.c_bool, c.c_int64]
+        lib.stand_button.restype = c.c_bool
         _lib = lib
     return _lib
 
@@ -137,6 +142,9 @@ class Stand:
     def identify(self, local):
         self.lib.stand_identify(self.state, local)
 
+    def hotspot(self):
+        self.lib.stand_hotspot(self.state)
+
     def level(self, percent):
         self.lib.stand_set_level(self.state, percent)
 
@@ -187,6 +195,11 @@ def identity(record):
     return number.value, key.raw
 
 
+def hotspot_channel(heard):
+    """The hotspot's channel, given the primary channels of the access points heard."""
+    return library().stand_hotspot_channel(bytes(heard), len(heard))
+
+
 class Wifi:
     """The network choice (StandWifi in stand.h). Times are local µs."""
 
@@ -208,3 +221,13 @@ class Wifi:
     def check(self, local):
         """The network to switch to now, or NETWORK_NONE to stay."""
         return self.lib.stand_wifi_check(self.state, local)
+
+
+class Button(c.Structure):
+    """The BOOT button (StandButton in stand.h), all zero at boot."""
+
+    _fields_ = [("pressed_at", c.c_int64), ("pressed", c.c_bool)]
+
+    def read(self, pressed, local):
+        """Whether the gesture that opens the hotspot just ended."""
+        return library().stand_button(c.byref(self), pressed, local)

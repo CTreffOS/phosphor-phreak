@@ -35,7 +35,9 @@ The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
 `tests/test_stand.py` (the clock), `tests/test_stand_playback.py`
 (releases, start times, boot) and `tests/test_stand_display.py` (offline
 animation, status pixel, stand number, Identify) and `tests/test_stand_poll.py`
-(poll bodies and replies against the Manager, backoff) compile it with the native engine (`tests/stand_harness.py`)
+(poll bodies and replies against the Manager, backoff) and
+`tests/test_stand_hotspot.py` (the BOOT gesture, the strip and channel of the
+setup hotspot) compile it with the native engine (`tests/stand_harness.py`)
 and drive it through `stand.h`. `node.c` is only the ESP-IDF shell.
 
 For editor changes, exercise the affected controls in the GTK app.

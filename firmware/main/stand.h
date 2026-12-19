@@ -83,6 +83,8 @@ typedef struct {
   int64_t number_from;
   /* Whether a time sample has set the clock since boot. */
   bool synced;
+  /* Whether the setup hotspot runs: then the strip holds the stand number. */
+  bool hotspot;
   /* The last eight exchanges under 200 ms, oldest overwritten first. One
    * over 2x the window's minimum keeps only its round trip, so a lasting rise
    * in latency becomes the new minimum; `usable` marks the others. */
@@ -197,6 +199,10 @@ bool stand_poll_answer(Stand *s, uint16_t number, uint32_t identify, int64_t loc
 /* Identify, from `local`: blink, stand number, blink, stand number, 14 s in
  * all, over whatever shows, which then shows again. */
 void stand_identify(Stand *s, int64_t local);
+
+/* The setup hotspot runs from now until the stand reboots: the show stops
+ * and the strip holds the stand number steady, dark without one. */
+void stand_hotspot(Stand *s);
 void stand_set_level(Stand *s, uint8_t percent);
 
 /* The strip at local time `local`: 12 pixels of G, R, B, W. */
@@ -251,3 +257,19 @@ StandNetwork stand_wifi_scanned(StandWifi *w, bool sees_40c3, int64_t local);
 void stand_wifi_address(StandWifi *w, bool addressed, int64_t local);
 /* The network to switch to now, or STAND_NETWORK_NONE to stay. */
 StandNetwork stand_wifi_check(StandWifi *w, int64_t local);
+
+/* The setup hotspot's channel, by the venue's access-point rules: 1, 5 or 9
+ * (at 20 MHz), whichever the fewest of the `n` access points heard overlap,
+ * given their primary channels; the lowest of a tie. */
+uint8_t stand_hotspot_channel(const uint8_t *heard, size_t n);
+
+/* The BOOT button, all zero at boot. Holding it about 4 s and releasing it
+ * opens the setup hotspot; nothing else does. */
+typedef struct {
+  int64_t pressed_at; /* local time it went down */
+  bool pressed;
+} StandButton;
+
+/* The button as the shell reads it at local time `local`: true once, on the
+ * release that ends a hold of at least 4 s. */
+bool stand_button(StandButton *b, bool pressed, int64_t local);

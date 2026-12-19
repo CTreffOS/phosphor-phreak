@@ -1,9 +1,10 @@
 """Stands: their numbers, keys and last reported status."""
 
+import hmac
 import json
 from functools import cache
 
-from stand_name import friendly_name
+from stand_name import friendly_name, network_name
 
 from .checks import is_count, is_int
 
@@ -141,6 +142,12 @@ def provision(db, mac, number=None, replace=False):
 REPORTED = ("network", "ipv4", "ipv6_global", "rssi", "free_heap", "clock")
 
 
+def hotspot_password(key):
+    """The WPA2 password of a stand's setup hotspot, from its key, as the
+    firmware derives it (node.c): 16 hex digits."""
+    return hmac.digest(key, b"hotspot", "sha256")[:8].hex()
+
+
 def seen(last_seen, now):
     return last_seen is not None and now - last_seen <= SEEN_WITHIN_US
 
@@ -156,8 +163,9 @@ def state(row, refused_at, now):
     return "refused" if seen(refused_at, now) else "not seen"
 
 
-def listing(db, polls, refusals, now):
-    """Every stand the Manager knows, with what it plays where and what it last reported.
+def listing(db, polls, refusals, now, stand_key):
+    """Every stand the Manager knows, with what it plays where and what it last reported,
+    and its setup hotspot; `stand_key` gives a stand's key from its MAC.
 
     `polls` holds each stand's latest poll and `refusals` when its latest
     poll was refused, by MAC. Problem stands (not seen, refused,
@@ -207,6 +215,10 @@ def listing(db, polls, refusals, now):
                 "state": stand_state,
                 "firmware": row["firmware"],
                 "build": row["build"],
+                "hotspot": {
+                    "ssid": network_name(row["mac"]),
+                    "password": hotspot_password(stand_key(row["mac"])),
+                },
             }
             | {key: poll.get(key) for key in REPORTED}
         )

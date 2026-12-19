@@ -2,7 +2,7 @@
  * FreeRTOS tasks. The stand's decisions live in the stand logic core
  * (stand.h); this file only forwards events into it and sends its frames to
  * the strip, and polls the Manager over HTTPS. Nothing listens for inbound
- * traffic. */
+ * traffic, except the setup page while the BOOT hotspot runs. */
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -228,10 +228,16 @@ static bool venue_settings(void) {
 }
 static void network_task(void *arg) {
   bool scanning = false, venue = venue_settings();
+  StandButton boot_button = {0};
   for (;;) {
     int64_t t = now_us();
     if (pending_firmware && t > TRIAL_US)
       esp_ota_mark_app_invalid_rollback_and_reboot();
+    /* The BOOT gesture reboots into the setup hotspot, except while a
+     * firmware image is on trial: rebooting it would roll it back. */
+    if (stand_button(&boot_button, gpio_get_level(GPIO_NUM_9) == 0, t) &&
+        !pending_firmware)
+      wifi_setup_request(store);
     if (dropped) {
       dropped = false;
       join_at = t + REJOIN_US;
@@ -530,7 +536,27 @@ void app_main(void) {
   stand_boot_identity(&stand, provisioned, has_key, number, now_us());
   char device_name[32];
   wifi_device_name(mac, device_name);
-  wifi_setup_requested(store); /* clears a request left by older firmware */
+  /* Without a key, nobody could know the hotspot's password. */
+  bool setup = wifi_setup_requested(store) && has_key;
+  rmt_tx_channel_config_t tx = {.gpio_num = 3,
+                                .clk_src = RMT_CLK_SRC_DEFAULT,
+                                .resolution_hz = 20000000,
+                                .mem_block_symbols = 48,
+                                .trans_queue_depth = 1};
+  ESP_ERROR_CHECK(rmt_new_tx_channel(&tx, &channel));
+  rmt_bytes_encoder_config_t bytes = {
+      .bit0 = {.level0 = 1, .duration0 = 6, .duration1 = 19},
+      .bit1 = {.level0 = 1, .duration0 = 12, .duration1 = 13},
+      .flags.msb_first = 1};
+  ESP_ERROR_CHECK(rmt_new_bytes_encoder(&bytes, &encoder));
+  ESP_ERROR_CHECK(rmt_enable(channel));
+  if (setup) {
+    /* The show stops and the strip holds the stand number until the
+     * hotspot reboots the stand. */
+    stand_hotspot(&stand);
+    xTaskCreate(render, "show", 6144, NULL, 5, NULL);
+    wifi_setup_run(store, key, device_name);
+  }
   station = esp_netif_create_default_wifi_sta();
   ESP_ERROR_CHECK(esp_netif_set_hostname(station, device_name));
   gpio_config_t boot_button = {.pin_bit_mask = 1ULL << GPIO_NUM_9,
@@ -545,18 +571,6 @@ void app_main(void) {
   ESP_ERROR_CHECK(esp_wifi_start());
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
   stand_wifi_init(&wifi, network.ssid[0] != 0, now_us());
-  rmt_tx_channel_config_t tx = {.gpio_num = 3,
-                                .clk_src = RMT_CLK_SRC_DEFAULT,
-                                .resolution_hz = 20000000,
-                                .mem_block_symbols = 48,
-                                .trans_queue_depth = 1};
-  ESP_ERROR_CHECK(rmt_new_tx_channel(&tx, &channel));
-  rmt_bytes_encoder_config_t bytes = {
-      .bit0 = {.level0 = 1, .duration0 = 6, .duration1 = 19},
-      .bit1 = {.level0 = 1, .duration0 = 12, .duration1 = 13},
-      .flags.msb_first = 1};
-  ESP_ERROR_CHECK(rmt_new_bytes_encoder(&bytes, &encoder));
-  ESP_ERROR_CHECK(rmt_enable(channel));
   if (released.n)
     play_stored();
   /* The rollback check (TRIAL_US). Nothing installs an image on trial in

@@ -49,6 +49,19 @@ class StandList(OperatorTest):
         self.assertEqual(stand["free_heap"], 81234)
         self.assertEqual(stand["clock"], {"offset": 1200, "ppm": 3.5, "rtt": 40000})
 
+    def test_each_stand_lists_its_setup_hotspot_and_password(self):
+        self.client.post(
+            "/api/provision", json={"mac": "a0b1c2d3e4f5"}, headers=OPERATOR
+        )
+
+        (stand,) = self.listed()
+        # The password is the first 8 bytes of HMAC-SHA256(stand key,
+        # "hotspot") in hex, as the firmware derives it (node.c).
+        self.assertEqual(
+            stand["hotspot"],
+            {"ssid": "Phosphor-Scarlet-Comet-D3E4F5", "password": "7de60137cd057a8d"},
+        )
+
     def test_a_stand_silent_for_30_s_stays_listed_as_not_seen(self):
         self.polled(3)
         self.now += 30 * SECOND

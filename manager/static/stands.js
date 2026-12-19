@@ -112,6 +112,9 @@ function card(stand, now) {
     ["Name", stand.name],
     ["MAC", macText(stand.mac)],
     ["Boot ID", stand.boot_id ?? "–"],
+    // Hold BOOT about 4 s and release to open it.
+    ["Setup hotspot", stand.hotspot.ssid],
+    ["Hotspot password", stand.hotspot.password],
   ]) {
     more.append(el("dt", { textContent: name }), el("dd", { textContent: value }));
   }
