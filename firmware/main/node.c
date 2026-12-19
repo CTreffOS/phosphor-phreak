@@ -131,21 +131,35 @@ static void brightness(uint64_t v, uint8_t b) {
 }
 static bool playing(void) {
   StandPollFields f;
-  stand_poll_fields(&stand, &f);
+  stand_poll_fields(&stand, now_us(), &f);
   return f.playing && !trial;
 }
+static TaskHandle_t render_task;
+static void frame_due(void *arg) { xTaskNotifyGive(render_task); }
+/* Each frame is rendered ahead for its slot on the shared clock's grid and
+ * sent when the slot comes, timed in µs by esp_timer rather than by the
+ * 10 ms tick, so every stand shows it at the same moment. */
 static void render(void *arg) {
   static uint8_t pixels[STAND_PIXELS * 4];
+  esp_timer_handle_t timer;
+  render_task = xTaskGetCurrentTaskHandle();
+  const esp_timer_create_args_t args = {.callback = frame_due, .name = "frame"};
+  ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
   for (;;) {
     xSemaphoreTake(mutex, portMAX_DELAY);
     if (trial && now_ms() >= trial_until)
       resume();
-    stand_frame(&stand, now_us(), pixels);
+    int64_t at = stand_next_frame(&stand, now_us());
+    stand_frame(&stand, at, pixels);
     xSemaphoreGive(mutex);
+    int64_t wait = at - now_us();
+    ulTaskNotifyTake(pdTRUE, 0); /* drop a late one from a timed-out wait */
+    if (wait > 0 && esp_timer_start_once(timer, wait) == ESP_OK &&
+        !ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)))
+      esp_timer_stop(timer);
     rmt_transmit_config_t cfg = {0};
     if (rmt_transmit(channel, encoder, pixels, sizeof(pixels), &cfg) == ESP_OK)
       rmt_tx_wait_all_done(channel, 20);
-    vTaskDelay(pdMS_TO_TICKS(25));
   }
 }
 static void wifi_event(void *a, esp_event_base_t base, int32_t id, void *d) {

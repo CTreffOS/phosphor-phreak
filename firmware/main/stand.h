@@ -12,10 +12,27 @@
 
 enum {
   STAND_PIXELS = 12,
+  STAND_FRAME_US = 25000,
+  STAND_CLOCK_WINDOW = 8,
+  /* 10 min of polls every 5 s, and a margin. */
+  STAND_FIT_SAMPLES = 128,
   STAND_MAX_PLACES = 255,
   STAND_MAX_CUES = 32,
   STAND_MAX_SHOW = 14 + 8 * STAND_MAX_PLACES + 13 * STAND_MAX_CUES,
 };
+
+/* One poll exchange: Manager − local time at the local midpoint `mid`. */
+typedef struct {
+  int64_t mid, offset, rtt;
+} StandSample;
+
+/* The clock a stand plays by, from local time `local` on: Manager time
+ * `manager` there, running `drift_ppb` off the local timer, plus a slew of
+ * `slew_ppb` until local time `slew_until`. */
+typedef struct {
+  int64_t local, manager, slew_until;
+  int32_t drift_ppb, slew_ppb;
+} StandClock;
 
 typedef struct {
   uint8_t mac[6];
@@ -25,8 +42,21 @@ typedef struct {
   uint32_t length_ms;
   int64_t start_time;
   int64_t faded_in_at, identify_until; /* local µs */
-  /* Manager time = local time + offset. */
-  int64_t offset, rtt;
+  /* The last usable samples, oldest overwritten first. */
+  StandSample window[STAND_CLOCK_WINDOW];
+  uint8_t window_count, window_next;
+  /* Samples for the frequency fit: those within 2x the window's minimum. */
+  StandSample fit[STAND_FIT_SAMPLES];
+  uint8_t fit_count, fit_next;
+  /* How fast the offset changes, in ns per ms of local time (ppb). */
+  int32_t drift_ppb;
+  /* The window's best sample. */
+  StandSample best;
+  /* The clock played by: `before` until local time `switch_at`, then `after`.
+   * A step fades out before `switch_at` and in after it if `seek_fade`. */
+  StandClock before, after;
+  int64_t switch_at;
+  bool seek_fade;
   uint8_t level; /* percent */
 } Stand;
 
@@ -34,6 +64,7 @@ typedef struct {
 typedef struct {
   uint64_t playing; /* revision on the strip; 0 while no release plays here */
   int64_t clock_offset, clock_rtt;
+  int32_t clock_ppb; /* how fast the stand's timer runs against the Manager's */
 } StandPollFields;
 
 size_t stand_size(void);
@@ -48,11 +79,17 @@ bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
 void stand_stop(Stand *s);
 
 /* One poll's four timestamps: t1 sent and t4 received (local), t2 received and
- * t3 sent (Manager). */
-void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3, int64_t t4);
+ * t3 sent (Manager). `new_connection` is set for the first poll over a new
+ * connection, whose handshake makes its round trip meaningless. */
+void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3, int64_t t4,
+                       bool new_connection);
 
 /* Manager time for local time `local`, as the stand currently estimates it. */
 int64_t stand_manager_time(const Stand *s, int64_t local);
+
+/* The local time of the next frame after `local`: frames fall every
+ * STAND_FRAME_US of Manager time, so every stand shows them together. */
+int64_t stand_next_frame(const Stand *s, int64_t local);
 
 void stand_identify(Stand *s, int64_t local);
 void stand_set_level(Stand *s, uint8_t percent);
@@ -60,4 +97,5 @@ void stand_set_level(Stand *s, uint8_t percent);
 /* The strip at local time `local`: 12 pixels of G, R, B, W. */
 void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]);
 
-void stand_poll_fields(const Stand *s, StandPollFields *out);
+/* The poll fields at local time `local`. */
+void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out);
