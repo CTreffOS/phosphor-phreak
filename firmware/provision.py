@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 from pathlib import Path
@@ -23,7 +24,11 @@ from pathlib import Path
 DEFAULT_MANAGER = "https://manager.phosphor-phreak.de"
 DEFAULT_BUILD = Path(__file__).resolve().parent / "build"
 # The basicauth user in front of the Manager; the password is the operator's.
-USER = "operator"
+MANAGER_USER = "operator"
+# Plain HTTP only to a Manager on this computer, for testing.
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+# The stand shows its number in at most 6 bits.
+MAX_STAND_NUMBER = 63
 
 IDENTITY_OFFSET = 0x11000
 IDENTITY_SIZE = 0x1000
@@ -90,7 +95,7 @@ class Build:
             if offset < IDENTITY_OFFSET + IDENTITY_SIZE and end > IDENTITY_OFFSET:
                 raise SystemExit(f"{file.name} would overwrite the identity record.")
 
-    def connection(self, port):
+    def connection_args(self, port):
         args = ["--chip", self.chip]
         if port:
             args += ["--port", port]
@@ -99,7 +104,7 @@ class Build:
     def write_flash(self, port, identity_file):
         files = self.files | {IDENTITY_OFFSET: identity_file}
         return (
-            self.connection(port)
+            self.connection_args(port)
             + ["--after", self.after]
             + ([] if self.stub else ["--no-stub"])
             + ["write-flash", *self.write_flash_args]
@@ -108,7 +113,7 @@ class Build:
 
 
 def read_mac(esptool, build, port):
-    output = esptool(build.connection(port) + ["--after", "no-reset", "read-mac"])
+    output = esptool(build.connection_args(port) + ["--after", "no-reset", "read-mac"])
     for label in ("BASE MAC:", "MAC:"):
         for line in output.splitlines():
             if line.startswith(label):
@@ -118,6 +123,24 @@ def read_mac(esptool, build, port):
     raise SystemExit("esptool didn't report the stand's MAC.")
 
 
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Never carry the password to another address."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+def checked_answer(answer):
+    """The stand number and key from the Manager's answer, or None if it's not one."""
+    try:
+        number, key = answer["number"], bytes.fromhex(answer["key"])
+    except (TypeError, KeyError, ValueError):
+        return None
+    if type(number) is not int or not 1 <= number <= MAX_STAND_NUMBER or len(key) != 32:
+        return None
+    return number, key
+
+
 def register(manager, password, mac, number, replace):
     """Ask the Manager for the stand's number and key; stop if it can't answer."""
     body = {"mac": mac}
@@ -125,7 +148,7 @@ def register(manager, password, mac, number, replace):
         body["number"] = number
     if replace:
         body["replace"] = True
-    credentials = base64.b64encode(f"{USER}:{password}".encode()).decode()
+    credentials = base64.b64encode(f"{MANAGER_USER}:{password}".encode()).decode()
     request = urllib.request.Request(
         manager.rstrip("/") + "/api/provision",
         data=json.dumps(body).encode(),
@@ -137,8 +160,8 @@ def register(manager, password, mac, number, replace):
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            answer = json.load(response)
+        with urllib.request.build_opener(NoRedirects).open(request, timeout=20) as response:
+            body = response.read()
     except urllib.error.HTTPError as e:
         with e:
             if e.code == 401:
@@ -149,13 +172,16 @@ def register(manager, password, mac, number, replace):
                 reason = ""
         hint = " Add --replace to move the number to this stand." if e.code == 409 and number else ""
         raise SystemExit(f"The Manager refused (HTTP {e.code}): {reason}{hint} Nothing was flashed.")
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except (urllib.error.URLError, OSError) as e:
         reason = getattr(e, "reason", e)
         raise SystemExit(f"Can't reach the Manager at {manager}: {reason}. Nothing was flashed.")
-    key = bytes.fromhex(answer["key"])
-    if len(key) != 32 or not 1 <= answer["number"] <= 63:
+    try:
+        registered = checked_answer(json.loads(body))
+    except (ValueError, RecursionError):
+        registered = None
+    if registered is None:
         raise SystemExit("The Manager's answer doesn't look right. Nothing was flashed.")
-    return answer["number"], key
+    return registered
 
 
 def provision_one(args, password, esptool):
@@ -177,8 +203,8 @@ def main(argv=None, *, esptool=run_esptool, ask=getpass.getpass, wait=input, env
     )
     parser.add_argument("--manager", default=DEFAULT_MANAGER, help="Manager URL")
     parser.add_argument("--port", help="serial port (esptool finds it if left out)")
-    parser.add_argument("--number", type=int, choices=range(1, 64), metavar="N",
-                        help="give the stand this stand number (1-63)")
+    parser.add_argument("--number", type=int, choices=range(1, MAX_STAND_NUMBER + 1),
+                        metavar="N", help=f"give the stand stand number N (1-{MAX_STAND_NUMBER})")
     parser.add_argument("--replace", action="store_true",
                         help="with --number: take the number from the stand that holds it")
     parser.add_argument("--loop", action="store_true",
@@ -190,16 +216,25 @@ def main(argv=None, *, esptool=run_esptool, ask=getpass.getpass, wait=input, env
         parser.error("--replace needs --number.")
     if args.loop and args.number is not None:
         parser.error("--number gives one stand its number; it can't be used with --loop.")
+    url = urllib.parse.urlsplit(args.manager)
+    if url.scheme != "https" and not (url.scheme == "http" and url.hostname in LOCAL_HOSTS):
+        parser.error("--manager must be an https:// URL (http:// only on this computer).")
     # Kept in memory only, never written anywhere.
     password = environ.get("MANAGER_PASSWORD") or ask("Manager password: ")
-    provision_one(args, password, esptool)
-    while args.loop:
+    while True:
+        try:
+            provision_one(args, password, esptool)
+        except SystemExit as failure:
+            if not args.loop:
+                raise
+            print(failure)
+        if not args.loop:
+            return
         try:
             wait("Plug in the next stand and press Enter (Ctrl+C to stop). ")
         except (KeyboardInterrupt, EOFError):
             print()
             return
-        provision_one(args, password, esptool)
 
 
 if __name__ == "__main__":

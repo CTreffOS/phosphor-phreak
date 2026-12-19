@@ -48,13 +48,13 @@ Diese Annahmen am ersten Board prüfen.
    Show, Testnetz und Helligkeit bleibt erhalten. Ist der Manager nicht
    erreichbar, wird nichts geflasht.
 3. Das Skript meldet „Stand N: check the strip, put the sticker on“. Den
-   Aufkleber mit der Nummer anbringen.
+   Aufkleber mit der Standnummer anbringen.
 
 Optionen: `--loop` für mehrere Stände nacheinander (Passwort nur einmal),
-`--number N` für eine bestimmte Nummer, `--replace` zusammen mit `--number`,
-um die Nummer von einem anderen Board zu übernehmen, `--port` und
-`--manager` (Standard `https://manager.phosphor-phreak.de`). Ein bekannter
-Stand behält seine Nummer.
+`--number N` für eine bestimmte Standnummer, `--replace` zusammen mit
+`--number`, um die Standnummer von einem anderen Stand zu übernehmen,
+`--port` und `--manager` (Standard `https://manager.phosphor-phreak.de`).
+Ein bekannter Stand behält seine Standnummer.
 
 ### WLAN ohne erneuten USB-Flash wechseln
 
@@ -64,9 +64,10 @@ Einrichtung auch automatisch, wenn er beim Start innerhalb von 45 Sekunden
 keine IP erhält. Im Einrichtungsmodus pausiert die Show.
 
 Firmware, die mit `firmware/provision.py` eingerichtet wurde, hat keinen
-Flottenschlüssel mehr; ihr Einrichtungs-Hotspot ist bis zum neuen
-BOOT-Hotspot für das Testnetz nicht nutzbar. Für ältere Firmware gilt: Ab 0.3.1 verwenden Hotspot und DHCP-Hostname
-denselben Namen. Firmware 0.3.2 kombiniert 64 Farbnamen mit 64 Lichtmotiven,
+Flottenschlüssel mehr und öffnet den Einrichtungs-Hotspot bis zum neuen
+BOOT-Hotspot für das Testnetz nicht; ein bereits gespeichertes WLAN bleibt
+erhalten. Für ältere Firmware gilt: Ab 0.3.1 verwenden Hotspot und
+DHCP-Hostname denselben Namen. Firmware 0.3.2 kombiniert 64 Farbnamen mit 64 Lichtmotiven,
 z. B. `Phosphor-Berry-Bolt-2D9588`. Beim Update von 0.3.1 können sich
 die Wörter ändern; MAC, Zuordnung und Hotspot-Passwort bleiben gleich. Die beiden Wörter
 entsprechen dem Gerätenamen im Editor. Mit dem angezeigten Hotspot verbinden,

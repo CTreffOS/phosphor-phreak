@@ -45,7 +45,8 @@ class FakeManager(http.server.ThreadingHTTPServer):
 
     def __init__(self):
         self.requests = []
-        self.answer: tuple[int, dict] = (200, {"number": 7, "key": KEY.hex()})
+        self.answer: tuple[int, object] = (200, {"number": 7, "key": KEY.hex()})
+        self.location = None
         manager = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -55,10 +56,18 @@ class FakeManager(http.server.ThreadingHTTPServer):
                 status, answer = manager.answer
                 data = json.dumps(answer).encode()
                 self.send_response(status)
+                if manager.location:
+                    self.send_header("Location", manager.location)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+
+            def do_GET(self):
+                manager.requests.append((self.path, dict(self.headers), None))
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
             def log_message(self, format, *args):
                 pass
@@ -81,7 +90,8 @@ class FakeEsptool:
     def __call__(self, args):
         self.runs.append(list(args))
         if "read-mac" in args:
-            return f"Chip type: ESP32-C3\nMAC:                {self.macs.pop(0)}\nHard resetting...\n"
+            mac = self.macs.pop(0) if len(self.macs) > 1 else self.macs[0]
+            return f"Chip type: ESP32-C3\nMAC:                {mac}\nHard resetting...\n"
         if "write-flash" in args:
             tail = args[args.index("write-flash") + 1 :]
             pairs = [a for a in tail if not a.startswith("--")]
@@ -226,6 +236,36 @@ class ManagerTrouble(ProvisionTest):
         )
         self.assertEqual(self.flashed()[0x11000][5], 5)
 
+    def test_an_answer_that_isnt_a_stand_number_and_key_flashes_nothing(self):
+        for answer in ([], {"number": 7}, {"number": 7, "key": "zz"}, {"number": 64, "key": KEY.hex()}):
+            with self.subTest(answer=answer):
+                self.manager.answer = (200, answer)
+
+                code, out = self.run_script()
+
+                self.assertIn("doesn't look right", str(code))
+        self.assertFalse(self.esptool.written)
+
+    def test_the_password_is_only_sent_over_https(self):
+        code, out = self.run_script(manager="http://manager.example.org")
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.esptool.runs, [])
+
+    def test_a_redirect_is_not_followed(self):
+        target = FakeManager()
+        threading.Thread(target=target.serve_forever, daemon=True).start()
+        self.addCleanup(target.server_close)
+        self.addCleanup(target.shutdown)
+        self.manager.answer = (302, {})
+        self.manager.location = target.url + "/api/provision"
+
+        code, out = self.run_script()
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(target.requests, [])
+        self.assertFalse(self.esptool.written)
+
     def test_a_wrong_password_flashes_nothing(self):
         self.manager.answer = (401, {})
 
@@ -253,6 +293,27 @@ class Password(ProvisionTest):
         self.assertEqual(
             [r[2]["mac"] for r in self.manager.requests], ["a0b1c2d3e4f5", "a0b1c2d3e4f6"]
         )
+
+    def test_loop_goes_on_with_the_next_stand_after_a_failure(self):
+        self.esptool.macs = ["a0:b1:c2:d3:e4:f5", "a0:b1:c2:d3:e4:f6"]
+        self.next_stands = 1
+        self.manager.answer = (502, {})
+        answers = iter([(502, {}), (200, {"number": 8, "key": KEY.hex()})])
+        real_wait = self.wait
+
+        def wait(prompt):
+            real_wait(prompt)
+            self.manager.answer = next(answers)
+
+        self.wait = wait
+        self.manager.answer = next(answers)
+
+        code, out = self.run_script("--loop")
+
+        self.assertEqual(code, 0)
+        self.assertIn("HTTP 502", out)
+        self.assertEqual(len(self.esptool.written), 1)
+        self.assertIn("Stand 8: check the strip", out)
 
     def test_loop_with_a_number_is_refused(self):
         code, out = self.run_script("--loop", "--number", "5")

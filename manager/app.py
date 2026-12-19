@@ -178,7 +178,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         ):
             return JSONResponse(
                 {"error": "Send a MAC (12 lowercase hex digits), and optionally"
-                 f" a number from 1 to {stands.MAX_STAND_NUMBER} and replace."},
+                 f" a stand number from 1 to {stands.MAX_STAND_NUMBER} and replace."},
                 status_code=400,
             )
         try:

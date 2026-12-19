@@ -52,13 +52,17 @@ def stand_number(db, mac, reported):
         ).fetchone()
     )
     number = reported if adoptable else lowest_free_number(db)
+    assign(db, mac, number, renumbered=not adoptable)
+    return number
+
+
+def assign(db, mac, number, renumbered):
     db.execute(
         "INSERT INTO stands (mac, number, renumbered) VALUES (?, ?, ?)"
         " ON CONFLICT (mac) DO UPDATE"
         " SET number = excluded.number, renumbered = excluded.renumbered",
-        (mac, number, int(not adoptable)),
+        (mac, number, int(renumbered)),
     )
-    return number
 
 
 def save_status(db, mac, body, seen):
@@ -113,9 +117,5 @@ def provision(db, mac, number=None, replace=False):
                     "Use replace to give its number to this one."
                 )
             db.execute("UPDATE stands SET number = NULL WHERE mac = ?", (holder["mac"],))
-    db.execute(
-        "INSERT INTO stands (mac, number, renumbered) VALUES (?, ?, 0)"
-        " ON CONFLICT (mac) DO UPDATE SET number = excluded.number, renumbered = 0",
-        (mac, number),
-    )
+    assign(db, mac, number, renumbered=False)
     return number

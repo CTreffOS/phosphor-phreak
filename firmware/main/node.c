@@ -43,11 +43,12 @@ static atomic_bool online, scanning, connecting;
 static atomic_bool pending_firmware;
 static char token[33], boot_id[17], build_id[65], live_hash[65] = "-";
 static nvs_handle_t store;
-/* Until ticket 14: no built-in network, only one stored through the setup page. */
+/* Until ticket 14: no built-in network; a network stored by older firmware
+ * in NVS keeps working. */
 static network_settings_t network;
-/* The fleet key left the firmware. Until tickets 14 and 16 remove the HTTP
- * endpoints and the old setup hotspot, they are keyed with a random value
- * per boot, so nothing can authenticate to them. */
+/* The fleet key left the firmware. Until ticket 14 removes the HTTP endpoints
+ * and the UDP status, they are keyed with a random value per boot, so nothing
+ * can authenticate to them. */
 static uint8_t key[32];
 static SemaphoreHandle_t mutex;
 static rmt_channel_handle_t channel;
@@ -179,24 +180,14 @@ static void announce(void *arg) {
                            .sin_port = htons(PORT),
                            .sin_addr.s_addr = INADDR_BROADCAST};
   int64_t scan = 0;
-  unsigned held=0;
-  bool joined=false;
   for (;;) {
     if (pending_firmware && now_ms() > 120000)
       esp_ota_mark_app_invalid_rollback_and_reboot();
-    bool pressed=gpio_get_level(GPIO_NUM_9)==0;
-    bool setup_gesture=!pressed && held>=4;
-    held=pressed ? held+1 : 0;
-    if (online) {
-      joined=true;
+    if (online)
       wifi_setup_confirm(store,&network);
-    }
-    xSemaphoreTake(mutex,portMAX_DELAY);
-    bool unassigned=!released.n && !trial;
-    xSemaphoreGive(mutex);
-    if (!pending_firmware && !pressed && (setup_gesture || (!joined && now_ms()>45000 &&
-        (wifi_setup_testing() || unassigned))))
-      wifi_setup_request(store);
+    /* Until ticket 16 brings the BOOT hotspot for the test network, neither the
+     * BOOT gesture nor a missing network opens the old setup hotspot: its
+     * password came from the fleet key, so nobody could join it. */
     if (network.ssid[0] && !online && !connecting && !scanning && now_ms() > scan) {
       wifi_scan_config_t cfg = {.ssid = (uint8_t *)network.ssid, .channel = network.channel};
       scanning = esp_wifi_scan_start(&cfg, false) == ESP_OK;
@@ -362,7 +353,7 @@ void app_main(void) {
   stand_set_level(&stand, level);
   char device_name[32];
   wifi_device_name(mac,device_name);
-  if (wifi_setup_requested(store)) wifi_setup_run(store,&network,mac,key,device_name);
+  wifi_setup_requested(store); /* clears a request left by older firmware; see above */
   esp_netif_t *station = esp_netif_create_default_wifi_sta();
   ESP_ERROR_CHECK(esp_netif_set_hostname(station,device_name));
   gpio_config_t boot_button={.pin_bit_mask=1ULL<<GPIO_NUM_9,.mode=GPIO_MODE_INPUT,
