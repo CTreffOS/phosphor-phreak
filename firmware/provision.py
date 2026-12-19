@@ -42,7 +42,8 @@ def identity_record(number, key, wifi=None):
     record = struct.pack("<4sBB32s", b"PPID", IDENTITY_VERSION, number, key)
     record += struct.pack("<I", zlib.crc32(record))
     if wifi:
-        profile = struct.pack("<4s33s64s7x", b"PPW1", *wifi)
+        # Distinguish an intentional reflash of the same network from a reboot.
+        profile = struct.pack("<4s33s64s7s", b"PPW1", *wifi, os.urandom(7))
         record = record.ljust(64, b"\xff") + profile + struct.pack("<I", zlib.crc32(profile))
     return record + b"\xff" * (IDENTITY_SIZE - len(record))
 

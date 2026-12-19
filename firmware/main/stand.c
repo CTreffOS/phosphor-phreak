@@ -683,14 +683,20 @@ static bool valid_crc(const uint8_t *record, size_t size) {
          (p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24);
 }
 
-bool stand_usb_wifi(const uint8_t *record, size_t n, char ssid[33], char password[64]) {
+bool stand_usb_wifi(const uint8_t *record, size_t n, uint8_t tag[STAND_USB_WIFI_TAG],
+                    char ssid[33], char password[64]) {
+  enum { SSID_SIZE = 33, PASSWORD_SIZE = 64 };
   if (n < STAND_USB_WIFI_OFFSET + STAND_USB_WIFI_SIZE) return false;
   const uint8_t *p = record + STAND_USB_WIFI_OFFSET;
+  const uint8_t *name = p + 4, *secret = name + SSID_SIZE;
+  const uint8_t *incoming = secret + PASSWORD_SIZE;
   if (memcmp(p, "PPW1", 4) || !valid_crc(p, STAND_USB_WIFI_SIZE) ||
-      !p[4] || p[4 + 32] || memchr(p + 37, 0, 8) || p[37 + 63])
+      !name[0] || name[SSID_SIZE - 1] || memchr(secret, 0, 8) || secret[PASSWORD_SIZE - 1] ||
+      !memcmp(tag, incoming, STAND_USB_WIFI_TAG))
     return false;
-  memcpy(ssid, p + 4, 33);
-  memcpy(password, p + 37, 64);
+  memcpy(tag, incoming, STAND_USB_WIFI_TAG);
+  memcpy(ssid, name, SSID_SIZE);
+  memcpy(password, secret, PASSWORD_SIZE);
   return true;
 }
 

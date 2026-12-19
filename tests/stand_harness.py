@@ -195,12 +195,15 @@ def identity(record):
     return number.value, key.raw
 
 
-def usb_wifi(record):
+def usb_wifi(record, saved=None):
     decode = library().stand_usb_wifi
-    decode.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_char_p]
+    decode.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_char_p, c.c_char_p]
     decode.restype = c.c_bool
+    tag = c.create_string_buffer((saved or {}).get("tag", bytes(7)), 7)
     ssid, password = c.create_string_buffer(33), c.create_string_buffer(64)
-    if decode(record, len(record), ssid, password):
+    if decode(record, len(record), tag, ssid, password):
+        if saved is not None:
+            saved["tag"] = tag.raw
         return ssid.value, password.value
 
 

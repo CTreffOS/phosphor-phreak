@@ -102,6 +102,23 @@ class NetworkState(unittest.TestCase):
 
 
 class IdentityRecord(unittest.TestCase):
+    def test_failed_usb_clear_does_not_override_a_later_hotspot_change(self):
+        wifi = (b"Travel", b"password")
+        record = identity_record(7, KEY, wifi)
+        saved = {}
+
+        def boot(image):
+            profile = usb_wifi(image, saved)
+            if profile:
+                saved["wifi"] = profile
+            return saved["wifi"]
+
+        self.assertEqual(boot(record), wifi)
+        saved["wifi"] = (b"Home", b"new password")
+        # Flash still contains the original USB record after a failed clear.
+        self.assertEqual(boot(record), (b"Home", b"new password"))
+        self.assertEqual(boot(identity_record(7, KEY, wifi)), wifi)
+
     def test_optional_usb_network_has_its_own_integrity_check(self):
         wifi = ("é".encode() * 16, b"x" * 63)
         record = identity_record(7, KEY, wifi)

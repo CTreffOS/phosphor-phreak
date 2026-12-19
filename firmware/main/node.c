@@ -504,24 +504,33 @@ static void poll_task(void *arg) {
   }
 }
 
-/* The identity record: the provisioned stand number and the stand's key, or
- * false if the partition is missing or holds no valid record. */
-static bool read_identity(uint16_t *number) {
+/* Import the identity and optional test network after wifi_setup_load has
+ * consumed any older hotspot trial. */
+static bool load_provisioning(uint16_t *number) {
   uint8_t rec[STAND_USB_WIFI_OFFSET + STAND_USB_WIFI_SIZE];
   const esp_partition_t *part = esp_partition_find_first(
       ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "identity");
   if (!part || esp_partition_read(part, 0, rec, sizeof(rec)) != ESP_OK ||
       !stand_identity(rec, sizeof(rec), number, key)) return false;
 
-  /* wifi_setup_load has consumed any older hotspot trial. Only clear the
-   * USB profile after commit, so a power cut before then retries the import. */
+  uint8_t tag[STAND_USB_WIFI_TAG] = {0};
+  size_t size = sizeof(tag);
+  esp_err_t err = nvs_get_blob(store, "wifi_usb", tag, &size);
+  if (err != ESP_ERR_NVS_NOT_FOUND && (err != ESP_OK || size != sizeof(tag))) {
+    ESP_LOGE("network", "reading USB import marker failed");
+    return true;
+  }
   network_settings_t usb = {0};
-  if (stand_usb_wifi(rec, sizeof(rec), usb.ssid, usb.password)) {
+  if (stand_usb_wifi(rec, sizeof(rec), tag, usb.ssid, usb.password)) {
     if (wifi_setup_save(store, &usb)) {
       network = usb;
-      memset(rec, 0, STAND_USB_WIFI_SIZE);
-      if (esp_partition_write(part, STAND_USB_WIFI_OFFSET, rec, STAND_USB_WIFI_SIZE) != ESP_OK)
+      const uint8_t zeros[STAND_USB_WIFI_SIZE] = {0};
+      if (esp_partition_write(part, STAND_USB_WIFI_OFFSET, zeros, sizeof(zeros)) != ESP_OK) {
         ESP_LOGE("network", "clearing USB test network failed");
+        if (nvs_set_blob(store, "wifi_usb", tag, sizeof(tag)) != ESP_OK ||
+            nvs_commit(store) != ESP_OK)
+          ESP_LOGE("network", "saving USB import marker failed");
+      }
     } else {
       ESP_LOGE("network", "saving USB test network failed");
     }
@@ -549,7 +558,7 @@ void app_main(void) {
   /* A stand number the Manager sent wins over the identity record's. Without
    * a valid record the stand has no key, so the offline animation shows red. */
   uint16_t provisioned = 0, number = 0;
-  has_key = read_identity(&provisioned);
+  has_key = load_provisioning(&provisioned);
   nvs_get_u16(store, "number", &number);
   stand_boot_identity(&stand, provisioned, has_key, number, now_us());
   char device_name[32];
