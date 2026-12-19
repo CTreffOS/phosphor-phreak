@@ -139,6 +139,16 @@
       </form>
       <p id="firmware-result" role="status"></p>
       <ul id="firmware-images"></ul>
+      <h3>Download to one playing stand</h3>
+      <p>Playback continues. This downloads and verifies only; it does not switch firmware.</p>
+      <form id="firmware-download">
+        <label>Image <select id="download-image" required></select></label>
+        <label>Stand <select id="download-stand" required></select></label>
+        <button class="primary" id="download-start" disabled>Start download</button>
+        <button type="button" id="download-cancel" hidden>Withdraw download</button>
+      </form>
+      <p id="download-status" role="status"></p>
+      <ul id="download-exclusions"></ul>
     </details>
     <label for="fleet-brightness">Fleet brightness</label>
     <output id="fleet-level" for="fleet-brightness"></output>

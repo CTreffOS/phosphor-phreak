@@ -4,6 +4,7 @@
  * the strip, and polls the Manager over HTTPS. Nothing listens for inbound
  * traffic, except the setup page while the BOOT hotspot runs. */
 #include <inttypes.h>
+#include <ctype.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -53,6 +54,7 @@ extern const uint8_t isrg_root_x1_end[] asm("_binary_isrg_root_x1_pem_end");
 /* The Manager, by host name only, its certificate checked against ISRG Root X1
  * and Root YR and the host name, so renewals need no firmware change. */
 #define MANAGER_POLL_URL "https://manager.phosphor-phreak.de/stand/v1/poll"
+#define MANAGER_RANGE_URL "https://manager.phosphor-phreak.de/stand/v1/firmware/range"
 extern const char manager_roots_start[] asm("_binary_manager_roots_pem_start");
 
 /* After a disconnect, wait this long before joining again; give one attempt
@@ -77,6 +79,7 @@ static uint8_t level = 25;
 static atomic_bool pending_firmware;
 /* Whether the identity record holds the stand's key. */
 static bool has_key;
+static char boot_id[17];
 /* Wi-Fi as the event handler last saw it. */
 static atomic_bool associated, has_ipv4, scan_done, dropped;
 /* When the network task joins next (local µs); only it uses this. */
@@ -88,6 +91,18 @@ static network_settings_t network;
 /* The stand's own key, from the identity record, for signing polls. */
 static uint8_t key[32];
 static SemaphoreHandle_t mutex;
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+static SemaphoreHandle_t download_mutex;
+static char running_hash[65];
+static bool running_verified;
+static atomic_bool download_available;
+static uint64_t download_revision;
+static char download_hash[65];
+static uint32_t range_counter;
+static bool download_verified, download_failed;
+static const char *download_error;
+static void firmware_offer(const cJSON *offer, const char *boot, int64_t local, bool visible);
+#endif
 static rmt_channel_handle_t channel;
 static rmt_encoder_handle_t encoder;
 static int64_t now_us(void) { return esp_timer_get_time(); }
@@ -442,7 +457,18 @@ static bool answered(int64_t t1, bool new_connection, const char *boot_id) {
   if (fresh)
     fresh = stand_release(&stand, delivered, n, start, now_us());
   device_test(cJSON_GetObjectItem(root, "device_test"), boot_id, t1);
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+  const cJSON *offer = cJSON_GetObjectItem(root, "firmware_download");
+  const cJSON *revision = cJSON_GetObjectItem(offer, "revision");
+  int64_t offer_time = now_us();
+  bool visible = cJSON_IsNumber(revision) && revision->valuedouble >= 1 &&
+                 revision->valuedouble <= 9007199254740991.0 &&
+                 stand_can_download(&stand, offer_time, (uint64_t)revision->valuedouble);
+#endif
   xSemaphoreGive(mutex);
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+  firmware_offer(offer, boot_id, offer_time, visible);
+#endif
   cJSON_Delete(root);
   if (fresh) {
     previous = released;
@@ -487,6 +513,21 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
   int64_t t1 = now_us();
   size_t n = stand_poll_body(&stand, t1, &status, body, sizeof(body));
   xSemaphoreGive(mutex);
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+  xSemaphoreTake(download_mutex, portMAX_DELAY);
+  if (n && n < sizeof(body)) {
+    int extra = snprintf(body + n - 1, sizeof(body) - n + 1,
+        ",\"updater\":1,\"firmware_sha256\":\"%s\",\"fallback\":%s,"
+        "\"download_id\":%" PRIu32 ",\"download_offset\":%" PRIu32 ","
+        "\"download_state\":\"%s\",\"download_error\":\"%s\"}", running_hash,
+        running_verified && download_available && !pending_firmware && esp_ota_get_next_update_partition(NULL) ? "true" : "false",
+        stand.download_seen, stand.download_offset,
+        download_verified ? "verified" : download_failed ? "failed" : "downloading",
+        download_error ? download_error : "");
+    n = extra > 0 && (size_t)extra < sizeof(body) - n + 1 ? n - 1 + extra : 0;
+  }
+  xSemaphoreGive(download_mutex);
+#endif
   uint8_t digest[32];
   mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, sizeof(key),
                   (const uint8_t *)body, n, digest);
@@ -514,10 +555,6 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
 
 /* Polls whenever the core says one is due, while the stand has a network. */
 static void poll_task(void *arg) {
-  /* A boot ID the Manager hasn't seen, so the counter can start over. */
-  char boot_id[17];
-  snprintf(boot_id, sizeof(boot_id), "%08" PRIx32 "%08" PRIx32, esp_random(),
-           esp_random());
   uint32_t counter = 0, jitter = esp_random();
   int64_t last = 0;
   StandNetwork polled_on = STAND_NETWORK_NONE;
@@ -586,26 +623,223 @@ static bool verify_signature(const uint8_t *image, size_t size) {
          esp_secure_boot_verify_sbv2_signature_block(sig, digest, NULL) == ESP_OK;
 }
 
-static bool verify_application(const esp_partition_t *part) {
+static bool hash_image(const uint8_t *image, size_t size, uint8_t digest[32]) {
+  return mbedtls_sha256(image, size, digest, 0) == 0;
+}
+
+static bool verify_application(const esp_partition_t *part, size_t expected, char hash[65],
+                               const char *target_hash) {
   if (!part) return false;
   esp_partition_pos_t pos = {.offset = part->address, .size = part->size};
   esp_image_metadata_t meta = {0};
   if (esp_image_get_metadata(&pos, &meta) != ESP_OK) return false;
   /* IDF metadata excludes sector padding and the RSA signature sector. */
   size_t size = ((meta.image_len + 4095) & ~4095U) + 4096;
+  if (size > part->size || (expected && expected != size)) return false;
   const void *image;
   esp_partition_mmap_handle_t handle;
   if (esp_partition_mmap(part, 0, size, ESP_PARTITION_MMAP_DATA, &image, &handle) != ESP_OK)
     return false;
-  bool valid = stand_verify_firmware(image, size, verify_signature);
+  uint8_t digest[32];
+  bool valid;
+  if (target_hash)
+    valid = stand_verify_download(image, size, target_hash, hash_image, verify_signature);
+  else {
+    valid = stand_verify_firmware(image, size, verify_signature) && hash_image(image, size, digest);
+    if (valid) hex32(digest, hash);
+  }
   esp_partition_munmap(handle);
   return valid;
+}
+
+static void firmware_offer(const cJSON *offer, const char *boot, int64_t local, bool visible) {
+  if (!cJSON_IsObject(offer)) return;
+  const cJSON *id = cJSON_GetObjectItem(offer, "id"),
+              *target = cJSON_GetObjectItem(offer, "boot_id"),
+              *sha = cJSON_GetObjectItem(offer, "sha256"),
+              *size = cJSON_GetObjectItem(offer, "size"),
+              *rev = cJSON_GetObjectItem(offer, "revision"),
+              *url = cJSON_GetObjectItem(offer, "url");
+  if (!cJSON_IsNumber(id) || id->valuedouble < 1 || id->valuedouble > UINT32_MAX ||
+      id->valuedouble != (uint32_t)id->valuedouble || !cJSON_IsString(target)) return;
+  uint32_t attempt = (uint32_t)id->valuedouble;
+  xSemaphoreTake(download_mutex, portMAX_DELAY);
+  if (!sha) {
+    stand_download_cancel(&stand, attempt);
+  } else if (attempt > stand.download_seen) {
+    bool valid = cJSON_IsString(sha) && strlen(sha->valuestring) == 64 &&
+                 cJSON_IsString(url) && !strcmp(url->valuestring, "/stand/v1/firmware/range") &&
+                 cJSON_IsNumber(size) && size->valuedouble >= 8192 &&
+                 size->valuedouble <= 0x1e0000 && size->valuedouble == (uint32_t)size->valuedouble &&
+                 cJSON_IsNumber(rev) && rev->valuedouble >= 1 && rev->valuedouble <= 9007199254740991.0 &&
+                 rev->valuedouble == (uint64_t)rev->valuedouble && running_verified && download_available && !pending_firmware;
+    if (valid)
+      for (int i = 0; i < 64; i++)
+        if (!isdigit((unsigned char)sha->valuestring[i]) &&
+            !(sha->valuestring[i] >= 'a' && sha->valuestring[i] <= 'f')) valid = false;
+    if (valid && visible &&
+        stand_download_offer(&stand, boot, target->valuestring, attempt, (uint32_t)size->valuedouble, local)) {
+      memcpy(download_hash, sha->valuestring, 65);
+      download_revision = (uint64_t)rev->valuedouble;
+      range_counter = 0;
+      download_verified = download_failed = false;
+      download_error = NULL;
+    } else {
+      stand_download_cancel(&stand, attempt);
+      download_verified = false;
+      download_failed = true;
+      download_error = "Offer refused";
+    }
+  }
+  xSemaphoreGive(download_mutex);
+}
+
+typedef struct { uint8_t bytes[4096]; size_t n; bool overflow; } RangeReply;
+static esp_err_t range_event(esp_http_client_event_t *event) {
+  RangeReply *r = event->user_data;
+  if (event->event_id == HTTP_EVENT_ON_DATA) {
+    if (event->data_len < 0 || r->n + event->data_len > sizeof(r->bytes)) r->overflow = true;
+    else { memcpy(r->bytes + r->n, event->data, event->data_len); r->n += event->data_len; }
+  }
+  return ESP_OK;
+}
+
+/* The show and poll tasks run independently; only successful sequential writes
+ * advance the volatile offset. No operation here changes boot selection. */
+static void download_task(void *arg) {
+  esp_ota_handle_t ota = 0;
+  const esp_partition_t *part = NULL;
+  uint32_t held = 0;
+  esp_http_client_handle_t http = NULL;
+  bool http_ipv4 = false;
+  static RangeReply reply_buffer;
+  RangeReply *r = &reply_buffer;
+  for (;;) {
+    xSemaphoreTake(download_mutex, portMAX_DELAY);
+    uint32_t checking = stand.download_seen;
+    uint64_t revision = download_revision;
+    bool checking_active = stand.downloading;
+    xSemaphoreGive(download_mutex);
+    if (checking_active) {
+      xSemaphoreTake(mutex, portMAX_DELAY);
+      bool visible = stand_can_download(&stand, now_us(), revision);
+      xSemaphoreGive(mutex);
+      if (!visible) {
+        xSemaphoreTake(download_mutex, portMAX_DELAY);
+        if (stand.download_seen == checking) {
+          stand_download_cancel(&stand, checking);
+          download_failed = true;
+          download_error = "Show is no longer visible";
+        }
+        xSemaphoreGive(download_mutex);
+      }
+    }
+    xSemaphoreTake(download_mutex, portMAX_DELAY);
+    int64_t now = now_us();
+    if (stand.downloading && now - stand.download_progress_at >= 300000000) {
+      stand.downloading = false;
+      download_failed = true;
+      download_error = "Download timed out";
+    }
+    uint32_t id = stand.download_seen, offset = stand.download_offset, size = stand.download_size;
+    bool active = stand.downloading;
+    if (held && (!active || held != id)) {
+      esp_ota_abort(ota);
+      held = 0;
+    }
+    if (active && !held) {
+      part = esp_ota_get_next_update_partition(NULL);
+      if (!part || esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
+        stand.downloading = false;
+        download_failed = true;
+        download_error = "Cannot open inactive slot";
+        active = false;
+      } else held = id;
+    }
+    uint32_t counter = active ? ++range_counter : 0;
+    xSemaphoreGive(download_mutex);
+    if (!active) {
+      if (http) { esp_http_client_cleanup(http); http = NULL; }
+      vTaskDelay(pdMS_TO_TICKS(250));
+      continue;
+    }
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    bool ipv4 = stand.ipv4;
+    xSemaphoreGive(mutex);
+    if (http && ipv4 != http_ipv4) { esp_http_client_cleanup(http); http = NULL; }
+    if (!http) {
+      esp_http_client_config_t config = {.url = MANAGER_RANGE_URL, .method = HTTP_METHOD_POST,
+          .cert_pem = manager_roots_start, .timeout_ms = 10000,
+          .event_handler = range_event, .user_data = r,
+          .disable_auto_redirect = true,
+          .addr_type = ipv4 ? HTTP_ADDR_TYPE_UNSPEC : HTTP_ADDR_TYPE_INET6};
+      http = esp_http_client_init(&config);
+      http_ipv4 = ipv4;
+      if (http) esp_http_client_set_header(http, "Content-Type", "application/json");
+    }
+    uint32_t length = size - offset < 4096 ? size - offset : 4096;
+    char body[256], signature[65]; uint8_t digest[32];
+    int n = snprintf(body, sizeof(body), "{\"mac\":\"%02x%02x%02x%02x%02x%02x\","
+        "\"boot_id\":\"%s\",\"id\":%" PRIu32 ",\"counter\":%" PRIu32
+        ",\"offset\":%" PRIu32 ",\"length\":%" PRIu32 "}",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], boot_id, id, counter, offset, length);
+    mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, sizeof(key),
+                    (const uint8_t *)body, n, digest);
+    hex32(digest, signature);
+    r->n = 0; r->overflow = false;
+    esp_err_t err = ESP_FAIL;
+    if (http) {
+      esp_http_client_set_header(http, "X-Stand-Signature", signature);
+      esp_http_client_set_post_field(http, body, n);
+      err = esp_http_client_perform(http);
+    }
+    int code = err == ESP_OK ? esp_http_client_get_status_code(http) : 0;
+    if (err != ESP_OK && http) { esp_http_client_cleanup(http); http = NULL; }
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    bool visible = stand_can_download(&stand, now_us(), revision);
+    xSemaphoreGive(mutex);
+    xSemaphoreTake(download_mutex, portMAX_DELAY);
+    if (!visible && stand.downloading && stand.download_seen == id) {
+      stand_download_cancel(&stand, id);
+      download_failed = true;
+      download_error = "Show is no longer visible";
+    }
+    if (stand.downloading && stand.download_seen == id && stand.download_offset == offset &&
+        err == ESP_OK && code == 200 && !r->overflow && r->n == length) {
+      if (esp_ota_write(ota, r->bytes, length) != ESP_OK ||
+          !stand_download_chunk(&stand, id, offset, length, now_us())) {
+        stand.downloading = false;
+        download_failed = true;
+        download_error = "Flash write failed or download timed out";
+      }
+    }
+    bool complete = stand.downloading && stand.download_seen == id && stand.download_offset == size;
+    char expected_hash[65];
+    if (complete) memcpy(expected_hash, download_hash, sizeof(expected_hash));
+    xSemaphoreGive(download_mutex);
+    if (complete) {
+      bool valid = esp_ota_end(ota) == ESP_OK;
+      held = 0;
+      valid = valid && verify_application(part, size, NULL, expected_hash);
+      xSemaphoreTake(download_mutex, portMAX_DELAY);
+      if (stand.downloading && stand.download_seen == id) {
+        download_verified = valid;
+        download_failed = !download_verified;
+        download_error = valid ? NULL : "Image verification failed";
+        stand.downloading = false;
+      }
+      xSemaphoreGive(download_mutex);
+    }
+    if (err != ESP_OK || code != 200) vTaskDelay(pdMS_TO_TICKS(2000));
+    else vTaskDelay(1);
+  }
 }
 #endif
 
 void app_main(void) {
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
-  if (verify_application(esp_ota_get_running_partition()))
+  running_verified = verify_application(esp_ota_get_running_partition(), 0, running_hash, NULL);
+  if (running_verified)
     ESP_LOGI("firmware", "Running application signature verified");
   else
     ESP_LOGE("firmware", "Application verification failed; recover over USB");
@@ -619,6 +853,10 @@ void app_main(void) {
     load("released", &released); /* stored by older firmware, start time 0 */
   nvs_get_u8(store, "level", &level);
   mutex = xSemaphoreCreateMutex();
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+  download_mutex = xSemaphoreCreateMutex();
+#endif
+  snprintf(boot_id, sizeof(boot_id), "%08" PRIx32 "%08" PRIx32, esp_random(), esp_random());
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
   wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
@@ -688,5 +926,8 @@ void app_main(void) {
   xTaskCreate(render, "show", 6144, NULL, 5, NULL);
   xTaskCreate(network_task, "network", 4096, NULL, 3, NULL);
   /* TLS needs the room. */
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+  download_available = xTaskCreate(download_task, "download", 8192, NULL, 3, NULL) == pdPASS;
+#endif
   xTaskCreate(poll_task, "poll", 8192, NULL, 4, NULL);
 }

@@ -1,7 +1,7 @@
 // The Stands tab: every stand, refreshed every 2 s, with Identify per stand.
 import { clearNotice, get, notify, post } from "./api.js";
 import { placeLabel } from "./labels.js";
-import { refreshImages } from "./firmware.js";
+import { refreshImages, refreshDownload } from "./firmware.js";
 
 const REFRESH_MS = 2000;
 // How long an Identify button says "Sent": about one poll and a margin.
@@ -73,6 +73,7 @@ async function refresh() {
       level.value = `${answer.brightness}% · Saved`;
     }
     if (!list.querySelector(busy)) render(answer.stands, answer.now);
+    refreshDownload();
     clearNotice("stands");
   } catch {
     if (mine !== loop) return;

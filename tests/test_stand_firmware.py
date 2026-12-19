@@ -1,6 +1,7 @@
 """Use espsecure as the host equivalent of IDF's running-key RSA check."""
 
 import ctypes as c
+import hashlib
 import io
 import unittest
 
@@ -14,6 +15,33 @@ from test_manager_firmware import application, sign
 
 
 class StandFirmware(unittest.TestCase):
+    def test_download_requires_the_entire_offered_hash_and_trusted_signature(self):
+        key = rsa.generate_private_key(65537, 3072)
+        pem = key.public_key().public_bytes(serialization.Encoding.PEM,
+                                            serialization.PublicFormat.SubjectPublicKeyInfo)
+        signature = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_size_t)
+        hash_image = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_size_t, c.c_void_p)
+        @signature
+        def verify(data, size):
+            try:
+                espsecure.verify_signature_v2(False, None, io.BytesIO(pem), io.BytesIO(c.string_at(data, size)))
+            except FatalError:
+                return False
+            return True
+        @hash_image
+        def digest(data, size, out):
+            c.memmove(out, hashlib.sha256(c.string_at(data, size)).digest(), 32)
+            return True
+        accept = library().stand_verify_download
+        accept.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, hash_image, signature]
+        accept.restype = c.c_bool
+        image = sign(application(), key)
+        expected = hashlib.sha256(image).hexdigest().encode()
+        self.assertTrue(accept(image, len(image), expected, digest, verify))
+        self.assertFalse(accept(image, len(image), b"0" * 64, digest, verify))
+        altered = image[:100] + b"!" + image[101:]
+        self.assertFalse(accept(altered, len(altered), hashlib.sha256(altered).hexdigest().encode(), digest, verify))
+
     def test_only_one_trusted_signed_application_is_accepted(self):
         key = rsa.generate_private_key(65537, 3072)
         pem = key.public_key().public_bytes(

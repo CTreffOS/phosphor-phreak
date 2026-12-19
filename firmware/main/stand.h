@@ -14,6 +14,10 @@
  * against the running application's key, never a key supplied by the Manager. */
 bool stand_verify_firmware(const uint8_t *image, size_t size,
                            bool (*verify)(const uint8_t *, size_t));
+/* A download must also match the Manager's full-image SHA-256. */
+bool stand_verify_download(const uint8_t *image, size_t size, const char *expected,
+                           bool (*sha256)(const uint8_t *, size_t, uint8_t[32]),
+                           bool (*verify)(const uint8_t *, size_t));
 
 enum {
   STAND_PIXELS = 12,
@@ -123,6 +127,10 @@ typedef struct {
   int64_t change_at, stepped_at;
   bool seek_fade;
   uint8_t level; /* percent */
+  /* Volatile download progress: never resumed after a reboot. */
+  uint32_t download_seen, download_size, download_offset;
+  int64_t download_progress_at;
+  bool downloading;
   /* Whether the identity record holds a key; the network, its address
    * families and DNS source; the last poll. */
   bool has_key;
@@ -160,6 +168,14 @@ bool stand_usb_wifi(const uint8_t *record, size_t n, uint8_t tag[STAND_USB_WIFI_
 
 size_t stand_size(void);
 void stand_init(Stand *s, const uint8_t mac[6]);
+
+/* A boot-bound offer and sequential successfully written range. These decide
+ * progress only: the shell must verify the image and never select a boot slot. */
+bool stand_download_offer(Stand *s, const char *boot, const char *offered_boot,
+                          uint32_t id, uint32_t size, int64_t local);
+bool stand_download_chunk(Stand *s, uint32_t id, uint32_t offset, uint32_t size,
+                          int64_t local);
+void stand_download_cancel(Stand *s, uint32_t id);
 
 /* The release the Manager names, to play from `start_time` (Manager µs), even
  * one older than what plays; `local` is the time of the call. Until then the
@@ -234,6 +250,8 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]);
 
 /* The poll fields at local time `local`. */
 void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out);
+/* A show must be visible, not overridden by Identify, setup or a test. */
+bool stand_can_download(const Stand *s, int64_t local, uint64_t revision);
 
 /* What the shell adds to a poll body. Strings are NUL-terminated; a channel
  * of 0 means the stand isn't associated, so RSSI and BSSID are unknown. */
