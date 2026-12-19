@@ -72,7 +72,8 @@ nav [role="tab"][aria-selected="true"] { background: var(--paper); color: var(--
   color: var(--ink);
 }
 
-main { padding: 12px 16px 32px; max-width: 960px; }
+main { padding: 12px 16px 32px; max-width: 1280px; }
+#stands { max-width: 960px; }
 .summary { color: var(--rule); font-weight: bold; margin: 0 0 12px; }
 
 /* Stands: one card per stand, designed for a phone first. */
@@ -126,3 +127,35 @@ main { padding: 12px 16px 32px; max-width: 960px; }
   padding: 0 6px;
   border-radius: 3px;
 }
+
+input, select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 6px 8px;
+  min-height: 40px;
+  width: 100%;
+}
+input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); }
+
+/* Room: the plan beside a side panel; stacked on narrow screens. */
+.room { display: grid; grid-template-columns: 1fr 300px; gap: 16px; align-items: start; }
+@media (max-width: 760px) { .room { grid-template-columns: 1fr; } }
+#room-plan {
+  width: 100%;
+  height: clamp(320px, 62vh, 720px);
+  display: block;
+  border: 1px solid var(--rule);
+  touch-action: none;
+}
+.side-panel { display: grid; gap: 12px; }
+.side-panel label { display: grid; gap: 4px; font-weight: bold; }
+.side-panel label.check { display: flex; align-items: center; gap: 8px; }
+.side-panel .row { display: flex; align-items: center; gap: 12px; }
+.side-panel .summary { margin: 0; }
+#place-fields { display: grid; gap: 12px; }
+#place-fields[hidden] { display: none; }
+#draft-reset { margin-top: 12px; }
+.notice { cursor: pointer; }

@@ -18,9 +18,22 @@ export async function post(path, body = {}) {
 }
 
 const notice = document.getElementById("notice");
+let noticeSource = null;
 
-// A line under the tabs; null hides it.
-export function notify(text) {
-  notice.hidden = text === null;
-  notice.textContent = text ?? "";
+// A line under the tabs. `source` names who may clear it again.
+export function notify(text, source = "page") {
+  notice.hidden = false;
+  notice.textContent = text;
+  noticeSource = source;
 }
+
+// Hide the notice if `source` showed it, so one part never clears another's.
+export function clearNotice(source) {
+  if (noticeSource !== source) return;
+  notice.hidden = true;
+  notice.textContent = "";
+  noticeSource = null;
+}
+
+// A click dismisses whatever it says.
+notice.addEventListener("click", () => clearNotice(noticeSource));

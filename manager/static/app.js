@@ -1,9 +1,10 @@
 // The page shell: four tabs, chosen by the URL's hash.
+import * as room from "./room.js";
 import * as stands from "./stands.js";
 
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 // The tabs built so far; the others stay empty.
-const views = { stands };
+const views = { room, stands };
 
 function show(name) {
   if (!tabs.some((tab) => tab.getAttribute("aria-controls") === name)) name = "room";

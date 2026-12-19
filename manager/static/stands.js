@@ -1,5 +1,5 @@
 // The Stands tab: every stand, refreshed every 2 s, with Identify per stand.
-import { get, notify, post } from "./api.js";
+import { clearNotice, get, notify, post } from "./api.js";
 
 const REFRESH_MS = 2000;
 // How long an Identify button says "Sent": about one poll and a margin.
@@ -34,10 +34,10 @@ async function refresh() {
     const answer = await get("/api/stands");
     if (mine !== loop) return;
     render(answer.stands, answer.now);
-    notify(null);
+    clearNotice("stands");
   } catch {
     if (mine !== loop) return;
-    notify("Can't reach the Manager. Trying again…");
+    notify("Can't reach the Manager. Trying again…", "stands");
   }
   timer = setTimeout(refresh, REFRESH_MS);
 }

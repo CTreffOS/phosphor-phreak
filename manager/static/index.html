@@ -19,7 +19,32 @@
 </header>
 <p class="notice" id="notice" role="status" hidden></p>
 <main>
-  <section role="tabpanel" id="room" aria-labelledby="tab-room" hidden></section>
+  <section role="tabpanel" id="room" aria-labelledby="tab-room" hidden>
+    <h2 class="section">Room</h2>
+    <div class="room">
+      <canvas id="room-plan" tabindex="0" aria-label="Room plan. Drag a place to move it; arrow keys move the selected place."></canvas>
+      <aside class="side-panel" aria-label="Place">
+        <div class="row">
+          <button type="button" id="place-add">Add place</button>
+          <span class="summary" id="place-count"></span>
+        </div>
+        <label>Place
+          <select id="place-select"></select>
+        </label>
+        <div id="place-fields" hidden>
+          <label>Place name
+            <input id="place-name" maxlength="40" autocomplete="off" placeholder="Optional, such as the group sitting there">
+          </label>
+          <label class="check"><input type="checkbox" id="place-active"> Included in the show</label>
+          <label>Stand
+            <select id="place-stand"></select>
+          </label>
+          <button type="button" class="primary" id="place-identify">Identify this stand</button>
+        </div>
+        <button type="button" id="draft-reset">Reset draft to current release</button>
+      </aside>
+    </div>
+  </section>
   <section role="tabpanel" id="timeline" aria-labelledby="tab-timeline" hidden></section>
   <section role="tabpanel" id="stands" aria-labelledby="tab-stands" hidden>
     <h2 class="section">Stands</h2>
