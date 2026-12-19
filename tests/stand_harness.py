@@ -46,6 +46,11 @@ def library():
         lib.stand_set_level.argtypes = [c.c_void_p, c.c_uint8]
         lib.stand_frame.argtypes = [c.c_void_p, c.c_int64, c.c_char_p]
         lib.stand_poll_fields.argtypes = [c.c_void_p, c.c_int64, c.POINTER(PollFields)]
+        lib.stand_identity.argtypes = [c.c_void_p, c.c_uint16, c.c_bool, c.c_uint16, c.c_int64]
+        lib.stand_network.argtypes = [c.c_void_p, c.c_int]
+        lib.stand_poll_failed.argtypes = [c.c_void_p, c.c_bool]
+        lib.stand_poll_answer.argtypes = [c.c_void_p, c.c_uint16, c.c_uint32, c.c_int64]
+        lib.stand_poll_answer.restype = c.c_bool
         _lib = lib
     return _lib
 
@@ -57,11 +62,15 @@ class PollFields(c.Structure):
         ("clock_offset", c.c_int64),
         ("clock_rtt", c.c_int64),
         ("clock_ppb", c.c_int32),
+        ("stand_number", c.c_uint16),
     ]
 
 
 class Stand:
     """One stand logic core. Times are µs: local from the stand's timer, Manager as Unix time."""
+
+    # StandNetwork in stand.h.
+    NETWORK_NONE, NETWORK_40C3, NETWORK_TEST = range(3)
 
     def __init__(self, mac):
         self.lib = library()
@@ -95,6 +104,19 @@ class Stand:
         self.lib.stand_frame(self.state, local, out)
         raw = out.raw
         return [tuple(raw[i:i + 4]) for i in range(0, len(raw), 4)]
+
+    def identity(self, provisioned, has_key, stored, local):
+        self.lib.stand_identity(self.state, provisioned, has_key, stored, local)
+
+    def network(self, network):
+        self.lib.stand_network(self.state, network)
+
+    def poll_failed(self, refused):
+        self.lib.stand_poll_failed(self.state, refused)
+
+    def poll_answer(self, number, identify, local):
+        """The Manager's answer: True if the stand number changed and is to be stored."""
+        return self.lib.stand_poll_answer(self.state, number, identify, local)
 
     def poll_fields(self, local):
         f = PollFields()

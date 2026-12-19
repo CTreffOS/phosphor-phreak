@@ -198,14 +198,20 @@ static void render(void *arg) {
       rmt_tx_wait_all_done(channel, 20);
   }
 }
+/* Until ticket 14 brings 40C3, the only network is the stored one. */
+static void network_state(bool on) {
+  online = on;
+  connecting = false;
+  xSemaphoreTake(mutex, portMAX_DELAY);
+  stand_network(&stand, on ? STAND_NETWORK_TEST : STAND_NETWORK_NONE);
+  xSemaphoreGive(mutex);
+}
 static void wifi_event(void *a, esp_event_base_t base, int32_t id, void *d) {
-  if (base == IP_EVENT) {
-    online = true;
-    connecting = false;
-  } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
-    online = false;
-    connecting = false;
-  } else if (id == WIFI_EVENT_SCAN_DONE) {
+  if (base == IP_EVENT)
+    network_state(true);
+  else if (id == WIFI_EVENT_STA_DISCONNECTED)
+    network_state(false);
+  else if (id == WIFI_EVENT_SCAN_DONE) {
     wifi_ap_record_t ap;
     uint16_t count = 1;
     if (esp_wifi_scan_get_ap_records(&count, &ap) == ESP_OK && count &&
@@ -405,6 +411,12 @@ void app_main(void) {
   ESP_ERROR_CHECK(esp_wifi_get_mac(WIFI_IF_STA,mac));
   stand_init(&stand, mac);
   stand_set_level(&stand, level);
+  /* A stand number the Manager sent wins over the identity record's. Until
+   * ticket 14 reads that record, the stand has no key, so the offline
+   * animation shows red. */
+  uint16_t number = 0;
+  nvs_get_u16(store, "number", &number);
+  stand_identity(&stand, 0, false, number, now_us());
   char device_name[32];
   wifi_device_name(mac,device_name);
   wifi_setup_requested(store); /* clears a request left by older firmware; see above */
