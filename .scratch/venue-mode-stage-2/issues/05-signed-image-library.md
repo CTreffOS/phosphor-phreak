@@ -17,7 +17,8 @@ Spec: [Stage 2](../spec.md), stories 22–25, 38. ADR 0003.
 Verification: built native and WebAssembly engines. ESP-IDF 5.5.6 built the
 ESP32-C3 application with `sdkconfig.signed`; espsecure 5.6.0 signed and
 verified a 1,052,672-byte image with a disposable key. The Manager test client
-accepted it as version 0.4.0. All 289 tests passed before integration.
+accepted it as version 0.4.0. After merging `c65aa8f`, all 293 tests passed;
+native, WebAssembly and signed-profile ESP-IDF builds passed again.
 Browser checks are reserved for central verification. No deployment or flash.
 
 Integration: ticket 07 should reference `firmware_files(sha256)` from active

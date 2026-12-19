@@ -15,6 +15,11 @@ MAX_STAND_NUMBER = 63
 SEEN_WITHIN_US = 30_000_000
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS fleet (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    brightness INTEGER NOT NULL CHECK (brightness BETWEEN 0 AND 100)
+);
+INSERT OR IGNORE INTO fleet VALUES (1, 25);
 CREATE TABLE IF NOT EXISTS stands (
     mac TEXT PRIMARY KEY,
     number INTEGER UNIQUE,
@@ -28,6 +33,14 @@ CREATE TABLE IF NOT EXISTS stands (
     playing_revision INTEGER
 );
 """
+
+
+def brightness(db):
+    return db.execute("SELECT brightness FROM fleet").fetchone()[0]
+
+
+def valid_level(level):
+    return is_int(level) and 0 <= level <= 100
 
 
 def lowest_free_number(db):
@@ -193,17 +206,25 @@ def listing(db, polls, refusals, now, stand_key):
             return "waiting for start", place
         return "offline animation", None
 
+    level = brightness(db)
     stands = []
     for row in db.execute(
         "SELECT stands.*, releases.start_time AS stored_start FROM stands"
         " LEFT JOIN releases ON releases.revision = stands.stored_revision"
     ):
         poll = polls.get(row["mac"], {})
+        status = "pending"
+        if poll and not valid_level(poll.get("level")):
+            status = "unsupported"
+        elif poll.get("level") == level:
+            status = "confirmed"
         playing, place = plays(row)
         stand_state = state(row, refusals.get(row["mac"]), now)
         stands.append(
             {
                 "number": row["number"],
+                "effective_brightness": level,
+                "brightness_status": status,
                 "name": friendly_name(row["mac"]),
                 "renumbered": bool(row["renumbered"]),
                 "problem": stand_state != "seen" or bool(row["renumbered"]),

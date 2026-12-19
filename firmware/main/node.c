@@ -382,6 +382,7 @@ static bool answered(int64_t t1, bool new_connection) {
   const cJSON *t2 = cJSON_GetObjectItem(root, "t2"), *t3 = cJSON_GetObjectItem(root, "t3"),
               *number = cJSON_GetObjectItem(root, "stand_number"),
               *identify = cJSON_GetObjectItem(root, "identify"),
+              *brightness = cJSON_GetObjectItem(root, "level"),
               *release = cJSON_GetObjectItem(root, "release");
   /* A number out of range would wrap when cast: not an answer. */
   bool numbered = cJSON_IsNull(number) ||
@@ -397,7 +398,17 @@ static bool answered(int64_t t1, bool new_connection) {
   bool fresh = n && !(n == released.n && start == released_start &&
                       !memcmp(delivered, released.b, n));
   uint16_t stand_number = cJSON_IsNumber(number) ? (uint16_t)number->valueint : 0;
+  /* Only acknowledge a level we can restore offline. Retry failures next poll.
+   * Keep flash writes outside the render lock. */
+  if (cJSON_IsNumber(brightness) && brightness->valuedouble == brightness->valueint &&
+      brightness->valueint >= 0 && brightness->valueint <= 100 && brightness->valueint != level) {
+    if (nvs_set_u8(store, "level", brightness->valueint) == ESP_OK && nvs_commit(store) == ESP_OK)
+      level = brightness->valueint;
+    else
+      ESP_LOGE("poll", "storing brightness failed");
+  }
   xSemaphoreTake(mutex, portMAX_DELAY);
+  stand_set_level(&stand, level);
   stand_time_sample(&stand, t1, (int64_t)t2->valuedouble, (int64_t)t3->valuedouble,
                     reply_t4, new_connection);
   bool renumbered = stand_poll_answer(&stand, stand_number,

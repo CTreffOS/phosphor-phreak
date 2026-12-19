@@ -158,6 +158,8 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             release = shows.delivery(db, body.get("stored_revision"))
         polls[mac] = body
         answer = {"stand_number": number, "identify": identify}
+        if stands.valid_level(body.get("level")):
+            answer["level"] = stands.brightness(db)
         if release:
             answer["release"] = release
         return JSONResponse({"t2": t2, "t3": manager_now()} | answer)
@@ -233,7 +235,15 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     async def get_stands(request):
         now = manager_now()
         listed = stands.listing(db, polls, refusals, now, stand_key)
-        return JSONResponse({"now": now, "stands": listed})
+        return JSONResponse({"now": now, "stands": listed, "brightness": stands.brightness(db)})
+
+    @operator_change
+    async def post_brightness(request, body):
+        level = body.get("brightness") if isinstance(body, dict) else None
+        if not stands.valid_level(level):
+            return JSONResponse({"error": "Send an integer from 0 to 100."}, status_code=400)
+        db.execute("UPDATE fleet SET brightness = ?", (level,))
+        return JSONResponse({"brightness": level})
 
     @operator_change
     async def post_identify(request, body):
@@ -293,6 +303,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/live", get_live, methods=["GET"]),
             Route("/api/releases", get_releases, methods=["GET"]),
             Route("/api/stands", get_stands, methods=["GET"]),
+            Route("/api/stands/brightness", post_brightness, methods=["POST"]),
             Route("/api/stands/{mac}/identify", post_identify, methods=["POST"]),
             Route("/api/provision", post_provision, methods=["POST"]),
             Route("/api/firmware", get_firmware, methods=["GET"]),
