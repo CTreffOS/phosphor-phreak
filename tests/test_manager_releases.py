@@ -78,7 +78,6 @@ class Draft(OperatorTest):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.draft()["places"], [place(1)])
 
-
     def test_an_invalid_draft_is_refused(self):
         for case, places in enumerate((
             [place(2)],
@@ -92,6 +91,7 @@ class Draft(OperatorTest):
             with self.subTest(case=case):
                 self.assertEqual(self.put_draft(places).status_code, 400)
         self.assertEqual(self.put_draft([place(1)], cues=[{"effect": "Spin"}]).status_code, 400)
+        self.assertEqual(self.put_draft([place(1)], version=2**70).status_code, 400)
         self.assertEqual(self.draft()["places"], [])
 
 
@@ -140,6 +140,14 @@ class Review(OperatorTest):
 
         self.assertFalse(review["approvable"])
         self.assertEqual(review["problems"], ["Place 1 has no stand."])
+
+    def test_a_draft_with_no_included_place_cannot_be_approved(self):
+        self.put_draft([place(1, stand=1, active=False)])
+
+        review = self.review()
+
+        self.assertFalse(review["approvable"])
+        self.assertEqual(review["problems"], ["Include at least one place."])
 
     def test_a_stand_number_no_stand_holds_counts_as_unassigned(self):
         self.put_draft([place(1, stand=9)])
@@ -266,7 +274,6 @@ class Approval(RoomTest):
         )
         self.assertEqual(release["cues"], [DEFAULT])
 
-
     def test_the_revision_follows_the_highest_one_a_stand_reports(self):
         self.first.poll(stored_revision=41, playing=40)
         self.second.poll(stored_revision=None, playing=50)
@@ -349,8 +356,9 @@ class StartTime(RoomTest):
         self.assertEqual(replacement["revision"], 2)
         self.assertEqual(replacement["start_time"], t + 40 * SECOND)
         self.assertEqual(self.first.poll(stored_revision=1).json()["release"]["revision"], 2)
-        first, replaced = self.client.get("/api/releases").json()[::-1]
-        self.assertTrue(replaced["replaced"] is False and first["replaced"] is True)
+        first, second = self.client.get("/api/releases").json()[::-1]
+        self.assertIs(first["replaced"], True)
+        self.assertIs(second["replaced"], False)
 
     def test_a_replacement_is_timed_by_what_plays_not_by_the_pending_release(self):
         t = self.release_playing(4.0)

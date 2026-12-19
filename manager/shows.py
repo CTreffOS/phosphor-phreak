@@ -3,10 +3,11 @@
 import base64
 import hashlib
 import json
-import struct
 
 from plan import decode
-from show import DEFAULT, image, preview_image
+from show import DEFAULT, image, loop_ms, preview_image
+
+from .checks import is_count, is_int
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS draft (
@@ -34,10 +35,6 @@ INSERT OR IGNORE INTO revision VALUES (1, 0);
 """.replace("{cues}", json.dumps(DEFAULT))
 
 MAX_PLACE_NAME = 40
-
-
-def is_int(value):
-    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def read_draft(db):
@@ -88,7 +85,7 @@ def write_draft(db, body):
 
     Raises ValueError for an invalid draft and returns None for a stale version.
     """
-    if not isinstance(body, dict) or not is_int(body.get("version")):
+    if not isinstance(body, dict) or not is_count(body.get("version")):
         raise ValueError("Send the draft with its version.")
     places = checked_places(body.get("places"))
     cues = body.get("cues")
@@ -137,6 +134,8 @@ def review(db, now):
         places.append(
             {"number": p["number"], "name": p["name"], "stand": p["stand"], "state": state}
         )
+    if not places:
+        problems.append("Include at least one place.")
     for number, held in holders.items():
         if len(held) > 1:
             listed = ", ".join(map(str, held[:-1])) + f" and {held[-1]}"
@@ -155,11 +154,11 @@ def approve(db, version, now):
     Returns (status, body): 200 with the release, 409 for a stale version,
     422 when the review shows problems or the engine can't play the draft.
     """
-    found = review(db, now)
-    if version != found["version"]:
+    reviewed = review(db, now)
+    if version != reviewed["version"]:
         return 409, {"error": "The draft changed since the review."}
-    if found["problems"]:
-        return 422, {"error": "Fix the problems first.", "problems": found["problems"]}
+    if reviewed["problems"]:
+        return 422, {"error": "Fix the problems first.", "problems": reviewed["problems"]}
     draft = read_draft(db)
     macs = dict(
         db.execute("SELECT number, mac FROM stands WHERE number IS NOT NULL").fetchall()
@@ -200,16 +199,6 @@ def approve(db, version, now):
     return 200, release
 
 
-def loop_us(pp01):
-    """The loop length of a PP01 image, the way the engine adds up its cues."""
-    places, cues = pp01[12], pp01[13]
-    offset = 14 + places * 8
-    return sum(
-        struct.unpack_from("<H", pp01, offset + i * 13 + 1)[0] * 100_000
-        for i in range(cues)
-    )
-
-
 # A release is replaced when a newer one was approved before it started.
 NOT_REPLACED = """NOT EXISTS (
     SELECT 1 FROM releases newer
@@ -234,7 +223,7 @@ def start_time(db, now):
     playing = playing_release(db, now)
     if playing is None:
         return earliest
-    length = loop_us(playing["pp01"])
+    length = loop_ms(playing["pp01"]) * 1000
     loops = -(-(earliest - playing["start_time"]) // length)
     return playing["start_time"] + loops * length
 
@@ -242,8 +231,7 @@ def start_time(db, now):
 def note_revisions(db, *reported):
     """Keep the revision counter above any revision a stand reports."""
     for revision in reported:
-        # PP01 holds the revision in 64 bits; SQLite integers are signed.
-        if is_int(revision) and 0 < revision < 2**62:
+        if is_count(revision):
             db.execute(
                 "UPDATE revision SET highest = ? WHERE highest < ?", (revision, revision)
             )

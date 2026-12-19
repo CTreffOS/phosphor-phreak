@@ -14,7 +14,7 @@ from starlette.routing import Route
 from show import MAC
 
 from . import shows
-from .shows import is_int
+from .checks import is_count, is_int
 
 # The stand shows its number in at most 6 bits.
 MAX_STAND_NUMBER = 63
@@ -65,7 +65,7 @@ def transaction(db):
     db.execute("COMMIT")
 
 
-def change(handler):
+def operator_change(handler):
     """Accept an operator change only as JSON with `X-Manager: 1`.
 
     A cross-site form or fetch can't set the header without a preflight,
@@ -136,7 +136,7 @@ def save_status(db, mac, body, seen):
 
     def revision(key):
         value = body.get(key)
-        return value if is_int(value) else None
+        return value if is_count(value) else None
 
     db.execute(
         "UPDATE stands SET last_seen = ?, firmware = ?, build = ?, boot_id = ?,"
@@ -163,7 +163,7 @@ def refused():
 
 def create_app(database=None, fleet_key_file=None, clock=None):
     """The Manager app; `clock` gives Manager time in Unix µs (tests set it)."""
-    now_us_ = clock or now_us
+    manager_now = clock or now_us
     database = database or os.environ.get("MANAGER_DATABASE", "/data/manager.sqlite3")
     fleet_key = read_fleet_key(
         fleet_key_file or os.environ.get("MANAGER_FLEET_KEY", "/run/secrets/fleet_key")
@@ -178,7 +178,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         return hmac.digest(fleet_key, mac.encode("ascii"), "sha256")
 
     async def poll(request):
-        t2 = now_us_()
+        t2 = manager_now()
         raw = await request.body()
         try:
             body = json.loads(raw)
@@ -209,12 +209,12 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         answer = {"stand_number": number, "identify": identify}
         if release:
             answer["release"] = release
-        return JSONResponse({"t2": t2, "t3": now_us_()} | answer)
+        return JSONResponse({"t2": t2, "t3": manager_now()} | answer)
 
     async def get_draft(request):
         return JSONResponse(shows.read_draft(db))
 
-    @change
+    @operator_change
     async def put_draft(request, body):
         try:
             with transaction(db):
@@ -228,7 +228,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             )
         return JSONResponse(draft)
 
-    @change
+    @operator_change
     async def post_reset(request, body):
         with transaction(db):
             draft = shows.reset_draft(db)
@@ -237,15 +237,15 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         return JSONResponse(draft)
 
     async def get_review(request):
-        return JSONResponse(shows.review(db, now_us_()))
+        return JSONResponse(shows.review(db, manager_now()))
 
-    @change
+    @operator_change
     async def post_approve(request, body):
         version = body.get("version") if isinstance(body, dict) else None
-        if not is_int(version):
+        if not is_count(version):
             return JSONResponse({"error": "Send the draft version."}, status_code=400)
         with transaction(db):
-            status, answer = shows.approve(db, version, now_us_())
+            status, answer = shows.approve(db, version, manager_now())
         return JSONResponse(answer, status_code=status)
 
     async def get_releases(request):

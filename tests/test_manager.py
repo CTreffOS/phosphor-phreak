@@ -201,6 +201,12 @@ class StandStatus(ManagerTest):
         self.assertEqual(latest["clock"], {"offset": 1200, "ppm": 3.5, "rtt": 40000})
         self.assertEqual(latest["counter"], 2)
 
+    def test_a_revision_too_large_to_store_is_not_saved(self):
+        response = self.stand("a0b1c2d3e4f5").poll(stored_revision=2**64, playing=2**63)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(self.stored("a0b1c2d3e4f5")["stored_revision"])
+
     def test_unknown_fields_are_ignored(self):
         response = self.stand("a0b1c2d3e4f5").poll(firmware="0.5.0", stage_3={"x": 1})
 

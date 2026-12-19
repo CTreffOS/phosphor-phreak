@@ -47,6 +47,22 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Manager server: storage, 
 - **Releases:**
   - Each release stores revision, approval time, start time, PP01, sha256, places (including the MACs resolved at approval) and cues. Cues are stored too, so reset can bring them back.
   - A release is **replaced** when a newer one was approved before its start time. This is derived, never stored, so rows stay immutable.
-  - The "playing" release is the newest one that has started and wasn't replaced. Start times are counted from its loop, never from a pending release. The loop length is read from PP01 the way `engine.rs` adds up its cues (deciseconds × 100 ms).
+  - The "playing" release is the newest one that has started and wasn't replaced. Start times are counted from its loop, never from a pending release. The loop length comes from `show.loop_ms`, next to the encoder in `editor/show.py`. It reads PP01 the way `engine.rs` adds up its cues.
   - The **current release** (the one sent to stands and used by reset) is the newest one, even before it starts.
 - **Revision counter:** each poll raises it to the stand's `stored_revision` or `playing` when either is higher. Values outside 1..2⁶²−1 are ignored.
+
+**2026-12-19, after review.**
+
+- **Fixed:**
+  - The review now reports "Include at least one place." and no longer shows a draft with no included place as approvable.
+  - A version or revision outside 0..2⁶²−1 (`manager/checks.py`) no longer causes a 500. It is refused in a draft or an approval, and not saved from a poll.
+  - The loop-length decoder moved from the Manager to `show.loop_ms` in `editor/show.py`.
+  - Renamed `now_us_` → `manager_now` and `change` → `operator_change`.
+- **For later tickets:**
+  - **Ticket 10:** `GET /api/releases` doesn't give the Manager's time or which release is playing. The Release tab's countdown and "playing" need both (probably a `now` and a `playing` revision), and it shouldn't use the browser's clock.
+  - **Ticket 05:** draft assignments are by **stand number**, and approval resolves them to MACs. So after `--replace` the new board takes over the old one's places in the next release. Approval doesn't re-check the number→MAC mapping between review and approval.
+  - **Glossary:** consider adding "current release" (the newest one, which every stand should hold) and "replaced" (a newer one was approved before its start time).
+- **Left as is:**
+  - `shows.approve` returns HTTP status codes.
+  - The stands table is read separately in review and in approval.
+  - The module name `manager/shows.py`; the obvious alternative, `releases.py`, clashes with `editor/releases.py` on the same path.
