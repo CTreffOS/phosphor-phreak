@@ -199,7 +199,7 @@ static void render(void *arg) {
   }
 }
 /* Until ticket 14 brings 40C3, the only network is the stored one. */
-static void network_state(bool on) {
+static void set_online(bool on) {
   online = on;
   connecting = false;
   xSemaphoreTake(mutex, portMAX_DELAY);
@@ -208,9 +208,9 @@ static void network_state(bool on) {
 }
 static void wifi_event(void *a, esp_event_base_t base, int32_t id, void *d) {
   if (base == IP_EVENT)
-    network_state(true);
+    set_online(true);
   else if (id == WIFI_EVENT_STA_DISCONNECTED)
-    network_state(false);
+    set_online(false);
   else if (id == WIFI_EVENT_SCAN_DONE) {
     wifi_ap_record_t ap;
     uint16_t count = 1;
@@ -416,7 +416,8 @@ void app_main(void) {
    * animation shows red. */
   uint16_t number = 0;
   nvs_get_u16(store, "number", &number);
-  stand_identity(&stand, 0, false, number, now_us());
+  stand_boot_identity(&stand, /* provisioned */ 0, /* has_key */ false, number,
+                      now_us());
   char device_name[32];
   wifi_device_name(mac,device_name);
   wifi_setup_requested(store); /* clears a request left by older firmware; see above */

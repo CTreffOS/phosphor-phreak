@@ -22,7 +22,8 @@ enum {
   STAND_MAX_CUES = 32,
   STAND_MAX_SHOW = 14 + 8 * STAND_MAX_PLACES + 13 * STAND_MAX_CUES,
   /* The offline animation: a PP01 show of one place and 24 cues. */
-  STAND_OFFLINE_SHOW = 14 + 8 + 13 * 24,
+  STAND_OFFLINE_CUES = 24,
+  STAND_OFFLINE_SHOW = 14 + 8 + 13 * STAND_OFFLINE_CUES,
 };
 
 /* The network a stand is on: none (not joined, or no address), or an address
@@ -31,11 +32,11 @@ typedef enum { STAND_NETWORK_NONE, STAND_NETWORK_40C3, STAND_NETWORK_TEST } Stan
 
 /* How the stand's last poll went, for the status pixel. */
 typedef enum {
-  STAND_MANAGER_UNKNOWN, /* no poll answered on this network yet */
-  STAND_MANAGER_ANSWERS,
-  STAND_MANAGER_UNREACHABLE,
-  STAND_MANAGER_REFUSES,
-} StandManager;
+  STAND_POLL_NONE, /* none answered on this network yet */
+  STAND_POLL_ANSWERED,
+  STAND_POLL_UNREACHABLE,
+  STAND_POLL_REFUSED,
+} StandPoll;
 
 /* One poll exchange: Manager − local time at the local midpoint `mid`. */
 typedef struct {
@@ -66,10 +67,10 @@ typedef struct {
   uint8_t mac[6];
   /* The release playing, and the newest one, which takes over from it. */
   StandRelease playing, next;
-  /* Identify runs from local time `identify_from`. `identify` is the
+  /* Identify runs from local time `identify_from`. `identify_seen` is the
    * Manager's counter as last seen, once `answered` since boot. */
   int64_t identify_from;
-  uint32_t identify;
+  uint32_t identify_seen;
   bool answered;
   /* The stand number (0 without one), shown from local time `number_from`. */
   uint16_t number;
@@ -103,7 +104,7 @@ typedef struct {
   /* Whether the identity record holds a key; the network; the last poll. */
   bool has_key;
   StandNetwork network;
-  StandManager manager;
+  StandPoll poll;
   /* The offline animation, built at stand_init. */
   uint8_t offline[STAND_OFFLINE_SHOW];
 } Stand;
@@ -154,10 +155,11 @@ int64_t stand_next_frame(const Stand *s, int64_t local);
 /* At boot: the identity record's stand number and whether it holds a key
  * (0 and false without a valid record), and a number the Manager sent before,
  * from NVS (0 if none), which wins. */
-void stand_identity(Stand *s, uint16_t provisioned, bool has_key, uint16_t stored,
-                    int64_t local);
+void stand_boot_identity(Stand *s, uint16_t provisioned, bool has_key,
+                         uint16_t stored, int64_t local);
 
-/* The network changed: polls start over on it. */
+/* The network changed: polls start over on it, though a refusal stands until
+ * the Manager answers. */
 void stand_network(Stand *s, StandNetwork network);
 
 /* A poll failed: the Manager couldn't be reached, or `refused` the stand. */
@@ -165,8 +167,8 @@ void stand_poll_failed(Stand *s, bool refused);
 
 /* The Manager's answer to a poll: the stand's number (0 if none) and its
  * Identify counter. A rise in the counter runs Identify, except on the first
- * answer after boot, which takes the counter over. Returns true if the stand number changed, for the shell
- * to store. */
+ * answer after boot, which takes the counter over. Returns true if the stand
+ * number changed, for the shell to store. */
 bool stand_poll_answer(Stand *s, uint16_t number, uint32_t identify, int64_t local);
 
 /* Identify, from `local`: blink, stand number, blink, stand number, 14 s in

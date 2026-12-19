@@ -11,6 +11,7 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Stand ↔ Manager protoco
 - [ ] HTTPS client to `manager.phosphor-phreak.de` by host name, trusting embedded ISRG Root X1 and Root YR with host-name check; IPv6 address type when there's no IPv4
 - [ ] `POST /stand/v1/poll` with `X-Stand-Signature` over the raw body; body fields as in the spec (MAC, number, firmware and build hash, boot ID, counter, uptime, revisions, RSSI, BSSID, channel, free heap, clock estimate, t1, network, address families, DNS source), built by the core
 - [ ] Reply parsed with cJSON (unknown fields ignored); release sha256 checked before use
+- [ ] Poll outcomes and answers go to the core (`stand_poll_failed`, `stand_poll_answer`); when `stand_poll_answer` reports a changed stand number, store it in NVS `number` (u16), which `stand_boot_identity` reads at boot
 - [ ] Unreachable: backoff 5 s → 60 s with jitter; new TLS connection only after an error; refused → red and 60 s backoff
 - [ ] Contract test: poll bodies built by the host-compiled core and signed with a test key are accepted by the Manager's test client, and the Manager's replies drive the core to play the release
 - [ ] Firmware builds with `idf.py build` (if available); host tests pass

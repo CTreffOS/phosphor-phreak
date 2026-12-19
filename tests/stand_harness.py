@@ -46,7 +46,7 @@ def library():
         lib.stand_set_level.argtypes = [c.c_void_p, c.c_uint8]
         lib.stand_frame.argtypes = [c.c_void_p, c.c_int64, c.c_char_p]
         lib.stand_poll_fields.argtypes = [c.c_void_p, c.c_int64, c.POINTER(PollFields)]
-        lib.stand_identity.argtypes = [c.c_void_p, c.c_uint16, c.c_bool, c.c_uint16, c.c_int64]
+        lib.stand_boot_identity.argtypes = [c.c_void_p, c.c_uint16, c.c_bool, c.c_uint16, c.c_int64]
         lib.stand_network.argtypes = [c.c_void_p, c.c_int]
         lib.stand_poll_failed.argtypes = [c.c_void_p, c.c_bool]
         lib.stand_poll_answer.argtypes = [c.c_void_p, c.c_uint16, c.c_uint32, c.c_int64]
@@ -105,8 +105,8 @@ class Stand:
         raw = out.raw
         return [tuple(raw[i:i + 4]) for i in range(0, len(raw), 4)]
 
-    def identity(self, provisioned, has_key, stored, local):
-        self.lib.stand_identity(self.state, provisioned, has_key, stored, local)
+    def boot_identity(self, provisioned, has_key, stored, local):
+        self.lib.stand_boot_identity(self.state, provisioned, has_key, stored, local)
 
     def network(self, network):
         self.lib.stand_network(self.state, network)

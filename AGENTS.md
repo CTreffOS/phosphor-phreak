@@ -7,7 +7,8 @@
   Keep assignments editable and use friendly names for display.
 - Use `firmware/engine.rs` for effect rendering in both the editor and the
   ESP32-C3 firmware. When changing a cue, check encoding in `editor/show.py`
-  and decoding in the engine together. RGBW's fourth byte drives a separate
+  and decoding in the engine together, and the offline animation's encoding
+  in `build_offline` (`firmware/main/stand.c`). RGBW's fourth byte drives a separate
   white LED; preserve it when changing RGB.
 - Keep the GTK editor usable offline, with English UI text. Follow the
   [40C3 style guide](https://events.ccc.de/congress/2026/infos/styleguide/)
@@ -31,9 +32,9 @@ Timeline preview needs `sh manager/build-wasm.sh` (the engine as WebAssembly,
 kept out of Git; the Docker image builds its own).
 
 The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
-`tests/test_stand.py` (the clock), `tests/test_stand_playback.py` (releases,
-start times, boot) and `tests/test_stand_display.py` (offline animation, status
-pixel, stand number, Identify) compile it with the native engine (`tests/stand_harness.py`)
+`tests/test_stand.py` (the clock), `tests/test_stand_playback.py`
+(releases, start times, boot) and `tests/test_stand_display.py` (offline
+animation, status pixel, stand number, Identify) compile it with the native engine (`tests/stand_harness.py`)
 and drive it through `stand.h`. `node.c` is only the ESP-IDF shell.
 
 For editor changes, exercise the affected controls in the GTK app.

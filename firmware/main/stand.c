@@ -4,7 +4,7 @@
 
 #include "engine.h"
 
-enum { HEADER = 14, PLACE_BYTES = 8, FADE_IN_US = 300000 };
+enum { HEADER = 14, PLACE_BYTES = 8, CUE_BYTES = 13, FADE_IN_US = 300000 };
 /* A release fades in over FADE_IN_US, after the one before fades out over
  * SWITCH_FADE_US. At boot the strip waits up to SYNC_WAIT_US for time. */
 enum { SWITCH_FADE_US = 150000, SYNC_WAIT_US = 30000000 };
@@ -24,13 +24,16 @@ enum { SLEW_LIMIT_US = 125000, SLEW_PPB = 16000000, SEEK_FADE_US = 150000 };
 /* The offline animation breathes between these levels (of 255), 4 s up and
  * 4 s down, taking the next of 12 hues round the colour wheel each breath. */
 enum { OFFLINE_FLOOR = 8, OFFLINE_PEAK = 46, OFFLINE_HUES = 12, BREATH_DS = 40 };
+_Static_assert(2 * OFFLINE_HUES == STAND_OFFLINE_CUES &&
+                   HEADER + PLACE_BYTES + CUE_BYTES * STAND_OFFLINE_CUES == STAND_OFFLINE_SHOW,
+               "the offline animation fills Stand.offline");
 
 /* The status pixel blinks 1 s in every 3 s at about 35 %. */
 enum { STATUS_PIXEL = STAND_PIXELS - 1, STATUS_US = 3000000, STATUS_ON_US = 1000000 };
 
 /* The stand number fills in from pixel 1, the ones bit, one bit every
- * 120 ms, then holds: 5.5 s in all. */
-enum { NUMBER_BIT_US = 120000, NUMBER_US = 5500000 };
+ * 120 ms, then holds: 5.5 s in all. Fewer than 50 stands need 6 bits. */
+enum { NUMBER_BIT_US = 120000, NUMBER_US = 5500000, NUMBER_BITS = 6 };
 /* Identify: the whole strip blinks at 55, 200 ms on and off, for 1.5 s, then
  * the stand number shows; all that twice. */
 enum { BLINK_US = 1500000, BLINK_HALF_US = 200000, BLINK_LEVEL = 55,
@@ -56,10 +59,10 @@ static void hue(int n, uint8_t level, uint8_t rgb[3]) {
 static void build_offline(uint8_t show[STAND_OFFLINE_SHOW]) {
   memset(show, 0, STAND_OFFLINE_SHOW);
   memcpy(show, "PP01", 4);
-  show[12] = 1;
-  show[13] = 2 * OFFLINE_HUES;
+  show[12] = 1; /* places */
+  show[13] = STAND_OFFLINE_CUES;
   uint8_t *cue = show + HEADER + PLACE_BYTES;
-  for (int n = 0; n < 2 * OFFLINE_HUES; n++, cue += 13) {
+  for (int n = 0; n < STAND_OFFLINE_CUES; n++, cue += CUE_BYTES) {
     cue[0] = 1; /* Fade */
     cue[1] = BREATH_DS;
     cue[4] = 1; /* width, unused by Fade */
@@ -369,8 +372,8 @@ int64_t stand_next_frame(const Stand *s, int64_t local) {
   return next_on_grid(&s->after, local);
 }
 
-void stand_identity(Stand *s, uint16_t provisioned, bool has_key, uint16_t stored,
-                    int64_t local) {
+void stand_boot_identity(Stand *s, uint16_t provisioned, bool has_key,
+                         uint16_t stored, int64_t local) {
   s->has_key = has_key;
   s->number = stored ? stored : provisioned;
   if (s->number)
@@ -378,20 +381,20 @@ void stand_identity(Stand *s, uint16_t provisioned, bool has_key, uint16_t store
 }
 
 void stand_network(Stand *s, StandNetwork network) {
-  if (network != s->network)
-    s->manager = STAND_MANAGER_UNKNOWN;
+  if (network != s->network && s->poll != STAND_POLL_REFUSED)
+    s->poll = STAND_POLL_NONE;
   s->network = network;
 }
 
 void stand_poll_failed(Stand *s, bool refused) {
-  s->manager = refused ? STAND_MANAGER_REFUSES : STAND_MANAGER_UNREACHABLE;
+  s->poll = refused ? STAND_POLL_REFUSED : STAND_POLL_UNREACHABLE;
 }
 
 bool stand_poll_answer(Stand *s, uint16_t number, uint32_t identify, int64_t local) {
-  s->manager = STAND_MANAGER_ANSWERS;
-  if (s->answered && identify > s->identify)
+  s->poll = STAND_POLL_ANSWERED;
+  if (s->answered && identify > s->identify_seen)
     stand_identify(s, local);
-  s->identify = identify;
+  s->identify_seen = identify;
   s->answered = true;
   if (!number || number == s->number)
     return false;
@@ -402,20 +405,20 @@ bool stand_poll_answer(Stand *s, uint16_t number, uint32_t identify, int64_t loc
   return true;
 }
 
-/* The status pixel's colour as R, G, B at full level, or NULL when all is
+/* The status pixel's colour as R, G, B, W at full level, or NULL when all is
  * well: red without a key or when refused, lilac without Wi-Fi, amber while
  * the Manager doesn't answer. */
-static const uint8_t *status(const Stand *s) {
-  static const uint8_t lilac[3] = {0xB7, 0x8F, 0xBF}, amber[3] = {0xFF, 0xB0, 0},
-                       red[3] = {0xFF, 0, 0};
+static const uint8_t *status_color(const Stand *s) {
+  static const uint8_t lilac[4] = {0xB7, 0x8F, 0xBF, 0}, amber[4] = {0xE0, 0x9A, 0x2A, 0},
+                       red[4] = {0xFF, 0, 0, 0};
   if (!s->has_key)
     return red;
   if (s->network == STAND_NETWORK_NONE)
     return lilac;
-  switch (s->manager) {
-  case STAND_MANAGER_ANSWERS:
+  switch (s->poll) {
+  case STAND_POLL_ANSWERED:
     return NULL;
-  case STAND_MANAGER_REFUSES:
+  case STAND_POLL_REFUSED:
     return red;
   default:
     return amber;
@@ -429,20 +432,25 @@ void stand_set_level(Stand *s, uint8_t percent) {
     s->level = percent;
 }
 
-/* The stand number, `since` µs into its display. */
+/* Set strip pixel `p` (G, R, B, W) to `rgbw` at `percent`. */
+static void put(uint8_t *p, const uint8_t rgbw[4], int64_t percent) {
+  p[0] = (uint8_t)(rgbw[1] * percent / 100);
+  p[1] = (uint8_t)(rgbw[0] * percent / 100);
+  p[2] = (uint8_t)(rgbw[2] * percent / 100);
+  p[3] = (uint8_t)(rgbw[3] * percent / 100);
+}
+
+/* The stand number, `since` µs into its display: 1 is leaf green at 90 %,
+ * 0 the white LED at 20/255. */
 static void show_number(const Stand *s, int64_t since, uint8_t grbw[STAND_PIXELS * 4]) {
-  for (int i = 0; i < STAND_PIXELS && s->number >> i; i++) {
+  static const uint8_t leaf[4] = {0x75, 0xB5, 0x4B, 0}, white[4] = {0, 0, 0, 20};
+  for (int i = 0; i < NUMBER_BITS && s->number >> i; i++) {
     if (since < i * NUMBER_BIT_US)
       break;
-    uint8_t *p = grbw + 4 * i;
-    if (s->number >> i & 1) {
-      /* Leaf green, #75B54B, at 90 %. */
-      p[0] = 0xB5 * 90 / 100;
-      p[1] = 0x75 * 90 / 100;
-      p[2] = 0x4B * 90 / 100;
-    } else {
-      p[3] = 20;
-    }
+    if (s->number >> i & 1)
+      put(grbw + 4 * i, leaf, 90);
+    else
+      put(grbw + 4 * i, white, 100);
   }
 }
 
@@ -475,22 +483,13 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
   if (!xy) {
     /* No release here: the offline animation, at absolute levels, on the
      * stand's own timer, since stands needn't agree on it. */
-    uint32_t length = OFFLINE_HUES * 2 * BREATH_DS * 100;
+    uint32_t length = STAND_OFFLINE_CUES * BREATH_DS * 100;
     pp_color(s->offline, STAND_OFFLINE_SHOW, 0, 0, (uint32_t)((local / 1000) % length), rgbw);
-    for (int i = 0; i < STAND_PIXELS; i++) {
-      grbw[4 * i] = rgbw[1];
-      grbw[4 * i + 1] = rgbw[0];
-      grbw[4 * i + 2] = rgbw[2];
-      grbw[4 * i + 3] = rgbw[3];
-    }
-    const uint8_t *rgb = status(s);
-    if (rgb && local % STATUS_US < STATUS_ON_US) {
-      uint8_t *p = grbw + 4 * STATUS_PIXEL;
-      p[0] = rgb[1] * 35 / 100;
-      p[1] = rgb[0] * 35 / 100;
-      p[2] = rgb[2] * 35 / 100;
-      p[3] = 0;
-    }
+    for (int i = 0; i < STAND_PIXELS; i++)
+      put(grbw + 4 * i, rgbw, 100);
+    const uint8_t *status = status_color(s);
+    if (status && local % STATUS_US < STATUS_ON_US)
+      put(grbw + 4 * STATUS_PIXEL, status, 35);
     return;
   }
   pp_color(r->pp01, r->size, xy[0], xy[1], position_ms(r, manager), rgbw);
@@ -509,9 +508,8 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
     else if (to_step <= 0 && -to_step < FADE_IN_US)
       gain = gain * -to_step / FADE_IN_US;
   }
-  const uint8_t pixel[4] = {rgbw[1], rgbw[0], rgbw[2], rgbw[3]};
-  for (int i = 0; i < STAND_PIXELS * 4; i++)
-    grbw[i] = pixel[i % 4] * gain / 100;
+  for (int i = 0; i < STAND_PIXELS; i++)
+    put(grbw + 4 * i, rgbw, gain);
 }
 
 void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
