@@ -52,6 +52,10 @@ def library():
         lib.stand_poll_failed.argtypes = [c.c_void_p, c.c_bool]
         lib.stand_poll_answer.argtypes = [c.c_void_p, c.c_uint16, c.c_uint32, c.c_int64]
         lib.stand_poll_answer.restype = c.c_bool
+        lib.stand_poll_body.argtypes = [c.c_void_p, c.c_int64, c.POINTER(PollStatus), c.c_char_p, c.c_size_t]
+        lib.stand_poll_body.restype = c.c_size_t
+        lib.stand_poll_wait.argtypes = [c.c_void_p, c.c_uint32]
+        lib.stand_poll_wait.restype = c.c_int64
         lib.stand_identity.argtypes = [c.c_char_p, c.c_size_t, c.POINTER(c.c_uint16), c.c_char_p]
         lib.stand_identity.restype = c.c_bool
         lib.stand_wifi_size.restype = c.c_size_t
@@ -80,6 +84,26 @@ class PollFields(c.Structure):
         ("ipv6_global", c.c_bool),
         ("dns", c.c_int),
     ]
+
+
+class PollStatus(c.Structure):
+    """StandPollStatus in stand.h: what the shell adds to a poll body."""
+
+    _fields_ = [
+        ("firmware", c.c_char_p),
+        ("build", c.c_char_p),
+        ("boot_id", c.c_char_p),
+        ("counter", c.c_uint32),
+        ("rssi", c.c_int8),
+        ("bssid", c.c_uint8 * 6),
+        ("channel", c.c_uint8),
+        ("free_heap", c.c_uint32),
+    ]
+
+    @classmethod
+    def of(cls, firmware, build, boot_id, counter, rssi, bssid, channel, free_heap):
+        return cls(firmware.encode(), build.encode(), boot_id.encode(), counter, rssi,
+                   (c.c_uint8 * 6)(*bssid), channel, free_heap)
 
 
 class Stand:
@@ -138,6 +162,16 @@ class Stand:
     def poll_answer(self, number, identify, local):
         """The Manager's answer: True if the stand number changed and is to be stored."""
         return self.lib.stand_poll_answer(self.state, number, identify, local)
+
+    def poll_body(self, local, status, capacity=1024):
+        """The poll body at local time `local` as bytes, or None if it doesn't fit."""
+        out = c.create_string_buffer(capacity)
+        n = self.lib.stand_poll_body(self.state, local, c.byref(status), out, capacity)
+        return out.raw[:n] if n else None
+
+    def poll_wait(self, random):
+        """µs from the last poll's outcome to the next poll; `random` is the jitter."""
+        return self.lib.stand_poll_wait(self.state, random)
 
     def poll_fields(self, local):
         f = PollFields()

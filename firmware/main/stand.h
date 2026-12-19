@@ -114,6 +114,8 @@ typedef struct {
   bool ipv4, ipv6_global;
   StandDns dns;
   StandPoll poll;
+  /* Polls in a row the Manager couldn't be reached for, on this network. */
+  uint8_t unreachable;
   /* The offline animation, built at stand_init. */
   uint8_t offline[STAND_OFFLINE_SHOW];
 } Stand;
@@ -202,6 +204,30 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]);
 
 /* The poll fields at local time `local`. */
 void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out);
+
+/* What the shell adds to a poll body. Strings are NUL-terminated; a channel
+ * of 0 means the stand isn't associated, so RSSI and BSSID are unknown. */
+typedef struct {
+  const char *firmware, *build, *boot_id;
+  uint32_t counter;
+  int8_t rssi;
+  uint8_t bssid[6];
+  uint8_t channel;
+  uint32_t free_heap;
+} StandPollStatus;
+
+/* The JSON body of a poll sent at local time `local` (which is its t1) into
+ * `out`: its length, or 0 if it doesn't fit in `cap` bytes. The shell signs
+ * exactly these bytes. */
+size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *status,
+                       char *out, size_t cap);
+
+/* How long after the last poll's outcome to poll again, µs: at once on a new
+ * network, 5 s after an answer, backing off from 5 s to 60 s while the Manager
+ * can't be reached, and 60 s when refused or without a key. `random` (any
+ * value) spreads a backoff over its last quarter so stands don't poll a
+ * recovering Manager together. */
+int64_t stand_poll_wait(const Stand *s, uint32_t random);
 
 /* Which network to join: 40C3 when a scan sees it, otherwise the stored test
  * network. The shell scans when asked, joins what these calls return, and

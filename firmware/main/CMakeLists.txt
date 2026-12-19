@@ -1,7 +1,8 @@
 idf_component_register(SRCS "node.c" "stand.c" "wifi_setup.c" EMBED_TXTFILES "setup.html" "certs/isrg_root_x1.pem"
+    "certs/manager_roots.pem"
     INCLUDE_DIRS "." REQUIRES
     nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update
-    esp_driver_rmt mbedtls esp_timer esp_driver_gpio esp_partition wpa_supplicant)
+    esp_driver_rmt mbedtls esp_http_client esp-tls json esp_app_format esp_timer esp_driver_gpio esp_partition wpa_supplicant)
 set(engine "${CMAKE_CURRENT_BINARY_DIR}/libshow.a")
 add_custom_command(OUTPUT "${engine}" COMMAND rustc --edition=2021 --crate-type=staticlib
     --target=riscv32imc-unknown-none-elf -C opt-level=s -C panic=abort

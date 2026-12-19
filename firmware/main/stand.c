@@ -1,5 +1,8 @@
 #include "stand.h"
 
+#include <inttypes.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "engine.h"
@@ -42,6 +45,9 @@ enum { BLINK_US = 1500000, BLINK_HALF_US = 200000, BLINK_LEVEL = 55,
 /* 40C3 gets this long to give an address before the test network takes over,
  * and is tried again this often from the test network. */
 enum { WIFI_JOIN_US = 60000000, WIFI_RETRY_US = 300000000 };
+/* Polls back off to this while the Manager can't be reached, and wait this
+ * long after a refusal. */
+enum { MAX_BACKOFF_US = 60000000 };
 /* With no network to join, scan again this often. */
 enum { WIFI_SCAN_US = 10000000 };
 
@@ -387,8 +393,11 @@ void stand_boot_identity(Stand *s, uint16_t provisioned, bool has_key,
 }
 
 void stand_network(Stand *s, StandNetwork network) {
-  if (network != s->network && s->poll != STAND_POLL_REFUSED)
-    s->poll = STAND_POLL_NONE;
+  if (network != s->network) {
+    s->unreachable = 0;
+    if (s->poll != STAND_POLL_REFUSED)
+      s->poll = STAND_POLL_NONE;
+  }
   s->network = network;
   if (network == STAND_NETWORK_NONE)
     stand_addresses(s, false, false, STAND_DNS_NONE);
@@ -402,10 +411,13 @@ void stand_addresses(Stand *s, bool ipv4, bool ipv6_global, StandDns dns) {
 
 void stand_poll_failed(Stand *s, bool refused) {
   s->poll = refused ? STAND_POLL_REFUSED : STAND_POLL_UNREACHABLE;
+  if (!refused && s->unreachable < UINT8_MAX)
+    s->unreachable++;
 }
 
 bool stand_poll_answer(Stand *s, uint16_t number, uint32_t identify, int64_t local) {
   s->poll = STAND_POLL_ANSWERED;
+  s->unreachable = 0;
   if (s->answered && identify > s->identify_seen)
     stand_identify(s, local);
   s->identify_seen = identify;
@@ -539,6 +551,106 @@ void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
   out->ipv4 = s->ipv4;
   out->ipv6_global = s->ipv6_global;
   out->dns = s->dns;
+}
+
+/* A poll body being written: `n` bytes so far, or more than `cap` once it
+ * doesn't fit. */
+typedef struct {
+  char *out;
+  size_t cap, n;
+} Json;
+
+static void add(Json *j, const char *format, ...) {
+  va_list args;
+  va_start(args, format);
+  size_t room = j->n < j->cap ? j->cap - j->n : 0;
+  int n = vsnprintf(room ? j->out + j->n : NULL, room, format, args);
+  va_end(args);
+  j->n += n < 0 ? j->cap + 1 : (size_t)n;
+}
+
+/* `value` as a JSON string, or null. */
+static void add_string(Json *j, const char *value) {
+  if (!value) {
+    add(j, "null");
+    return;
+  }
+  add(j, "\"");
+  for (const unsigned char *c = (const unsigned char *)value; *c; c++)
+    add(j, *c == '"' || *c == '\\' ? "\\%c" : *c < 0x20 ? "\\u%04x" : "%c", *c);
+  add(j, "\"");
+}
+
+/* A revision, or null for none. */
+static void add_revision(Json *j, uint64_t revision) {
+  if (revision)
+    add(j, "%" PRIu64, revision);
+  else
+    add(j, "null");
+}
+
+size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *status,
+                       char *out, size_t cap) {
+  static const char *const networks[] = {NULL, "40C3", "test"};
+  static const char *const dns[] = {NULL, "dhcp", "ra", "dhcpv6"};
+  StandPollFields f;
+  stand_poll_fields(s, local, &f);
+  Json j = {out, cap, 0};
+  add(&j, "{\"mac\":\"");
+  for (int i = 0; i < 6; i++)
+    add(&j, "%02x", s->mac[i]);
+  add(&j, "\",\"stand_number\":");
+  add(&j, f.stand_number ? "%u" : "null", f.stand_number);
+  add(&j, ",\"firmware\":");
+  add_string(&j, status->firmware);
+  add(&j, ",\"build\":");
+  add_string(&j, status->build);
+  add(&j, ",\"boot_id\":");
+  add_string(&j, status->boot_id);
+  add(&j, ",\"counter\":%" PRIu32 ",\"uptime\":%" PRId64 ",\"stored_revision\":",
+      status->counter, local / 1000000);
+  add_revision(&j, f.stored);
+  add(&j, ",\"playing\":");
+  add_revision(&j, f.playing);
+  if (status->channel) {
+    const uint8_t *b = status->bssid;
+    add(&j, ",\"rssi\":%d,\"bssid\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"channel\":%u",
+        status->rssi, b[0], b[1], b[2], b[3], b[4], b[5], status->channel);
+  } else {
+    add(&j, ",\"rssi\":null,\"bssid\":null,\"channel\":null");
+  }
+  add(&j, ",\"free_heap\":%" PRIu32 ",\"clock\":", status->free_heap);
+  if (s->synced) {
+    /* ppm with three decimals, in integers: printf may lack floats. */
+    int32_t ppb = f.clock_ppb, size = ppb < 0 ? -ppb : ppb;
+    add(&j, "{\"offset\":%" PRId64 ",\"ppm\":%s%" PRId32 ".%03" PRId32 ",\"rtt\":%" PRId64 "}",
+        f.clock_offset, ppb < 0 ? "-" : "", size / 1000, size % 1000, f.clock_rtt);
+  } else {
+    add(&j, "null");
+  }
+  add(&j, ",\"t1\":%" PRId64 ",\"network\":", local);
+  add_string(&j, networks[f.network]);
+  add(&j, ",\"ipv4\":%s,\"ipv6_global\":%s,\"dns_source\":", f.ipv4 ? "true" : "false",
+      f.ipv6_global ? "true" : "false");
+  add_string(&j, dns[f.dns]);
+  add(&j, "}");
+  return j.n < cap ? j.n : 0;
+}
+
+int64_t stand_poll_wait(const Stand *s, uint32_t random) {
+  int64_t limit = MAX_BACKOFF_US;
+  if (s->has_key && s->poll != STAND_POLL_REFUSED) {
+    if (s->poll == STAND_POLL_NONE)
+      return 0;
+    if (s->poll == STAND_POLL_ANSWERED)
+      return STAND_POLL_US;
+    /* Doubling from 5 s; past 60 s nothing changes, so stop counting. */
+    int doublings = s->unreachable - 1;
+    limit = doublings >= 4 ? MAX_BACKOFF_US : (int64_t)STAND_POLL_US << doublings;
+    if (limit > MAX_BACKOFF_US)
+      limit = MAX_BACKOFF_US;
+  }
+  return limit - limit / 4 + limit / 4 * random / UINT32_MAX;
 }
 
 /* CRC-32 as zlib computes it (reflected, polynomial 0xEDB88320). */

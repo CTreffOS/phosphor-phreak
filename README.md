@@ -6,9 +6,12 @@ Phosphor Phreak unterstützt Raumpläne für 1 bis 255 Aufsteller. Shows mit meh
 als 35 Plätzen benötigen auf allen Teilnehmern Firmware ab 0.3.2.
 Der Linux-Editor und die ESP32-C3-Firmware verwenden denselben Rust-Effektcode.
 Das Wartungs-WLAN wird für Aufbau und Updates benötigt. Die Geräte tauschen
-untereinander nichts mehr aus (kein ESP-NOW, siehe ADR 0001): Bis der Manager
-Zeit und Startzeit liefert, spielt jeder Stand eine Freigabe ab Empfang auf
-seiner eigenen Uhr. Mehrere Stände laufen daher vorerst nicht im Gleichtakt.
+untereinander nichts mehr aus (kein ESP-NOW, siehe ADR 0001): Jeder Stand
+fragt alle 5 s per HTTPS beim **Manager** an (`manager.phosphor-phreak.de`,
+Zertifikat gegen ISRG Root X1 und Root YR geprüft) und erhält dort Zeit,
+**Standnummer**, Identify und die **Freigabe** mit ihrer **Startzeit**. Ist
+der Manager nicht erreichbar, wartet der Stand zwischen 5 s und 60 s bis zur
+nächsten Anfrage und spielt weiter.
 
 Flatpak bauen: `sh editor/build-bundle.sh PhosphorPhreak.flatpak` (Rust und
 `org.gnome.Platform//51` erforderlich). Auf dem Wartungslaptop:

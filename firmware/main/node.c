@@ -1,22 +1,34 @@
 /* ESP-IDF shell: Wi-Fi, NVS, the identity partition, the LED driver and the
  * FreeRTOS tasks. The stand's decisions live in the stand logic core
  * (stand.h); this file only forwards events into it and sends its frames to
- * the strip. Nothing listens for inbound traffic. */
+ * the strip, and polls the Manager over HTTPS. Nothing listens for inbound
+ * traffic. */
+#include <inttypes.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
+#include <strings.h>
+#include "cJSON.h"
 #include "driver/rmt_tx.h"
 #include "driver/gpio.h"
+#include "esp_app_desc.h"
 #include "esp_eap_client.h"
 #include "esp_event.h"
+#include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+#include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "mbedtls/base64.h"
+#include "mbedtls/md.h"
+#include "mbedtls/sha256.h"
 #include "nvs_flash.h"
 #include "engine.h"
 #include "stand.h"
@@ -33,6 +45,11 @@
  * embedded, so it does. */
 extern const uint8_t isrg_root_x1_start[] asm("_binary_isrg_root_x1_pem_start");
 extern const uint8_t isrg_root_x1_end[] asm("_binary_isrg_root_x1_pem_end");
+
+/* The Manager, by host name only, its certificate checked against ISRG Root X1
+ * and Root YR and the host name, so renewals need no firmware change. */
+#define MANAGER_POLL_URL "https://manager.phosphor-phreak.de/stand/v1/poll"
+extern const char manager_roots_start[] asm("_binary_manager_roots_pem_start");
 
 /* After a disconnect, wait this long before joining again; give one attempt
  * this long before starting another. */
@@ -254,6 +271,213 @@ static void network_task(void *arg) {
     vTaskDelay(pdMS_TO_TICKS(250));
   }
 }
+/* Polling the Manager. One client keeps its TLS connection open between polls
+ * and is made again only after an error, a change of network or of address
+ * family. Only the poll task uses these. */
+enum { BODY_MAX = 1024, REPLY_MAX = (STAND_MAX_SHOW + 2) / 3 * 4 + 1024 };
+static esp_http_client_handle_t client;
+static bool client_ipv4;
+/* The reply as it arrives, and when its first bytes did (t4). */
+static char reply[REPLY_MAX];
+static size_t reply_n;
+static bool reply_overflow;
+static int64_t reply_t4;
+static uint8_t delivered[STAND_MAX_SHOW];
+
+static esp_err_t http_event(esp_http_client_event_t *e) {
+  if ((e->event_id == HTTP_EVENT_ON_HEADER || e->event_id == HTTP_EVENT_ON_DATA) &&
+      !reply_t4)
+    reply_t4 = now_us();
+  if (e->event_id == HTTP_EVENT_ON_DATA) {
+    if (reply_n + e->data_len > sizeof(reply))
+      reply_overflow = true;
+    else {
+      memcpy(reply + reply_n, e->data, e->data_len);
+      reply_n += e->data_len;
+    }
+  }
+  return ESP_OK;
+}
+
+static void drop_client(void) {
+  if (client)
+    esp_http_client_cleanup(client);
+  client = NULL;
+}
+
+/* A client for the Manager; IPv6 only when the stand has no IPv4 address, so
+ * an AAAA record is used on an IPv6-only network. Returns whether the
+ * connection is new. */
+static bool ready_client(bool ipv4) {
+  if (client && client_ipv4 == ipv4)
+    return false;
+  drop_client();
+  esp_http_client_config_t cfg = {
+      .url = MANAGER_POLL_URL,
+      .method = HTTP_METHOD_POST,
+      .cert_pem = manager_roots_start,
+      .timeout_ms = 10000,
+      .event_handler = http_event,
+      .addr_type = ipv4 ? HTTP_ADDR_TYPE_UNSPEC : HTTP_ADDR_TYPE_INET6,
+  };
+  client = esp_http_client_init(&cfg);
+  client_ipv4 = ipv4;
+  if (client)
+    esp_http_client_set_header(client, "Content-Type", "application/json");
+  return true;
+}
+
+static void save_release(const char *k, const Show *s, int64_t start) {
+  memcpy(record, &start, 8);
+  memcpy(record + 8, s->b, s->n);
+  if (nvs_set_blob(store, k, record, 8 + s->n) != ESP_OK)
+    ESP_LOGE("poll", "storing release %s failed", k);
+}
+
+/* A release from a reply, into `delivered`: its size, or 0 if it doesn't
+ * decode or its sha256 doesn't match. */
+static size_t decode_release(const cJSON *release, int64_t *start) {
+  const cJSON *pp01 = cJSON_GetObjectItem(release, "pp01"),
+              *sha = cJSON_GetObjectItem(release, "sha256"),
+              *at = cJSON_GetObjectItem(release, "start_time");
+  size_t n = 0;
+  if (!cJSON_IsString(pp01) || !cJSON_IsString(sha) || !cJSON_IsNumber(at) ||
+      mbedtls_base64_decode(delivered, sizeof(delivered), &n,
+                            (const uint8_t *)pp01->valuestring,
+                            strlen(pp01->valuestring)) != 0)
+    return 0;
+  uint8_t digest[32];
+  char hex[65];
+  mbedtls_sha256(delivered, n, digest, 0);
+  for (int i = 0; i < 32; i++)
+    sprintf(hex + 2 * i, "%02x", digest[i]);
+  if (strcasecmp(hex, sha->valuestring)) {
+    ESP_LOGE("poll", "release sha256 mismatch");
+    return 0;
+  }
+  *start = (int64_t)at->valuedouble;
+  return n;
+}
+
+/* Hand an answer to the core: time first, so a release is timed by it. Keep a
+ * new release with the one before it, and a new stand number. Returns false
+ * if the reply isn't an answer. */
+static bool answered(int64_t t1, bool new_connection) {
+  cJSON *root = cJSON_ParseWithLength(reply, reply_n);
+  const cJSON *t2 = cJSON_GetObjectItem(root, "t2"), *t3 = cJSON_GetObjectItem(root, "t3"),
+              *number = cJSON_GetObjectItem(root, "stand_number"),
+              *identify = cJSON_GetObjectItem(root, "identify"),
+              *release = cJSON_GetObjectItem(root, "release");
+  if (!cJSON_IsNumber(t2) || !cJSON_IsNumber(t3) || !cJSON_IsNumber(identify)) {
+    cJSON_Delete(root);
+    return false;
+  }
+  int64_t start = 0;
+  size_t n = cJSON_IsObject(release) ? decode_release(release, &start) : 0;
+  bool fresh = n && !(n == released.n && start == released_start &&
+                      !memcmp(delivered, released.b, n));
+  uint16_t stand_number = cJSON_IsNumber(number) ? (uint16_t)number->valueint : 0;
+  xSemaphoreTake(mutex, portMAX_DELAY);
+  stand_time_sample(&stand, t1, (int64_t)t2->valuedouble, (int64_t)t3->valuedouble,
+                    reply_t4, new_connection);
+  bool renumbered = stand_poll_answer(&stand, stand_number,
+                                      (uint32_t)identify->valuedouble, reply_t4);
+  if (fresh)
+    fresh = stand_release(&stand, delivered, n, start, now_us());
+  xSemaphoreGive(mutex);
+  cJSON_Delete(root);
+  if (fresh) {
+    previous = released;
+    previous_start = released_start;
+    released.n = n;
+    memcpy(released.b, delivered, n);
+    released_start = start;
+    if (previous.n)
+      save_release("previous", &previous, previous_start);
+    save_release("newest", &released, released_start);
+  }
+  if (renumbered)
+    nvs_set_u16(store, "number", stand_number);
+  if (fresh || renumbered)
+    nvs_commit(store);
+  return true;
+}
+
+/* One poll: build the body in the core, sign it with the stand's key, send it
+ * and forward the outcome. */
+static void poll_manager(const char *boot_id, uint32_t counter) {
+  static char body[BODY_MAX];
+  const esp_app_desc_t *app = esp_app_get_description();
+  char build[13], signature[65];
+  esp_app_get_elf_sha256(build, sizeof(build));
+  StandPollStatus status = {.firmware = app->version, .build = build,
+                            .boot_id = boot_id, .counter = counter,
+                            .free_heap = esp_get_free_heap_size()};
+  wifi_ap_record_t ap;
+  if (associated && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+    status.rssi = ap.rssi;
+    memcpy(status.bssid, ap.bssid, 6);
+    status.channel = ap.primary;
+  }
+  xSemaphoreTake(mutex, portMAX_DELAY);
+  bool ipv4 = stand.ipv4;
+  int64_t t1 = now_us();
+  size_t n = stand_poll_body(&stand, t1, &status, body, sizeof(body));
+  xSemaphoreGive(mutex);
+  uint8_t mac_bytes[32];
+  mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, sizeof(key),
+                  (const uint8_t *)body, n, mac_bytes);
+  for (int i = 0; i < 32; i++)
+    sprintf(signature + 2 * i, "%02x", mac_bytes[i]);
+  bool new_connection = ready_client(ipv4);
+  esp_err_t err = ESP_FAIL;
+  if (client && n) {
+    esp_http_client_set_header(client, "X-Stand-Signature", signature);
+    esp_http_client_set_post_field(client, body, n);
+    reply_n = 0;
+    reply_overflow = false;
+    reply_t4 = 0;
+    err = esp_http_client_perform(client);
+  }
+  int code = err == ESP_OK ? esp_http_client_get_status_code(client) : 0;
+  if (err != ESP_OK)
+    drop_client(); /* a new TLS connection only after an error */
+  bool ok = code == 200 && !reply_overflow && reply_t4 && answered(t1, new_connection);
+  if (!ok) {
+    ESP_LOGW("poll", "poll failed: %s, HTTP %d", esp_err_to_name(err), code);
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    stand_poll_failed(&stand, code == 403);
+    xSemaphoreGive(mutex);
+  }
+}
+
+/* Polls whenever the core says one is due, while the stand has a network. */
+static void poll_task(void *arg) {
+  /* A boot ID the Manager hasn't seen, so the counter can start over. */
+  char boot_id[17];
+  snprintf(boot_id, sizeof(boot_id), "%08" PRIx32 "%08" PRIx32, esp_random(),
+           esp_random());
+  uint32_t counter = 0, jitter = esp_random();
+  int64_t last = 0;
+  StandNetwork on = STAND_NETWORK_NONE;
+  for (;;) {
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    StandNetwork network = stand.network;
+    int64_t wait = stand_poll_wait(&stand, jitter);
+    xSemaphoreGive(mutex);
+    if (network != on) {
+      drop_client();
+      on = network;
+    }
+    if (network != STAND_NETWORK_NONE && now_us() >= last + wait) {
+      poll_manager(boot_id, ++counter);
+      last = now_us();
+      jitter = esp_random();
+    }
+    vTaskDelay(pdMS_TO_TICKS(250));
+  }
+}
+
 /* The identity record: the provisioned stand number and the stand's key, or
  * false if the partition is missing or holds no valid record. */
 static bool read_identity(uint16_t *number) {
@@ -331,4 +555,6 @@ void app_main(void) {
   }
   xTaskCreate(render, "show", 6144, NULL, 5, NULL);
   xTaskCreate(network_task, "network", 4096, NULL, 3, NULL);
+  /* TLS needs the room. */
+  xTaskCreate(poll_task, "poll", 8192, NULL, 4, NULL);
 }
