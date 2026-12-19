@@ -3,4 +3,5 @@
 !manager/
 !editor/show.py
 !editor/plan.py
+!editor/fonts/
 manager/__pycache__/

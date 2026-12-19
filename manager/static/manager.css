@@ -1,0 +1,125 @@
+/* The 40C3 style as the editor uses it: editor/studio.css. */
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/Hack-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Jersey 10";
+  src: url("/fonts/Jersey10-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  --ink: #031202;
+  --paper: #DFEED5;
+  --leaf: #75B54B;
+  --rule: #3B5831;
+  --lilac: #B78FBF;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.4 Hack, monospace;
+}
+
+button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 6px 12px;
+  min-height: 40px;
+  cursor: pointer;
+}
+button:hover { background: var(--leaf); }
+button.primary { background: var(--leaf); font-weight: bold; }
+button:disabled { color: var(--rule); opacity: .65; cursor: default; }
+:focus-visible { outline: 2px solid var(--rule); outline-offset: 2px; }
+
+.mast {
+  background: var(--ink);
+  color: var(--paper);
+  padding: 8px 16px 0;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.mast :focus-visible { outline-color: var(--lilac); }
+.display { font: 43px/1 "Jersey 10", monospace; margin: 0 0 6px; }
+.section { font: 28px/1 "Jersey 10", monospace; margin: 0 0 4px; }
+
+nav[role="tablist"] { display: flex; overflow-x: auto; }
+nav [role="tab"] {
+  background: var(--ink);
+  color: var(--paper);
+  border: none;
+  border-radius: 0;
+  padding: 6px 16px;
+}
+nav [role="tab"]:hover { background: var(--rule); }
+nav [role="tab"][aria-selected="true"] { background: var(--paper); color: var(--ink); }
+
+.notice {
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--lilac);
+  color: var(--ink);
+}
+
+main { padding: 12px 16px 32px; max-width: 960px; }
+.summary { color: var(--rule); font-weight: bold; margin: 0 0 12px; }
+
+/* Stands: one card per stand, designed for a phone first. */
+.stand-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.stand {
+  border: 1px solid var(--rule);
+  border-left: 6px solid var(--leaf);
+  padding: 8px 10px;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 2px 12px;
+  align-items: start;
+}
+.stand.problem { border-left-color: var(--lilac); }
+.stand .number {
+  font: 40px/1 "Jersey 10", monospace;
+  min-width: 2ch;
+  text-align: right;
+  grid-row: span 2;
+}
+.stand .where { font-weight: bold; overflow-wrap: anywhere; }
+.stand .plays { color: var(--rule); }
+.stand .identify { grid-row: span 2; }
+.stand .facts {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  color: var(--rule);
+}
+.stand .facts dt { display: none; }
+.stand .facts dd { margin: 0; }
+.stand details { grid-column: 1 / -1; }
+.stand summary { cursor: pointer; color: var(--rule); padding: 4px 0; }
+.stand details dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 12px;
+}
+.stand details dd { margin: 0; overflow-wrap: anywhere; }
+.badges { display: inline-flex; gap: 6px; flex-wrap: wrap; vertical-align: middle; }
+.badge {
+  background: var(--lilac);
+  color: var(--ink);
+  font-weight: bold;
+  padding: 0 6px;
+  border-radius: 3px;
+}

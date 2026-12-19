@@ -8,6 +8,7 @@ from plan import decode
 from show import DEFAULT, image, loop_ms, preview_image
 
 from .checks import is_count, is_int
+from .stands import seen
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS draft (
@@ -102,7 +103,6 @@ def write_draft(db, body):
     return read_draft(db) if updated.rowcount else None
 
 
-SEEN_WITHIN_US = 30_000_000
 START_DELAY_US = 30_000_000
 
 
@@ -128,8 +128,7 @@ def review(db, now):
                 else f"Place {p['number']} has no stand: Stand {p['stand']} is not known."
             )
         else:
-            seen = stand["last_seen"] is not None and now - stand["last_seen"] <= SEEN_WITHIN_US
-            state = "seen" if seen else "not seen"
+            state = "seen" if seen(stand["last_seen"], now) else "not seen"
             holders.setdefault(p["stand"], []).append(p["number"])
         places.append(
             {"number": p["number"], "name": p["name"], "stand": p["stand"], "state": state}
@@ -268,6 +267,23 @@ def delivery(db, stored_revision):
         "sha256": release["sha256"],
         "pp01": base64.b64encode(release["pp01"]).decode("ascii"),
     }
+
+
+def stand_places(db):
+    """Each stand's included place, by MAC: in the current release, or the draft before one."""
+    release = current_release(db)
+    if release is not None:
+        held = [p for p in json.loads(release["places"]) if p["active"]]
+    else:
+        macs = dict(
+            db.execute("SELECT number, mac FROM stands WHERE number IS NOT NULL").fetchall()
+        )
+        held = [
+            p | {"mac": macs[p["stand"]]}
+            for p in read_draft(db)["places"]
+            if p["active"] and p["stand"] in macs
+        ]
+    return {p["mac"]: {"number": p["number"], "name": p["name"]} for p in held}
 
 
 def history(db):

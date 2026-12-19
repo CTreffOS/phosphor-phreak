@@ -5,6 +5,9 @@ from .checks import is_count, is_int
 # The stand shows its number in at most 6 bits.
 MAX_STAND_NUMBER = 63
 
+# A stand polls every 5 s; one silent this long is "not seen".
+SEEN_WITHIN_US = 30_000_000
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS stands (
     mac TEXT PRIMARY KEY,
@@ -89,6 +92,14 @@ def save_status(db, mac, body, seen):
     )
 
 
+def identify(db, mac):
+    """Raise the stand's Identify counter; return it, or None for an unknown stand."""
+    row = db.execute(
+        "UPDATE stands SET identify = identify + 1 WHERE mac = ? RETURNING identify", (mac,)
+    ).fetchone()
+    return row and row["identify"]
+
+
 class Refused(Exception):
     """A provisioning request the operator has to change."""
 
@@ -119,3 +130,67 @@ def provision(db, mac, number=None, replace=False):
             db.execute("UPDATE stands SET number = NULL WHERE mac = ?", (holder["mac"],))
     assign(db, mac, number, renumbered=False)
     return number
+
+
+# What a stand reported in its latest poll, as the stand list shows it.
+REPORTED = ("network", "ipv4", "ipv6_global", "rssi", "free_heap", "clock")
+
+
+def seen(last_seen, now):
+    return last_seen is not None and now - last_seen <= SEEN_WITHIN_US
+
+
+def state(row, refused_at, now):
+    if refused_at is not None and (row["last_seen"] is None or refused_at > row["last_seen"]):
+        return "refused"
+    return "seen" if seen(row["last_seen"], now) else "not seen"
+
+
+def plays(row):
+    """What the stand plays, as of its latest poll; None before its first."""
+    if row["last_seen"] is None:
+        return None
+    if row["playing_revision"] is not None:
+        return {"release": row["playing_revision"]}
+    if row["stored_start"] is not None and row["stored_start"] > row["last_seen"]:
+        return "waiting for start"
+    return "offline animation"
+
+
+def listing(db, polls, refusals, places, now):
+    """Every stand the Manager knows, with its place and what it last reported.
+
+    `places` holds each stand's place by MAC.
+    `refusals` holds when each stand's latest poll was refused; a stand is
+    refused until a poll is accepted again.
+    """
+    stands = []
+    for row in db.execute(
+        "SELECT stands.*, releases.start_time AS stored_start FROM stands"
+        " LEFT JOIN releases ON releases.revision = stands.stored_revision"
+    ):
+        poll = polls.get(row["mac"], {})
+        stands.append(
+            {
+                "number": row["number"],
+                "renumbered": bool(row["renumbered"]),
+                "mac": row["mac"],
+                "boot_id": row["boot_id"],
+                "place": places.get(row["mac"]),
+                "last_seen": row["last_seen"],
+                "state": state(row, refusals.get(row["mac"]), now),
+                "plays": plays(row),
+                "firmware": row["firmware"],
+                "build": row["build"],
+            }
+            | {key: poll.get(key) for key in REPORTED}
+        )
+    # Problems first (not seen, refused, renumbered), each part by stand number.
+    stands.sort(
+        key=lambda s: (
+            s["state"] == "seen" and not s["renumbered"],
+            s["number"] is None,
+            s["number"] or 0,
+        )
+    )
+    return stands

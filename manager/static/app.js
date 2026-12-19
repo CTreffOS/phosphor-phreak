@@ -1,0 +1,36 @@
+// The page shell: four tabs, chosen by the URL's hash.
+import * as stands from "./stands.js";
+
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+// The tabs built so far; the others stay empty.
+const views = { stands };
+
+function show(name) {
+  if (!tabs.some((tab) => tab.getAttribute("aria-controls") === name)) name = "room";
+  for (const tab of tabs) {
+    const panel = tab.getAttribute("aria-controls");
+    const selected = panel === name;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    document.getElementById(panel).hidden = !selected;
+    if (selected) views[panel]?.start();
+    else views[panel]?.stop();
+  }
+}
+
+for (const tab of tabs) {
+  tab.addEventListener("click", () => {
+    location.hash = tab.getAttribute("aria-controls");
+  });
+  // Arrow keys move between tabs, as for any tablist.
+  tab.addEventListener("keydown", (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
+    next.focus();
+    next.click();
+  });
+}
+
+addEventListener("hashchange", () => show(location.hash.slice(1)));
+show(location.hash.slice(1));

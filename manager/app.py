@@ -8,13 +8,20 @@ from functools import wraps
 from pathlib import Path
 
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse
-from starlette.routing import Route
+from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
+import show
 from show import MAC
 
 from . import shows, stands
 from .checks import is_count, is_int
+
+STATIC = Path(__file__).parent / "static"
+# The editor's bundled fonts, next to the show module it shares.
+FONTS = Path(show.__file__).parent / "fonts"
+
 
 def now_us():
     return time.time_ns() // 1000
@@ -96,9 +103,17 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     counters = {}
     # The latest full poll per stand, by MAC.
     polls = {}
+    # When each known stand's latest poll was refused, by MAC.
+    refusals = {}
 
     def stand_key(mac):
         return hmac.digest(fleet_key, mac.encode("ascii"), "sha256")
+
+    def refuse(mac, t2):
+        # Only known stands, so strangers can't grow this.
+        if db.execute("SELECT 1 FROM stands WHERE mac = ?", (mac,)).fetchone():
+            refusals[mac] = t2
+        return refused()
 
     async def poll(request):
         t2 = manager_now()
@@ -113,12 +128,12 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         signature = request.headers.get("X-Stand-Signature", "").lower()
         expected = hmac.digest(stand_key(mac), raw, "sha256").hex()
         if not hmac.compare_digest(signature.encode(), expected.encode()):
-            return refused()
+            return refuse(mac, t2)
         boot_id, counter = body.get("boot_id"), body.get("counter")
         if not isinstance(boot_id, str) or not is_int(counter):
             return malformed()
         if counter <= counters.get((mac, boot_id), -1):
-            return refused()
+            return refuse(mac, t2)
         counters[mac, boot_id] = counter
         with transaction(db):
             number = stands.stand_number(db, mac, body.get("stand_number"))
@@ -194,11 +209,30 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             return JSONResponse({"error": str(e)}, status_code=409)
         return JSONResponse({"number": number, "key": stand_key(mac).hex()})
 
+    async def get_stands(request):
+        now = manager_now()
+        listed = stands.listing(db, polls, refusals, shows.stand_places(db), now)
+        return JSONResponse({"now": now, "stands": listed})
+
+    @operator_change
+    async def post_identify(request, body):
+        with transaction(db):
+            counter = stands.identify(db, request.path_params["mac"])
+        if counter is None:
+            return JSONResponse({"error": "No such stand."}, status_code=404)
+        return JSONResponse({"identify": counter})
+
     async def get_releases(request):
         return JSONResponse(shows.history(db))
 
+    async def page(request):
+        return FileResponse(STATIC / "index.html")
+
     app = Starlette(
         routes=[
+            Route("/", page, methods=["GET"]),
+            Mount("/static", StaticFiles(directory=STATIC), name="static"),
+            Mount("/fonts", StaticFiles(directory=FONTS), name="fonts"),
             Route("/stand/v1/poll", poll, methods=["POST"]),
             Route("/api/draft", get_draft, methods=["GET"]),
             Route("/api/draft", put_draft, methods=["PUT"]),
@@ -206,6 +240,8 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/release/review", get_review, methods=["GET"]),
             Route("/api/release/approve", post_approve, methods=["POST"]),
             Route("/api/releases", get_releases, methods=["GET"]),
+            Route("/api/stands", get_stands, methods=["GET"]),
+            Route("/api/stands/{mac}/identify", post_identify, methods=["POST"]),
             Route("/api/provision", post_provision, methods=["POST"]),
         ]
     )

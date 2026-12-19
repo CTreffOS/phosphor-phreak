@@ -13,9 +13,11 @@ WORKDIR /app
 COPY manager/requirements.txt manager/
 RUN pip install --no-cache-dir -r manager/requirements.txt
 
-# The Manager reuses the editor's show encoding; nothing else from the editor.
+# The Manager reuses the editor's show encoding and fonts; nothing else from the editor.
 COPY editor/show.py editor/plan.py editor/
+COPY editor/fonts editor/fonts
 COPY manager/*.py manager/
+COPY manager/static manager/static
 
 # A fixed UID, so the fleet key file on the VPS can be owned by it (mode 0600).
 # A fresh named volume takes /data's owner from the image.

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phosphor Phreak Manager</title>
+<link rel="stylesheet" href="/static/manager.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header class="mast">
+  <h1 class="display">Phosphor Phreak</h1>
+  <nav role="tablist" aria-label="Sections">
+    <button role="tab" id="tab-room" aria-controls="room" aria-selected="false">Room</button>
+    <button role="tab" id="tab-timeline" aria-controls="timeline" aria-selected="false">Timeline</button>
+    <button role="tab" id="tab-stands" aria-controls="stands" aria-selected="false">Stands</button>
+    <button role="tab" id="tab-release" aria-controls="release" aria-selected="false">Release</button>
+  </nav>
+</header>
+<p class="notice" id="notice" role="status" hidden></p>
+<main>
+  <section role="tabpanel" id="room" aria-labelledby="tab-room" hidden></section>
+  <section role="tabpanel" id="timeline" aria-labelledby="tab-timeline" hidden></section>
+  <section role="tabpanel" id="stands" aria-labelledby="tab-stands" hidden>
+    <h2 class="section">Stands</h2>
+    <p class="summary" id="stands-summary">Loading…</p>
+    <ol class="stand-list" id="stand-list"></ol>
+  </section>
+  <section role="tabpanel" id="release" aria-labelledby="tab-release" hidden></section>
+</main>
+</body>
+</html>
