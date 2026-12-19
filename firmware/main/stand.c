@@ -73,6 +73,42 @@ enum { HOTSPOT_HOLD_US = 4000000 };
 
 size_t stand_size(void) { return sizeof(Stand); }
 
+bool stand_download_offer(Stand *s, const char *boot, const char *offered_boot,
+                          uint32_t id, uint32_t size, int64_t local) {
+  if (!boot || !offered_boot || strcmp(boot, offered_boot) || !id ||
+      id <= s->download_seen || size < 8192 || size > 0x1e0000 || size % 4096)
+    return false;
+  s->download_seen = id;
+  s->download_size = size;
+  s->download_offset = 0;
+  s->download_progress_at = local;
+  s->downloading = true;
+  return true;
+}
+
+bool stand_download_chunk(Stand *s, uint32_t id, uint32_t offset, uint32_t size,
+                          int64_t local) {
+  if (!s->downloading || id != s->download_seen || local < s->download_progress_at ||
+      local - s->download_progress_at >= 300000000) {
+    if (s->downloading && local >= s->download_progress_at &&
+        local - s->download_progress_at >= 300000000)
+      s->downloading = false;
+    return false;
+  }
+  if (!size || offset != s->download_offset || size > s->download_size - offset)
+    return false;
+  s->download_offset += size;
+  s->download_progress_at = local;
+  return true;
+}
+
+void stand_download_cancel(Stand *s, uint32_t id) {
+  if (id >= s->download_seen) {
+    s->download_seen = id;
+    s->downloading = false;
+  }
+}
+
 /* Hue `n` (30° steps from red) at `level`, as R, G, B. */
 static void hue(int n, uint8_t level, uint8_t rgb[3]) {
   /* In half sextants: full within a sextant of the channel's own hue, half a

@@ -123,6 +123,10 @@ typedef struct {
   int64_t change_at, stepped_at;
   bool seek_fade;
   uint8_t level; /* percent */
+  /* Volatile download progress: never resumed after a reboot. */
+  uint32_t download_seen, download_size, download_offset;
+  int64_t download_progress_at;
+  bool downloading;
   /* Whether the identity record holds a key; the network, its address
    * families and DNS source; the last poll. */
   bool has_key;
@@ -160,6 +164,14 @@ bool stand_usb_wifi(const uint8_t *record, size_t n, uint8_t tag[STAND_USB_WIFI_
 
 size_t stand_size(void);
 void stand_init(Stand *s, const uint8_t mac[6]);
+
+/* A boot-bound offer and sequential successfully written range. These decide
+ * progress only: the shell must verify the image and never select a boot slot. */
+bool stand_download_offer(Stand *s, const char *boot, const char *offered_boot,
+                          uint32_t id, uint32_t size, int64_t local);
+bool stand_download_chunk(Stand *s, uint32_t id, uint32_t offset, uint32_t size,
+                          int64_t local);
+void stand_download_cancel(Stand *s, uint32_t id);
 
 /* The release the Manager names, to play from `start_time` (Manager µs), even
  * one older than what plays; `local` is the time of the call. Until then the

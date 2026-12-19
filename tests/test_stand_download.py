@@ -1,0 +1,51 @@
+"""Download decisions do not stop the native stand's playback."""
+
+import ctypes as c
+import unittest
+
+from stand_harness import Stand
+
+
+class Download(unittest.TestCase):
+    def test_interrupted_download_can_resume_before_five_minutes(self):
+        stand = Stand("a0b1c2d3e4f5")
+        offer = stand.lib.stand_download_offer
+        offer.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p, c.c_uint32,
+                          c.c_uint32, c.c_int64]
+        offer.restype = c.c_bool
+        chunk = stand.lib.stand_download_chunk
+        chunk.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint32, c.c_int64]
+        chunk.restype = c.c_bool
+        self.assertTrue(offer(stand.state, b"boot-1", b"boot-1", 1, 8192, 0))
+        self.assertTrue(chunk(stand.state, 1, 0, 4096, 1))
+        self.assertTrue(chunk(stand.state, 1, 4096, 4096, 299_999_999))
+
+    def test_timeout_withdrawal_and_reboot_require_a_fresh_offer(self):
+        stand = Stand("a0b1c2d3e4f5")
+        offer = stand.lib.stand_download_offer
+        offer.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p, c.c_uint32,
+                          c.c_uint32, c.c_int64]
+        offer.restype = c.c_bool
+        chunk = stand.lib.stand_download_chunk
+        chunk.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint32, c.c_int64]
+        chunk.restype = c.c_bool
+        cancel = stand.lib.stand_download_cancel
+        cancel.argtypes = [c.c_void_p, c.c_uint32]
+        self.assertTrue(offer(stand.state, b"boot-1", b"boot-1", 1, 8192, 0))
+        self.assertFalse(chunk(stand.state, 1, 0, 4096, 300_000_000))
+        self.assertFalse(offer(stand.state, b"boot-1", b"boot-1", 1, 8192, 300_000_001))
+        self.assertTrue(offer(stand.state, b"boot-1", b"boot-1", 2, 8192, 300_000_001))
+        cancel(stand.state, 2)
+        self.assertFalse(chunk(stand.state, 2, 0, 4096, 300_000_002))
+        self.assertFalse(offer(stand.state, b"boot-2", b"boot-1", 3, 8192, 0))
+
+    def test_withdrawal_before_offer_blocks_a_delayed_offer(self):
+        stand = Stand("a0b1c2d3e4f5")
+        offer = stand.lib.stand_download_offer
+        offer.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p, c.c_uint32,
+                          c.c_uint32, c.c_int64]
+        offer.restype = c.c_bool
+        cancel = stand.lib.stand_download_cancel
+        cancel.argtypes = [c.c_void_p, c.c_uint32]
+        cancel(stand.state, 4)
+        self.assertFalse(offer(stand.state, b"boot-1", b"boot-1", 4, 8192, 100))
