@@ -56,6 +56,8 @@ class Stand:
 
 
 class ManagerTest(unittest.TestCase):
+    clock = None  # Manager time in Unix µs; None for the real clock
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -66,7 +68,7 @@ class ManagerTest(unittest.TestCase):
         self.client = self.start()
 
     def start(self):
-        client = TestClient(create_app(self.database, self.key_file))
+        client = TestClient(create_app(self.database, self.key_file, self.clock))
         self.addCleanup(client.close)
         return client
 

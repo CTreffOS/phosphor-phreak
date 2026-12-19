@@ -3,6 +3,8 @@ import json
 import os
 import sqlite3
 import time
+from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -10,6 +12,9 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from show import MAC
+
+from . import shows
+from .shows import is_int
 
 # The stand shows its number in at most 6 bits.
 MAX_STAND_NUMBER = 63
@@ -34,10 +39,6 @@ def now_us():
     return time.time_ns() // 1000
 
 
-def is_int(value):
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def read_fleet_key(path):
     key = bytes.fromhex(Path(path).read_text().strip())
     if len(key) != 32:
@@ -49,8 +50,43 @@ def open_database(path):
     db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
-    db.executescript(SCHEMA)
+    db.executescript(SCHEMA + shows.SCHEMA)
     return db
+
+
+@contextmanager
+def transaction(db):
+    db.execute("BEGIN")
+    try:
+        yield
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    db.execute("COMMIT")
+
+
+def change(handler):
+    """Accept an operator change only as JSON with `X-Manager: 1`.
+
+    A cross-site form or fetch can't set the header without a preflight,
+    which this app never answers with CORS headers.
+    """
+
+    @wraps(handler)
+    async def checked(request):
+        if request.headers.get("X-Manager") != "1":
+            return JSONResponse({"error": "Send X-Manager: 1."}, status_code=403)
+        if request.headers.get("Content-Type", "").split(";")[0].strip() != (
+            "application/json"
+        ):
+            return JSONResponse({"error": "Send JSON."}, status_code=415)
+        try:
+            body = json.loads(await request.body())
+        except (ValueError, RecursionError):
+            return JSONResponse({"error": "Send valid JSON."}, status_code=400)
+        return await handler(request, body)
+
+    return checked
 
 
 def lowest_free_number(db):
@@ -125,7 +161,9 @@ def refused():
     return JSONResponse({"error": "refused"}, status_code=403)
 
 
-def create_app(database=None, fleet_key_file=None):
+def create_app(database=None, fleet_key_file=None, clock=None):
+    """The Manager app; `clock` gives Manager time in Unix µs (tests set it)."""
+    now_us_ = clock or now_us
     database = database or os.environ.get("MANAGER_DATABASE", "/data/manager.sqlite3")
     fleet_key = read_fleet_key(
         fleet_key_file or os.environ.get("MANAGER_FLEET_KEY", "/run/secrets/fleet_key")
@@ -140,7 +178,7 @@ def create_app(database=None, fleet_key_file=None):
         return hmac.digest(fleet_key, mac.encode("ascii"), "sha256")
 
     async def poll(request):
-        t2 = now_us()
+        t2 = now_us_()
         raw = await request.body()
         try:
             body = json.loads(raw)
@@ -159,22 +197,70 @@ def create_app(database=None, fleet_key_file=None):
         if counter <= counters.get((mac, boot_id), -1):
             return refused()
         counters[mac, boot_id] = counter
-        db.execute("BEGIN")
-        try:
+        with transaction(db):
             number = stand_number(db, mac, body.get("stand_number"))
             save_status(db, mac, body, t2)
             (identify,) = db.execute(
                 "SELECT identify FROM stands WHERE mac = ?", (mac,)
             ).fetchone()
-        except BaseException:
-            db.execute("ROLLBACK")
-            raise
-        db.execute("COMMIT")
+            shows.note_revisions(db, body.get("stored_revision"), body.get("playing"))
+            release = shows.delivery(db, body.get("stored_revision"))
         polls[mac] = body
-        return JSONResponse(
-            {"t2": t2, "t3": now_us(), "stand_number": number, "identify": identify}
-        )
+        answer = {"stand_number": number, "identify": identify}
+        if release:
+            answer["release"] = release
+        return JSONResponse({"t2": t2, "t3": now_us_()} | answer)
 
-    app = Starlette(routes=[Route("/stand/v1/poll", poll, methods=["POST"])])
+    async def get_draft(request):
+        return JSONResponse(shows.read_draft(db))
+
+    @change
+    async def put_draft(request, body):
+        try:
+            with transaction(db):
+                draft = shows.write_draft(db, body)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        if draft is None:
+            return JSONResponse(
+                {"error": "The draft changed meanwhile.", "draft": shows.read_draft(db)},
+                status_code=409,
+            )
+        return JSONResponse(draft)
+
+    @change
+    async def post_reset(request, body):
+        with transaction(db):
+            draft = shows.reset_draft(db)
+        if draft is None:
+            return JSONResponse({"error": "There is no release yet."}, status_code=409)
+        return JSONResponse(draft)
+
+    async def get_review(request):
+        return JSONResponse(shows.review(db, now_us_()))
+
+    @change
+    async def post_approve(request, body):
+        version = body.get("version") if isinstance(body, dict) else None
+        if not is_int(version):
+            return JSONResponse({"error": "Send the draft version."}, status_code=400)
+        with transaction(db):
+            status, answer = shows.approve(db, version, now_us_())
+        return JSONResponse(answer, status_code=status)
+
+    async def get_releases(request):
+        return JSONResponse(shows.history(db))
+
+    app = Starlette(
+        routes=[
+            Route("/stand/v1/poll", poll, methods=["POST"]),
+            Route("/api/draft", get_draft, methods=["GET"]),
+            Route("/api/draft", put_draft, methods=["PUT"]),
+            Route("/api/draft/reset", post_reset, methods=["POST"]),
+            Route("/api/release/review", get_review, methods=["GET"]),
+            Route("/api/release/approve", post_approve, methods=["POST"]),
+            Route("/api/releases", get_releases, methods=["GET"]),
+        ]
+    )
     app.state.polls = polls
     return app
