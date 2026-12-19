@@ -1,4 +1,4 @@
-import { get, post, notify } from "./api.js";
+import { clearNotice, get, post, notify } from "./api.js";
 import * as draft from "./draft.js";
 import { placeLabel } from "./labels.js";
 
@@ -67,8 +67,9 @@ async function change(path, body) {
   controls();
   try {
     display(await post(path, body));
+    clearNotice("device-test");
   } catch (error) {
-    notify(`Device test: ${error.message}`);
+    notify(`Device test: ${error.message}`, "device-test");
   } finally {
     sending = false;
     controls();
