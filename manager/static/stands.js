@@ -7,6 +7,30 @@ const REFRESH_MS = 2000;
 const SENT_MS = 6000;
 const list = document.getElementById("stand-list");
 const summary = document.getElementById("stands-summary");
+const slider = document.getElementById("fleet-brightness");
+const level = document.getElementById("fleet-level");
+let saving = false;
+
+slider.addEventListener("input", () => {
+  level.value = `${slider.value}%`;
+});
+
+slider.addEventListener("change", async () => {
+  saving = true;
+  slider.disabled = true;
+  level.value = `${slider.value}% · Saving…`;
+  try {
+    const saved = await post("/api/stands/brightness", { brightness: slider.valueAsNumber });
+    level.value = `${saved.brightness}% · Saved`;
+  } catch (error) {
+    level.value = "Save unconfirmed";
+    notify(`Could not confirm brightness: ${error.message}`);
+  } finally {
+    saving = false;
+    slider.disabled = false;
+    if (running) refresh();
+  }
+});
 
 let timer = null;
 let running = false;
@@ -34,6 +58,11 @@ async function refresh() {
   try {
     const answer = await get("/api/stands");
     if (mine !== loop) return;
+    if (!saving && !slider.matches(":active")) {
+      slider.value = answer.brightness;
+      slider.disabled = false;
+      level.value = `${answer.brightness}% · Saved`;
+    }
     render(answer.stands, answer.now);
     clearNotice("stands");
   } catch {
@@ -88,6 +117,10 @@ function card(stand, now) {
   item.append(button);
 
   item.append(el("div", { className: "plays", textContent: playsText(stand.plays) }));
+  item.append(el("div", {
+    className: "brightness",
+    textContent: `Brightness ${stand.effective_brightness}% · ${stand.brightness_status}`,
+  }));
 
   const facts = el("dl", { className: "facts" });
   fact(facts, "Last seen", lastSeen(stand.last_seen, now));
