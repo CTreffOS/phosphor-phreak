@@ -1,0 +1,281 @@
+import base64
+import http.server
+import io
+import json
+import os
+import struct
+import tempfile
+import threading
+import unittest
+import zlib
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from firmware import provision
+
+KEY = bytes(range(100, 132))
+PASSWORD = "correct horse battery staple"
+FLASHER_ARGS = {
+    "write_flash_args": ["--flash_mode", "dio", "--flash_size", "4MB", "--flash_freq", "80m"],
+    "flash_settings": {"flash_mode": "dio", "flash_size": "4MB", "flash_freq": "80m"},
+    "flash_files": {
+        "0x0": "bootloader/bootloader.bin",
+        "0x20000": "phosphor_phreak.bin",
+        "0x8000": "partition_table/partition-table.bin",
+        "0xf000": "ota_data_initial.bin",
+    },
+    "extra_esptool_args": {
+        "after": "hard_reset",
+        "before": "default_reset",
+        "stub": True,
+        "chip": "esp32c3",
+    },
+}
+SIZES = {
+    "bootloader/bootloader.bin": 0x5000,
+    "partition_table/partition-table.bin": 0xC00,
+    "ota_data_initial.bin": 0x2000,
+    "phosphor_phreak.bin": 0xCA440,
+}
+
+
+class FakeManager(http.server.ThreadingHTTPServer):
+    """Answers POST /api/provision like the Manager and records each request."""
+
+    def __init__(self):
+        self.requests = []
+        self.answer: tuple[int, dict] = (200, {"number": 7, "key": KEY.hex()})
+        manager = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                manager.requests.append((self.path, dict(self.headers), json.loads(body)))
+                status, answer = manager.answer
+                data = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, format, *args):
+                pass
+
+        super().__init__(("127.0.0.1", 0), Handler)
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.server_address[1]}"
+
+
+class FakeEsptool:
+    """Records esptool runs; keeps the bytes each write-flash run would write."""
+
+    def __init__(self, macs=("a0:b1:c2:d3:e4:f5",)):
+        self.macs = list(macs)
+        self.runs = []
+        self.written = []
+
+    def __call__(self, args):
+        self.runs.append(list(args))
+        if "read-mac" in args:
+            return f"Chip type: ESP32-C3\nMAC:                {self.macs.pop(0)}\nHard resetting...\n"
+        if "write-flash" in args:
+            tail = args[args.index("write-flash") + 1 :]
+            pairs = [a for a in tail if not a.startswith("--")]
+            pairs = [a for a in pairs if a not in ("dio", "4MB", "80m")]
+            self.written.append(
+                {int(o, 16): Path(f).read_bytes() for o, f in zip(pairs[::2], pairs[1::2])}
+            )
+            return "Hash of data verified.\n"
+        raise AssertionError(f"unexpected esptool run {args}")
+
+
+class ProvisionTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.build = self.folder / "build"
+        for name, size in SIZES.items():
+            (self.build / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.build / name).write_bytes(bytes([len(name)]) * size)
+        (self.build / "flasher_args.json").write_text(json.dumps(FLASHER_ARGS))
+        self.manager = FakeManager()
+        threading.Thread(target=self.manager.serve_forever, daemon=True).start()
+        self.addCleanup(self.manager.server_close)
+        self.addCleanup(self.manager.shutdown)
+        self.esptool = FakeEsptool()
+        self.prompts = []
+        self.waits = []
+        self.next_stands = 0  # stands the operator plugs in when asked
+
+    def ask(self, prompt):
+        self.prompts.append(prompt)
+        return PASSWORD
+
+    def wait(self, prompt):
+        self.waits.append(prompt)
+        if len(self.waits) > self.next_stands:
+            raise KeyboardInterrupt
+
+    def run_script(self, *args, environ=None, manager=None):
+        out = io.StringIO()
+        argv = ["--manager", manager or self.manager.url, "--build", str(self.build), *args]
+        environ = {"MANAGER_PASSWORD": PASSWORD} if environ is None else environ
+        with redirect_stdout(out):
+            try:
+                provision.main(
+                    argv, esptool=self.esptool, ask=self.ask, wait=self.wait, environ=environ
+                )
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def flashed(self):
+        (written,) = self.esptool.written
+        return written
+
+
+class Provisioning(ProvisionTest):
+    def test_the_stand_is_registered_with_the_manager(self):
+        self.run_script()
+
+        ((path, headers, body),) = self.manager.requests
+        self.assertEqual(path, "/api/provision")
+        self.assertEqual(body, {"mac": "a0b1c2d3e4f5"})
+        self.assertEqual(headers["X-Manager"], "1")
+        self.assertEqual(headers["Content-Type"], "application/json")
+        user, password = base64.b64decode(headers["Authorization"].split()[1]).decode().split(":", 1)
+        self.assertEqual((user, password), ("operator", PASSWORD))
+
+    def test_the_identity_record_holds_magic_version_number_key_and_crc(self):
+        self.run_script()
+
+        record = self.flashed()[0x11000]
+        self.assertEqual(len(record), 0x1000)
+        self.assertEqual(record[:4], b"PPID")
+        self.assertEqual(record[4], 1)
+        self.assertEqual(record[5], 7)
+        self.assertEqual(record[6:38], KEY)
+        (crc,) = struct.unpack("<I", record[38:42])
+        self.assertEqual(crc, zlib.crc32(record[:38]))
+        self.assertEqual(record[42:], b"\xff" * (0x1000 - 42))
+
+    def test_one_esptool_run_writes_the_build_erases_otadata_and_leaves_nvs_alone(self):
+        self.run_script()
+
+        flash = [run for run in self.esptool.runs if "write-flash" in run]
+        self.assertEqual(len(flash), 1)
+        written = self.flashed()
+        self.assertEqual(sorted(written), [0x0, 0x8000, 0xF000, 0x11000, 0x20000])
+        self.assertEqual(written[0x0], (self.build / "bootloader/bootloader.bin").read_bytes())
+        self.assertEqual(written[0x20000], (self.build / "phosphor_phreak.bin").read_bytes())
+        self.assertEqual(written[0xF000], (self.build / "ota_data_initial.bin").read_bytes())
+        for offset, data in written.items():
+            self.assertFalse(offset < 0xF000 and offset + len(data) > 0x9000, hex(offset))
+        run = flash[0]
+        self.assertEqual(run[run.index("--chip") + 1], "esp32c3")
+        self.assertEqual(run[run.index("--after") + 1], "hard-reset")
+        self.assertIn("--flash-mode", run)
+
+    def test_the_operator_is_told_the_stand_number(self):
+        code, out = self.run_script()
+
+        self.assertEqual(code, 0)
+        self.assertIn("Stand 7: check the strip, put the sticker on", out)
+
+    def test_the_port_is_passed_to_esptool(self):
+        self.run_script("--port", "/dev/ttyACM3")
+
+        for run in self.esptool.runs:
+            self.assertEqual(run[run.index("--port") + 1], "/dev/ttyACM3")
+
+
+class ManagerTrouble(ProvisionTest):
+    def test_nothing_is_flashed_when_the_manager_cant_be_reached(self):
+        closed = http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+        url = f"http://127.0.0.1:{closed.server_address[1]}"
+        closed.server_close()
+
+        code, out = self.run_script(manager=url)
+
+        self.assertNotEqual(code, 0)
+        self.assertFalse(self.esptool.written)
+
+    def test_a_requested_number_another_stand_holds_stops_with_a_hint(self):
+        self.manager.answer = (409, {"error": "Stand 5 is another stand (a0b1c2d3e4f6)."})
+
+        code, out = self.run_script("--number", "5")
+
+        self.assertNotEqual(code, 0)
+        self.assertIn("--replace", str(code) + out)
+        self.assertEqual(self.manager.requests[0][2], {"mac": "a0b1c2d3e4f5", "number": 5})
+        self.assertFalse(self.esptool.written)
+
+    def test_replace_asks_the_manager_to_move_the_number(self):
+        self.manager.answer = (200, {"number": 5, "key": KEY.hex()})
+
+        self.run_script("--number", "5", "--replace")
+
+        self.assertEqual(
+            self.manager.requests[0][2], {"mac": "a0b1c2d3e4f5", "number": 5, "replace": True}
+        )
+        self.assertEqual(self.flashed()[0x11000][5], 5)
+
+    def test_a_wrong_password_flashes_nothing(self):
+        self.manager.answer = (401, {})
+
+        code, out = self.run_script()
+
+        self.assertNotEqual(code, 0)
+        self.assertFalse(self.esptool.written)
+
+
+class Password(ProvisionTest):
+    def test_the_password_comes_from_the_environment_without_a_prompt(self):
+        self.run_script()
+
+        self.assertEqual(self.prompts, [])
+
+    def test_loop_asks_for_the_password_once(self):
+        self.esptool.macs = ["a0:b1:c2:d3:e4:f5", "a0:b1:c2:d3:e4:f6"]
+        self.next_stands = 1
+
+        code, out = self.run_script("--loop", environ={})
+
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertEqual(len(self.esptool.written), 2)
+        self.assertEqual(
+            [r[2]["mac"] for r in self.manager.requests], ["a0b1c2d3e4f5", "a0b1c2d3e4f6"]
+        )
+
+    def test_loop_with_a_number_is_refused(self):
+        code, out = self.run_script("--loop", "--number", "5")
+
+        self.assertNotEqual(code, 0)
+        self.assertFalse(self.manager.requests)
+
+    def test_the_password_is_never_written_to_disk(self):
+        scratch = self.folder / "scratch"
+        scratch.mkdir()
+        cwd = os.getcwd()
+        os.chdir(scratch)
+        self.addCleanup(os.chdir, cwd)
+        with patch.object(tempfile, "tempdir", str(scratch)), patch.dict(
+            os.environ, {"HOME": str(scratch), "TMPDIR": str(scratch)}
+        ):
+            self.run_script(environ={})
+
+        self.assertEqual(len(self.esptool.written), 1)
+        for path in self.folder.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(PASSWORD.encode(), path.read_bytes(), path)
+
+
+if __name__ == "__main__":
+    unittest.main()

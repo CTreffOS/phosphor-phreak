@@ -24,7 +24,6 @@
 #include "mbedtls/sha256.h"
 #include "nvs_flash.h"
 #include "engine.h"
-#include "provision.h"
 #include "stand.h"
 #include "wifi_setup.h"
 
@@ -44,7 +43,12 @@ static atomic_bool online, scanning, connecting;
 static atomic_bool pending_firmware;
 static char token[33], boot_id[17], build_id[65], live_hash[65] = "-";
 static nvs_handle_t store;
-static network_settings_t network = {.ssid=AP_SSID,.password=AP_PASS,.channel=CHANNEL};
+/* Until ticket 14: no built-in network, only one stored through the setup page. */
+static network_settings_t network;
+/* The fleet key left the firmware. Until tickets 14 and 16 remove the HTTP
+ * endpoints and the old setup hotspot, they are keyed with a random value
+ * per boot, so nothing can authenticate to them. */
+static uint8_t key[32];
 static SemaphoreHandle_t mutex;
 static rmt_channel_handle_t channel;
 static rmt_encoder_handle_t encoder;
@@ -193,7 +197,7 @@ static void announce(void *arg) {
     if (!pending_firmware && !pressed && (setup_gesture || (!joined && now_ms()>45000 &&
         (wifi_setup_testing() || unassigned))))
       wifi_setup_request(store);
-    if (!online && !connecting && !scanning && now_ms() > scan) {
+    if (network.ssid[0] && !online && !connecting && !scanning && now_ms() > scan) {
       wifi_scan_config_t cfg = {.ssid = (uint8_t *)network.ssid, .channel = network.channel};
       scanning = esp_wifi_scan_start(&cfg, false) == ESP_OK;
       scan = now_ms() + 10000;
@@ -338,6 +342,7 @@ failed:
   return httpd_resp_sendstr(r, "Update rejected.");
 }
 void app_main(void) {
+  esp_fill_random(key, sizeof(key));
   ESP_ERROR_CHECK(nvs_flash_init());
   ESP_ERROR_CHECK(nvs_open("fleet", NVS_READWRITE, &store));
   wifi_setup_load(store,&network);

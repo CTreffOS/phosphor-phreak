@@ -31,24 +31,30 @@ sich als Projekt mit dem lila Standardpuls öffnen.
 ## Show-Firmware per USB einrichten
 
 Voraussetzung: ESP-IDF 5.5.6 mit aktiviertem Build-Environment für ESP32-C3,
-Rust mit `rustup target add riscv32imc-unknown-none-elf` sowie Python mit
-PyYAML. Der Build geht von 4 MB Flash und einem SK6812-Streifen mit zwölf
-GRBW-Pixeln an GPIO3 aus. Diese Annahmen am ersten Board prüfen.
+Rust mit `rustup target add riscv32imc-unknown-none-elf` sowie die
+Python-Umgebung aus `requirements.txt` (`.venv`, mit esptool). Der Build geht
+von 4 MB Flash und einem SK6812-Streifen mit zwölf GRBW-Pixeln an GPIO3 aus.
+Diese Annahmen am ersten Board prüfen.
 
-1. `cp -n secrets.example.yaml secrets.yaml` und die lokalen WLAN-Zugangsdaten
-   eintragen. Den 2,4-GHz-Accesspoint auf einen festen Kanal stellen und
-   Client-Isolation ausschalten. Der Rechner muss UDP-Port 40403 für die
-   Statusmeldungen empfangen und TCP-Port 80 der Geräte erreichen können.
-2. `python firmware/provision.py --channel 6` (statt 6 den tatsächlichen
-   Kanal verwenden). Das erzeugt einmalig `fleet.key` und schreibt die
-   privaten Build-Einstellungen. **Denselben Schlüssel aufbewahren** und
-   dasselbe Image für die ganze Flotte verwenden. Firmware-Binaries enthalten
-   die lokalen Zugangsdaten; nicht öffentlich verteilen.
-3. `idf.py -C firmware set-target esp32c3`, dann
-   `idf.py -C firmware -DPROJECT_VER=0.3.3 build`. Den ersten Stand mit
-   `idf.py -C firmware -p /dev/ttyACM0 flash monitor` über USB einrichten.
-   Beim Wechsel von ESPHome ist dieser USB-Schritt wegen der eigenen
-   Partitionstabelle erforderlich.
+1. `idf.py -C firmware set-target esp32c3`, dann
+   `idf.py -C firmware -DPROJECT_VER=0.3.3 build`. Ein Build passt für alle
+   Stände und enthält kein Geheimnis.
+2. Stand per USB anschließen und
+   `.venv/bin/python firmware/provision.py` starten. Das Skript liest die MAC,
+   meldet den Stand beim **Manager** an (Basicauth-Benutzer `operator`,
+   Passwort aus `MANAGER_PASSWORD` oder einmalig abgefragt und nie
+   gespeichert), erhält **Standnummer** und Standschlüssel und schreibt
+   Firmware und Identitätsdatensatz (0x11000) in einem esptool-Lauf. NVS mit
+   Show, Testnetz und Helligkeit bleibt erhalten. Ist der Manager nicht
+   erreichbar, wird nichts geflasht.
+3. Das Skript meldet „Stand N: check the strip, put the sticker on“. Den
+   Aufkleber mit der Nummer anbringen.
+
+Optionen: `--loop` für mehrere Stände nacheinander (Passwort nur einmal),
+`--number N` für eine bestimmte Nummer, `--replace` zusammen mit `--number`,
+um die Nummer von einem anderen Board zu übernehmen, `--port` und
+`--manager` (Standard `https://manager.phosphor-phreak.de`). Ein bekannter
+Stand behält seine Nummer.
 
 ### WLAN ohne erneuten USB-Flash wechseln
 
@@ -57,8 +63,9 @@ ohne RESET zu drücken. Ohne freigegebene Show öffnet der Stand die
 Einrichtung auch automatisch, wenn er beim Start innerhalb von 45 Sekunden
 keine IP erhält. Im Einrichtungsmodus pausiert die Show.
 
-Am Rechner mit `fleet.key` zeigt `python3 firmware/setup_password.py <MAC>`
-das individuelle Hotspot-Passwort. Ab 0.3.1 verwenden Hotspot und DHCP-Hostname
+Firmware, die mit `firmware/provision.py` eingerichtet wurde, hat keinen
+Flottenschlüssel mehr; ihr Einrichtungs-Hotspot ist bis zum neuen
+BOOT-Hotspot für das Testnetz nicht nutzbar. Für ältere Firmware gilt: Ab 0.3.1 verwenden Hotspot und DHCP-Hostname
 denselben Namen. Firmware 0.3.2 kombiniert 64 Farbnamen mit 64 Lichtmotiven,
 z. B. `Phosphor-Berry-Bolt-2D9588`. Beim Update von 0.3.1 können sich
 die Wörter ändern; MAC, Zuordnung und Hotspot-Passwort bleiben gleich. Die beiden Wörter

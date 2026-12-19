@@ -3,6 +3,7 @@
 
 import argparse
 import getpass
+import hmac
 from dataclasses import dataclass, field
 import http.client
 import os
@@ -19,10 +20,18 @@ import warnings
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "editor"))
 from stand_name import setup_networks
-if __package__:
-    from .setup_credentials import load_key, setup_password
-else:
-    from setup_credentials import load_key, setup_password
+
+
+def load_key(path):
+    key = bytes.fromhex(path.read_text().strip())
+    if len(key) != 32:
+        raise ValueError("Expected a 32-byte fleet key.")
+    return key
+
+
+def setup_password(key, mac):
+    """The old firmware's setup hotspot password (retired with this script)."""
+    return hmac.digest(key, ("wifi-setup:" + mac).encode(), "sha256")[:8].hex()
 
 
 @dataclass(frozen=True)

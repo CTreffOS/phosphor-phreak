@@ -13,27 +13,8 @@ from starlette.routing import Route
 
 from show import MAC
 
-from . import shows
+from . import shows, stands
 from .checks import is_count, is_int
-
-# The stand shows its number in at most 6 bits.
-MAX_STAND_NUMBER = 63
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS stands (
-    mac TEXT PRIMARY KEY,
-    number INTEGER UNIQUE,
-    renumbered INTEGER NOT NULL DEFAULT 0,
-    identify INTEGER NOT NULL DEFAULT 0,
-    last_seen INTEGER,
-    firmware TEXT,
-    build TEXT,
-    boot_id TEXT,
-    stored_revision INTEGER,
-    playing_revision INTEGER
-);
-"""
-
 
 def now_us():
     return time.time_ns() // 1000
@@ -50,7 +31,7 @@ def open_database(path):
     db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
-    db.executescript(SCHEMA + shows.SCHEMA)
+    db.executescript(stands.SCHEMA + shows.SCHEMA)
     return db
 
 
@@ -87,70 +68,6 @@ def operator_change(handler):
         return await handler(request, body)
 
     return checked
-
-
-def lowest_free_number(db):
-    number = 1
-    for (taken,) in db.execute(
-        "SELECT number FROM stands WHERE number IS NOT NULL ORDER BY number"
-    ):
-        if taken != number:
-            break
-        number += 1
-    return number
-
-
-def stand_number(db, mac, reported):
-    """The Manager's stand number for a genuine stand, assigning one if needed.
-
-    A known MAC keeps the Manager's number. An unknown MAC has its reported
-    number adopted if no other stand holds it and it can be displayed. Any
-    other stand, including a known MAC that lost its number to another,
-    gets the lowest free number and is flagged renumbered.
-    """
-    row = db.execute("SELECT number FROM stands WHERE mac = ?", (mac,)).fetchone()
-    if row and row["number"] is not None:
-        return row["number"]
-    adoptable = (
-        row is None
-        and is_int(reported)
-        and 1 <= reported <= MAX_STAND_NUMBER
-        and not db.execute(
-            "SELECT 1 FROM stands WHERE number = ?", (reported,)
-        ).fetchone()
-    )
-    number = reported if adoptable else lowest_free_number(db)
-    db.execute(
-        "INSERT INTO stands (mac, number, renumbered) VALUES (?, ?, ?)"
-        " ON CONFLICT (mac) DO UPDATE"
-        " SET number = excluded.number, renumbered = excluded.renumbered",
-        (mac, number, int(not adoptable)),
-    )
-    return number
-
-
-def save_status(db, mac, body, seen):
-    def text(key):
-        value = body.get(key)
-        return value if isinstance(value, str) else None
-
-    def revision(key):
-        value = body.get(key)
-        return value if is_count(value) else None
-
-    db.execute(
-        "UPDATE stands SET last_seen = ?, firmware = ?, build = ?, boot_id = ?,"
-        " stored_revision = ?, playing_revision = ? WHERE mac = ?",
-        (
-            seen,
-            text("firmware"),
-            text("build"),
-            text("boot_id"),
-            revision("stored_revision"),
-            revision("playing"),
-            mac,
-        ),
-    )
 
 
 def malformed():
@@ -198,8 +115,8 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             return refused()
         counters[mac, boot_id] = counter
         with transaction(db):
-            number = stand_number(db, mac, body.get("stand_number"))
-            save_status(db, mac, body, t2)
+            number = stands.stand_number(db, mac, body.get("stand_number"))
+            stands.save_status(db, mac, body, t2)
             (identify,) = db.execute(
                 "SELECT identify FROM stands WHERE mac = ?", (mac,)
             ).fetchone()
@@ -248,6 +165,29 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             status, answer = shows.approve(db, version, manager_now())
         return JSONResponse(answer, status_code=status)
 
+    @operator_change
+    async def post_provision(request, body):
+        if not isinstance(body, dict):
+            body = {}
+        mac, number, replace = body.get("mac"), body.get("number"), body.get("replace", False)
+        if (
+            not isinstance(mac, str)
+            or not MAC.fullmatch(mac)
+            or not (number is None or is_int(number) and 1 <= number <= stands.MAX_STAND_NUMBER)
+            or not isinstance(replace, bool)
+        ):
+            return JSONResponse(
+                {"error": "Send a MAC (12 lowercase hex digits), and optionally"
+                 f" a number from 1 to {stands.MAX_STAND_NUMBER} and replace."},
+                status_code=400,
+            )
+        try:
+            with transaction(db):
+                number = stands.provision(db, mac, number, replace)
+        except stands.Refused as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+        return JSONResponse({"number": number, "key": stand_key(mac).hex()})
+
     async def get_releases(request):
         return JSONResponse(shows.history(db))
 
@@ -260,6 +200,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/release/review", get_review, methods=["GET"]),
             Route("/api/release/approve", post_approve, methods=["POST"]),
             Route("/api/releases", get_releases, methods=["GET"]),
+            Route("/api/provision", post_provision, methods=["POST"]),
         ]
     )
     app.state.polls = polls
