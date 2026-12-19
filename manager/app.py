@@ -15,7 +15,7 @@ from starlette.staticfiles import StaticFiles
 import show
 from show import MAC
 
-from . import firmware, shows, stands
+from . import device_test, firmware, shows, stands
 from .checks import is_count, is_int
 
 STATIC = Path(__file__).parent / "static"
@@ -47,7 +47,7 @@ def open_database(path):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA)
+    db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA + device_test.SCHEMA)
     return db
 
 
@@ -156,13 +156,37 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             ).fetchone()
             shows.note_revisions(db, body.get("stored_revision"), body.get("playing"))
             release = shows.delivery(db, body.get("stored_revision"))
+            test = device_test.delivery(db, body, t2)
         polls[mac] = body
         answer = {"stand_number": number, "identify": identify}
+        if test:
+            answer["device_test"] = test
         if stands.valid_level(body.get("level")):
             answer["level"] = stands.brightness(db)
         if release:
             answer["release"] = release
         return JSONResponse({"t2": t2, "t3": manager_now()} | answer)
+
+    async def get_test(request):
+        return JSONResponse(device_test.status(db, polls, manager_now()))
+
+    @operator_change
+    async def post_test(request, body):
+        try:
+            with transaction(db):
+                device_test.issue(db, polls, body, manager_now())
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except stands.Refused as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+        return await get_test(request)
+
+    @operator_change
+    async def end_test(request, body):
+        if not isinstance(body, dict) or not is_count(body.get("id")):
+            return JSONResponse({"error": "Choose a device test."}, status_code=400)
+        db.execute("UPDATE device_test SET ending = 1 WHERE id = ?", (body["id"],))
+        return await get_test(request)
 
     async def get_draft(request):
         return JSONResponse(shows.read_draft(db))
@@ -302,6 +326,9 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Mount("/static", StaticFiles(directory=STATIC), name="static"),
             Mount("/fonts", StaticFiles(directory=FONTS), name="fonts"),
             Route("/stand/v1/poll", poll, methods=["POST"]),
+            Route("/api/device-test", get_test, methods=["GET"]),
+            Route("/api/device-test", post_test, methods=["POST"]),
+            Route("/api/device-test/end", end_test, methods=["POST"]),
             Route("/api/draft", get_draft, methods=["GET"]),
             Route("/api/draft", put_draft, methods=["PUT"]),
             Route("/api/draft/reset", post_reset, methods=["POST"]),

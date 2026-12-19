@@ -37,6 +37,8 @@ def library():
         lib.stand_release.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_int64, c.c_int64]
         lib.stand_release.restype = c.c_bool
         lib.stand_stop.argtypes = [c.c_void_p]
+        lib.stand_device_test.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p, c.c_uint32,
+                                          c.c_char_p, c.c_size_t] + [c.c_int64] * 3
         lib.stand_time_sample.argtypes = [c.c_void_p] + [c.c_int64] * 4 + [c.c_bool]
         lib.stand_manager_time.argtypes = [c.c_void_p, c.c_int64]
         lib.stand_manager_time.restype = c.c_int64
@@ -129,6 +131,10 @@ class Stand:
 
     def stop(self):
         self.lib.stand_stop(self.state)
+
+    def device_test(self, boot, offered_boot, number, pp01, ttl, t1, local):
+        self.lib.stand_device_test(self.state, boot.encode(), offered_boot.encode(), number,
+                                   pp01, len(pp01 or b""), ttl, t1, local)
 
     def time_sample(self, t1, t2, t3, t4, new_connection=False):
         self.lib.stand_time_sample(self.state, t1, t2, t3, t4, new_connection)

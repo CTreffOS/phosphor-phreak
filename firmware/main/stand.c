@@ -197,6 +197,38 @@ bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
 
 void stand_stop(Stand *s) { s->playing.size = s->next.size = 0; }
 
+void stand_device_test(Stand *s, const char *boot, const char *offered_boot,
+                       uint32_t id, const uint8_t *pp01, size_t n,
+                       int64_t ttl, int64_t t1, int64_t local) {
+  if (strcmp(boot, offered_boot) || id < s->test_seen)
+    return;
+  if (!pp01) {
+    s->test_seen = id;
+    s->test_size = 0;
+    return;
+  }
+  /* Charge the whole round trip against the offer, even before clock sync. */
+  if (id == s->test_seen || ttl <= 0 || ttl > 15000000 || local < t1 ||
+      local - t1 >= ttl || n > sizeof(s->test))
+    return;
+  uint32_t length = pp_length(pp01, n);
+  if (!length || pp01[12] != 1 || memcmp(pp01 + HEADER, s->mac, 6))
+    return;
+  memcpy(s->test, pp01, n);
+  s->test_size = n;
+  s->test_length_ms = length;
+  s->test_seen = id;
+  s->test_from = local;
+  s->test_release = revision(shown(s, stand_manager_time(s, local)));
+}
+
+static int64_t test_remaining(const Stand *s, int64_t local) {
+  int64_t elapsed = local - s->test_from;
+  return s->test_size && elapsed >= 0 && elapsed < 120000000 &&
+         revision(shown(s, stand_manager_time(s, local))) == s->test_release
+             ? 120000000 - elapsed : 0;
+}
+
 /* Each exchange bounds the offset by its midpoint +/- half its RTT.
  * Project those intervals to the newest poll. The width of their intersection
  * is concave in drift: its slope is the age of the tightest upper bound
@@ -513,11 +545,18 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
       memset(grbw, BLINK_LEVEL, STAND_PIXELS * 4);
     return;
   }
+  uint8_t rgbw[4];
+  if (test_remaining(s, local)) {
+    uint32_t ms = ((local - s->test_from) / 1000) % s->test_length_ms;
+    pp_color(s->test, s->test_size, s->test[HEADER + 6], s->test[HEADER + 7], ms, rgbw);
+    for (int i = 0; i < STAND_PIXELS; i++)
+      put(grbw + 4 * i, rgbw, s->level);
+    return;
+  }
   if (local >= s->number_from && local - s->number_from < NUMBER_US) {
     show_number(s, local - s->number_from, grbw);
     return;
   }
-  uint8_t rgbw[4];
   if (!xy) {
     /* No release here: the offline animation, at absolute levels, on the
      * stand's own timer, since stands needn't agree on it. */
@@ -620,6 +659,8 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
   add_string(&j, status->build);
   add(&j, ",\"boot_id\":");
   add_string(&j, status->boot_id);
+  add(&j, ",\"test_seen\":%" PRIu32 ",\"test_remaining\":%" PRId64,
+      s->test_seen, test_remaining(s, local));
   /* Uptime in whole seconds, for reading; t1 carries the µs. */
   add(&j, ",\"counter\":%" PRIu32 ",\"uptime\":%" PRId64 ",\"stored_revision\":",
       status->counter, local / 1000000);
