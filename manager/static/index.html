@@ -17,6 +17,10 @@
     <button role="tab" id="tab-release" aria-controls="release" aria-selected="false">Release</button>
   </nav>
 </header>
+<div class="notice" id="test-banner" hidden>
+  <span id="test-status"></span>
+  <button type="button" id="test-end">End test</button>
+</div>
 <div class="notice" id="notice" hidden>
   <span id="notice-text" role="status"></span>
   <button type="button" id="notice-dismiss">Dismiss</button>
@@ -50,6 +54,13 @@
   </section>
   <section role="tabpanel" id="timeline" aria-labelledby="tab-timeline" hidden>
     <h2 class="section">Timeline</h2>
+    <fieldset class="toolbar" id="device-test">
+      <legend>Test on device · Draft</legend>
+      <label>Place <select id="test-place"></select></label>
+      <label>Stand <select id="test-stand"></select></label>
+      <button type="button" id="test-start" disabled>Test</button>
+      <span class="summary" id="test-hint"></span>
+    </fieldset>
     <div class="room">
       <div class="stage">
         <div class="toolbar">
@@ -154,6 +165,17 @@
     <h3 class="section">History</h3>
     <p class="summary" id="history-summary"></p>
     <ol class="history-list" id="history-list"></ol>
+    <dialog id="restore" aria-labelledby="restore-title">
+      <h2 class="section" id="restore-title"></h2>
+      <p id="restore-summary"></p>
+      <ul class="problems" id="restore-changes"></ul>
+      <ol class="review-list" id="restore-places"></ol>
+      <p id="restore-problem" role="alert"></p>
+      <div class="row">
+        <button type="button" class="primary" id="restore-approve">Approve restore</button>
+        <button type="button" id="restore-cancel">Cancel</button>
+      </div>
+    </dialog>
   </section>
 </main>
 </body>

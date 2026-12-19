@@ -26,6 +26,7 @@ enum {
   STAND_MAX_PLACES = 255,
   STAND_MAX_CUES = 32,
   STAND_MAX_SHOW = 14 + 8 * STAND_MAX_PLACES + 13 * STAND_MAX_CUES,
+  STAND_MAX_TEST = 14 + 8 + 13 * STAND_MAX_CUES,
   /* The offline animation: a PP01 show of one place and 24 cues. */
   STAND_OFFLINE_CUES = 24,
   STAND_OFFLINE_SHOW = 14 + 8 + 13 * STAND_OFFLINE_CUES,
@@ -81,6 +82,11 @@ typedef struct {
   uint8_t mac[6];
   /* The release playing, and the newest one, which takes over from it. */
   StandRelease playing, next;
+  uint8_t test[STAND_MAX_TEST];
+  size_t test_size;
+  uint32_t test_length_ms, test_seen;
+  int64_t test_from;
+  uint64_t test_release;
   /* Identify runs from local time `identify_from`. `identify_seen` is the
    * Manager's counter as last seen, once `answered` since boot. */
   int64_t identify_from;
@@ -171,6 +177,12 @@ bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
 
 /* Drop the releases; the clock estimate stays. */
 void stand_stop(Stand *s);
+
+/* A boot-bound device test. A NULL image withdraws this and earlier offers.
+ * ttl is the remaining offer time at the Manager when it received the poll. */
+void stand_device_test(Stand *s, const char *boot, const char *offered_boot,
+                       uint32_t id, const uint8_t *pp01, size_t n,
+                       int64_t ttl, int64_t t1, int64_t local);
 
 /* One poll's four timestamps: t1 sent and t4 received (local), t2 received and
  * t3 sent (Manager). Call it as soon as the answer arrives: a correction

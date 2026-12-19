@@ -15,7 +15,7 @@ from starlette.staticfiles import StaticFiles
 import show
 from show import MAC
 
-from . import firmware, shows, stands
+from . import device_test, firmware, shows, stands
 from .checks import is_count, is_int
 
 STATIC = Path(__file__).parent / "static"
@@ -47,7 +47,10 @@ def open_database(path):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA)
+    db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA + device_test.SCHEMA)
+    if not any(row["name"] == "adjustment" for row in db.execute("PRAGMA table_info(stands)")):
+        db.execute("ALTER TABLE stands ADD COLUMN adjustment INTEGER NOT NULL DEFAULT 100"
+                   " CHECK (adjustment BETWEEN 0 AND 100)")
     return db
 
 
@@ -151,18 +154,42 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         with transaction(db):
             number = stands.stand_number(db, mac, body.get("stand_number"))
             stands.save_status(db, mac, body, t2)
-            (identify,) = db.execute(
-                "SELECT identify FROM stands WHERE mac = ?", (mac,)
+            identify, adjustment = db.execute(
+                "SELECT identify, adjustment FROM stands WHERE mac = ?", (mac,)
             ).fetchone()
             shows.note_revisions(db, body.get("stored_revision"), body.get("playing"))
             release = shows.delivery(db, body.get("stored_revision"))
+            test = device_test.delivery(db, body, t2)
         polls[mac] = body
         answer = {"stand_number": number, "identify": identify}
+        if test:
+            answer["device_test"] = test
         if stands.valid_level(body.get("level")):
-            answer["level"] = stands.brightness(db)
+            answer["level"] = stands.effective_brightness(stands.brightness(db), adjustment)
         if release:
             answer["release"] = release
         return JSONResponse({"t2": t2, "t3": manager_now()} | answer)
+
+    async def get_test(request):
+        return JSONResponse(device_test.status(db, polls, manager_now()))
+
+    @operator_change
+    async def post_test(request, body):
+        try:
+            with transaction(db):
+                device_test.issue(db, polls, body, manager_now())
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except stands.Refused as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+        return await get_test(request)
+
+    @operator_change
+    async def end_test(request, body):
+        if not isinstance(body, dict) or not is_count(body.get("id")):
+            return JSONResponse({"error": "Choose a device test."}, status_code=400)
+        db.execute("UPDATE device_test SET ending = 1 WHERE id = ?", (body["id"],))
+        return await get_test(request)
 
     async def get_draft(request):
         return JSONResponse(shows.read_draft(db))
@@ -201,12 +228,21 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         return JSONResponse(shows.review(db, manager_now()))
 
     @operator_change
+    async def post_restore_review(request, body):
+        source = body.get("restore") if isinstance(body, dict) else None
+        status, answer = shows.restore_review(db, source, manager_now())
+        return JSONResponse(answer, status_code=status)
+
+    @operator_change
     async def post_approve(request, body):
         version = body.get("version") if isinstance(body, dict) else None
-        if not is_count(version):
-            return JSONResponse({"error": "Send the draft version."}, status_code=400)
         with transaction(db):
-            status, answer = shows.approve(db, version, manager_now())
+            if isinstance(body, dict) and "restore" in body:
+                status, answer = shows.approve_restore(db, body, manager_now())
+            elif is_count(version):
+                status, answer = shows.approve(db, version, manager_now())
+            else:
+                return JSONResponse({"error": "Send the draft version."}, status_code=400)
         return JSONResponse(answer, status_code=status)
 
     @operator_change
@@ -244,6 +280,17 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             return JSONResponse({"error": "Send an integer from 0 to 100."}, status_code=400)
         db.execute("UPDATE fleet SET brightness = ?", (level,))
         return JSONResponse({"brightness": level})
+
+    @operator_change
+    async def post_adjustment(request, body):
+        adjustment = body.get("adjustment") if isinstance(body, dict) else None
+        if not stands.valid_level(adjustment):
+            return JSONResponse({"error": "Send an integer from 0 to 100."}, status_code=400)
+        changed = db.execute("UPDATE stands SET adjustment = ? WHERE mac = ?",
+                             (adjustment, request.path_params["mac"]))
+        if not changed.rowcount:
+            return JSONResponse({"error": "No such stand."}, status_code=404)
+        return JSONResponse({"adjustment": adjustment})
 
     @operator_change
     async def post_identify(request, body):
@@ -293,17 +340,22 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Mount("/static", StaticFiles(directory=STATIC), name="static"),
             Mount("/fonts", StaticFiles(directory=FONTS), name="fonts"),
             Route("/stand/v1/poll", poll, methods=["POST"]),
+            Route("/api/device-test", get_test, methods=["GET"]),
+            Route("/api/device-test", post_test, methods=["POST"]),
+            Route("/api/device-test/end", end_test, methods=["POST"]),
             Route("/api/draft", get_draft, methods=["GET"]),
             Route("/api/draft", put_draft, methods=["PUT"]),
             Route("/api/draft/reset", post_reset, methods=["POST"]),
             Route("/api/preview", post_preview, methods=["POST"]),
             Route("/api/release/review", get_review, methods=["GET"]),
+            Route("/api/release/restore/review", post_restore_review, methods=["POST"]),
             Route("/api/release/approve", post_approve, methods=["POST"]),
             Route("/api/release/status", get_status, methods=["GET"]),
             Route("/api/live", get_live, methods=["GET"]),
             Route("/api/releases", get_releases, methods=["GET"]),
             Route("/api/stands", get_stands, methods=["GET"]),
             Route("/api/stands/brightness", post_brightness, methods=["POST"]),
+            Route("/api/stands/{mac}/adjustment", post_adjustment, methods=["POST"]),
             Route("/api/stands/{mac}/identify", post_identify, methods=["POST"]),
             Route("/api/provision", post_provision, methods=["POST"]),
             Route("/api/firmware", get_firmware, methods=["GET"]),

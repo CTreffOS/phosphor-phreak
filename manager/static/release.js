@@ -14,6 +14,10 @@ const problemList = document.getElementById("review-problems");
 const approveButton = document.getElementById("approve");
 const historySummary = document.getElementById("history-summary");
 const historyList = document.getElementById("history-list");
+const restore = document.getElementById("restore");
+const restoreApprove = document.getElementById("restore-approve");
+const restoreCancel = document.getElementById("restore-cancel");
+const restoreProblem = document.getElementById("restore-problem");
 
 let running = false;
 let timer = null;
@@ -124,6 +128,9 @@ function renderReview() {
     places.length === 0
       ? "No place is included in the show."
       : `${count(places.length, "included place")}, draft version ${review.version}.`;
+  if (review.differences.length) {
+    reviewSummary.append(` Draft differs from Live: ${review.differences.join(", ")}.`);
+  }
   reviewList.replaceChildren(
     ...places.map((place) => {
       // Only an unassigned place blocks approval; a stand not seen doesn't.
@@ -168,6 +175,9 @@ function renderHistory() {
   drawnTags = tags;
   historySummary.textContent =
     history.length === 0 ? "Nothing approved yet." : count(history.length, "release");
+  if (status.release && status.release.revision !== status.playing) {
+    historySummary.append(". Restore is available once the pending release starts.");
+  }
   historyList.replaceChildren(...history.map(historyItem));
 }
 
@@ -203,7 +213,91 @@ function historyItem(release) {
   }
   details.append(list);
   item.append(details);
+  const button = el("button", {
+    textContent: "Restore previous",
+    disabled: status.release?.revision !== status.playing,
+  });
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const candidate = await post("/api/release/restore/review", { restore: release.revision });
+      if (running && button.isConnected && !restore.open) reviewRestore(candidate);
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = status.release?.revision !== status.playing;
+    }
+  });
+  item.append(button);
   return item;
+}
+
+restoreCancel.onclick = () => restore.close();
+restore.oncancel = (event) => {
+  if (restoreCancel.disabled) event.preventDefault();
+};
+
+function reviewRestore(candidate) {
+  const { live, places, cues, changes, stands } = candidate;
+  document.getElementById("restore-title").textContent = `Restore release ${candidate.restore}`;
+  document.getElementById("restore-summary").textContent =
+    `Restore the plan and ${count(cues.length, "cue")} with assignments from live release ${live}. ` +
+    "Changes here apply only to the new release. Your draft stays unchanged.";
+  document.getElementById("restore-changes").replaceChildren(
+    ...changes.map((textContent) => el("li", { textContent })),
+  );
+  const included = places.filter((p) => p.active);
+  function validate() {
+    const assigned = new Set();
+    const problems = [];
+    for (const p of included) {
+      if (!p.stand) problems.push(`Choose a stand for Place ${p.number}.`);
+      else if (assigned.has(p.stand)) problems.push(`Stand ${p.stand} is assigned twice.`);
+      else assigned.add(p.stand);
+    }
+    restoreProblem.textContent = problems.join(" ");
+    restoreApprove.disabled = !included.length || problems.length > 0;
+  }
+  const list = document.getElementById("restore-places");
+  list.replaceChildren();
+  for (const p of places) {
+    const item = el("li");
+    const label = placeLabel(p);
+    item.append(el("span", { className: "where", textContent: label }));
+    if (p.active) {
+      const select = el("select");
+      select.setAttribute("aria-label", `Stand for ${label}`);
+      select.add(new Option("No stand", ""));
+      for (const n of stands) select.add(new Option(`Stand ${n}`, n));
+      select.value = p.stand ?? "";
+      select.onchange = () => {
+        p.stand = Number(select.value) || null;
+        item.classList.toggle("unassigned", !p.stand);
+        validate();
+      };
+      item.classList.toggle("unassigned", !p.stand);
+      item.append(select);
+    } else {
+      item.append("Excluded");
+    }
+    list.append(item);
+  }
+  validate();
+  restoreApprove.onclick = async () => {
+    restoreApprove.disabled = restoreCancel.disabled = true;
+    for (const select of list.querySelectorAll("select")) select.disabled = true;
+    const repairs = Object.fromEntries(included.map((p) => [p.number, p.stand]));
+    try {
+      await post("/api/release/approve", { restore: candidate.restore, live, repairs });
+      restore.close();
+    } catch (error) {
+      restoreProblem.textContent = `${error.message} Close and review again.`;
+    } finally {
+      restoreCancel.disabled = false;
+      if (running) refresh();
+    }
+  };
+  restore.showModal();
 }
 
 // What became of a release, as of the latest status.

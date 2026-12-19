@@ -288,7 +288,8 @@ static void network_task(void *arg) {
  * `previous` and `record`. One client keeps its TLS connection open between polls
  * and is made again only after an error, a change of network or of address
  * family. Only the poll task uses these. */
-enum { BODY_MAX = 1024, REPLY_MAX = (STAND_MAX_SHOW + 2) / 3 * 4 + 1024 };
+enum { BODY_MAX = 1024, REPLY_MAX = (STAND_MAX_SHOW + 2) / 3 * 4 +
+                                    (STAND_MAX_TEST + 2) / 3 * 4 + 1024 };
 static esp_http_client_handle_t client;
 static bool client_ipv4;
 /* The reply as it arrives, and when its first bytes did (t4). */
@@ -378,10 +379,31 @@ static size_t decode_release(const cJSON *release, int64_t *start) {
   return n;
 }
 
+/* Called under the stand mutex. Only a withdrawal omits the image. */
+static void device_test(const cJSON *test, const char *boot, int64_t t1) {
+  const cJSON *id = cJSON_GetObjectItem(test, "id"),
+              *target = cJSON_GetObjectItem(test, "boot_id"),
+              *pp01 = cJSON_GetObjectItem(test, "pp01"),
+              *ttl = cJSON_GetObjectItem(test, "ttl");
+  uint8_t bytes[STAND_MAX_TEST];
+  size_t n = 0;
+  if (!cJSON_IsString(target) || !cJSON_IsNumber(id) ||
+      id->valuedouble < 1 || id->valuedouble > UINT32_MAX)
+    return;
+  if (pp01 && (!cJSON_IsString(pp01) || !cJSON_IsNumber(ttl) ||
+               ttl->valuedouble < 1 || ttl->valuedouble > 15000000 ||
+               mbedtls_base64_decode(bytes, sizeof(bytes), &n,
+                                     (const uint8_t *)pp01->valuestring,
+                                     strlen(pp01->valuestring)) != 0))
+    return;
+  stand_device_test(&stand, boot, target->valuestring, (uint32_t)id->valuedouble,
+                    pp01 ? bytes : NULL, n, pp01 ? ttl->valueint : 0, t1, now_us());
+}
+
 /* Hand an answer to the core: time first, so a release is timed by it. Keep a
  * new release with the one before it, and a new stand number. Returns false
  * if the reply isn't an answer. */
-static bool answered(int64_t t1, bool new_connection) {
+static bool answered(int64_t t1, bool new_connection, const char *boot_id) {
   cJSON *root = cJSON_ParseWithLength(reply, reply_n);
   const cJSON *t2 = cJSON_GetObjectItem(root, "t2"), *t3 = cJSON_GetObjectItem(root, "t3"),
               *number = cJSON_GetObjectItem(root, "stand_number"),
@@ -419,6 +441,7 @@ static bool answered(int64_t t1, bool new_connection) {
                                       (uint32_t)identify->valuedouble, reply_t4);
   if (fresh)
     fresh = stand_release(&stand, delivered, n, start, now_us());
+  device_test(cJSON_GetObjectItem(root, "device_test"), boot_id, t1);
   xSemaphoreGive(mutex);
   cJSON_Delete(root);
   if (fresh) {
@@ -480,7 +503,7 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
   int code = err == ESP_OK ? esp_http_client_get_status_code(client) : 0;
   if (err != ESP_OK)
     drop_client(); /* a new TLS connection only after an error */
-  bool ok = code == 200 && !reply_overflow && reply_t4 && answered(t1, new_connection);
+  bool ok = code == 200 && !reply_overflow && reply_t4 && answered(t1, new_connection, boot_id);
   if (!ok) {
     ESP_LOGW("poll", "poll failed: %s, HTTP %d", esp_err_to_name(err), code);
     xSemaphoreTake(mutex, portMAX_DELAY);
