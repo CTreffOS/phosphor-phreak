@@ -245,3 +245,14 @@ input[aria-invalid="true"] { border: 2px solid var(--lilac); }
 .history-list summary { cursor: pointer; color: var(--rule); padding: 4px 0; }
 .history-list details dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0 12px; }
 .history-list details dd { margin: 0; }
+#restore {
+  width: min(42rem, 94vw);
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+#restore::backdrop { background: rgb(3 18 2 / 55%); }
+#restore select { font: inherit; min-height: 36px; }
+#restore-changes { border-left: 6px solid var(--lilac); padding-left: 26px; }
+#restore-problem { font-weight: bold; }
