@@ -181,6 +181,67 @@ class FleetBrightness(OperatorTest):
         return self.client.post("/api/stands/brightness", json={"brightness": level},
                                 headers=OPERATOR)
 
+    def adjust(self, level, mac=MAC):
+        return self.client.post(f"/api/stands/{mac}/adjustment", json={"adjustment": level},
+                                headers=OPERATOR)
+
+    def test_only_operators_can_adjust_known_hardware(self):
+        self.assertEqual(self.adjust(80).status_code, 404)
+        self.polled(1, MAC)
+        url = f"/api/stands/{MAC}/adjustment"
+        self.assertEqual(self.client.post(url, json={"adjustment": 80}).status_code, 403)
+        self.assertEqual(self.client.post(url, content="{}", headers=OPERATOR).status_code, 415)
+        for invalid in (-1, 101, False, None, "20", 20.5):
+            self.assertEqual(self.adjust(invalid).status_code, 400)
+        self.assertEqual(self.fleet()["stands"][0]["adjustment"], 100)
+        self.assertEqual(self.adjust(82).status_code, 200)
+        self.client = self.start()
+        stand = self.fleet()["stands"][0]
+        self.assertEqual(stand["adjustment"], 82)
+        self.assertEqual(stand["effective_brightness"], 21)  # round 20.5 to whole percent
+        self.assertEqual(self.adjust(100).status_code, 200)
+
+    def test_adjustment_follows_hardware_through_release_and_offline_boot(self):
+        a, b = Shell(self), Shell(self, mac="a0b1c2d3e4f6")
+        for shell in (a, b):
+            shell.poll()
+            shell.poll()
+
+        def levels():
+            return {s["mac"]: (s["effective_brightness"], s["brightness_status"])
+                    for s in self.fleet()["stands"]}
+
+        self.put_draft([place(1, stand=1), place(2, stand=2)], cues=[solid("000000c8")])
+        first = self.approve().json()
+        self.adjust(80)
+        self.assertEqual(a.poll().json()["level"], 20)
+        b.poll()
+        self.assertEqual(levels(), {a.mac: (20, "pending"), b.mac: (25, "confirmed")})
+        self.now = first["start_time"] + SECOND
+        self.assertEqual(a.core.frame(a.local()), [(0, 0, 0, 40)] * 12)
+        self.assertEqual(b.core.frame(b.local()), [(0, 0, 0, 50)] * 12)
+        a.poll()
+        self.assertEqual(levels()[a.mac], (20, "confirmed"))
+
+        self.save(50)
+        self.assertEqual(levels(), {a.mac: (40, "pending"), b.mac: (50, "pending")})
+        self.client = self.start()
+        self.put_draft([place(1, stand=2), place(2, stand=1)], cues=[solid("c8645028")])
+        second = self.approve().json()
+        stored = a.poll().json()["release"]
+        b.poll()
+        self.now = second["start_time"] + SECOND
+        self.assertEqual(a.core.frame(a.local()), [(40, 80, 32, 16)] * 12)
+        self.assertEqual(a.offline_boot(stored).frame(37 * SECOND), [(40, 80, 32, 16)] * 12)
+        self.assertEqual(b.core.frame(b.local()), [(50, 100, 40, 20)] * 12)
+        self.adjust(0)
+        a.poll()
+        b.poll()
+        self.assertEqual(a.core.frame(a.local()), [(0, 0, 0, 0)] * 12)
+        self.assertEqual(levels(), {a.mac: (0, "pending"), b.mac: (50, "confirmed")})
+        a.poll()
+        self.assertEqual(levels()[a.mac], (0, "confirmed"))
+
     def test_zero_keeps_non_show_displays_at_their_own_levels(self):
         self.save(0)
         shell = Shell(self)

@@ -82,6 +82,10 @@ main:has(#room:not([hidden]), #timeline:not([hidden])) { max-width: 1280px; }
 .summary { color: var(--rule); font-weight: bold; margin: 0 0 12px; }
 
 /* Stands: one card per stand, designed for a phone first. */
+#stands input[type="range"] {
+  display: block; width: 100%; min-height: 44px; margin: 0;
+  accent-color: var(--leaf); touch-action: pan-y;
+}
 #firmware-library { margin-bottom: 12px; overflow-wrap: anywhere; }
 #firmware-library summary { cursor: pointer; font-weight: bold; }
 #firmware-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -89,7 +93,6 @@ main:has(#room:not([hidden]), #timeline:not([hidden])) { max-width: 1280px; }
 #firmware-images { list-style: none; padding: 0; }
 #firmware-images li { border-top: 1px solid var(--rule); padding: 8px 0; }
 #firmware-images code { display: block; margin: 4px 0; }
-#fleet-brightness { display: block; width: 100%; min-height: 44px; margin: 0; accent-color: var(--leaf); }
 #brightness-help { margin-top: 0; }
 .stand .brightness { grid-column: 1 / -1; }
 .stand-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
