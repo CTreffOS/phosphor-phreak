@@ -2,7 +2,8 @@
 // PP01 images the Manager builds; the page never encodes a show itself.
 
 const PAGE = 65536;
-// Room for the largest PP01: 14 + 255 places × 8 + 32 cues × 13 bytes.
+// Room for the largest PP01: 14 + 255 places × 8 + 32 cues × 13 bytes
+// (the wire layout in firmware/engine.rs; the limits in editor/plan.py and show.py).
 const MAX_IMAGE = 14 + 255 * 8 + 32 * 13;
 const OUT = 0; // the 4 RGBW bytes pp_color writes, then the image
 const IMAGE = 16;
@@ -34,7 +35,8 @@ export class Show {
     this.pp01 = pp01;
     this.length = engine.exports.pp_length(this.hold(), pp01.length);
     if (!this.length) throw new Error("The engine can't play this show.");
-    // Each place's spot in the image, by its stand's MAC (12 hex digits).
+    // Each place's spot in the image, by its stand's MAC (12 hex digits), read the
+    // way a stand finds itself: firmware/engine.rs's layout, written by show.image().
     this.spots = new Map();
     for (let i = 0; i < pp01[12]; i++) {
       const at = 14 + i * 8;

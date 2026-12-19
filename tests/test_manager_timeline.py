@@ -10,6 +10,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager_releases import OPERATOR, SECOND, OperatorTest, place
 
 ENGINE = ctypes.CDLL(str(Path(__file__).resolve().parents[1] / "editor" / "libphosphor.so"))
+ENGINE.pp_length.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+ENGINE.pp_length.restype = ctypes.c_uint32
+ENGINE.pp_color.argtypes = [
+    ctypes.c_char_p,
+    ctypes.c_size_t,
+    ctypes.c_uint8,
+    ctypes.c_uint8,
+    ctypes.c_uint32,
+    ctypes.c_void_p,
+]
+ENGINE.pp_color.restype = None
 
 SOLID = {
     "effect": "Solid",
@@ -24,7 +35,7 @@ SOLID = {
 def color(pp01, x, y, ms):
     """The RGBW the engine renders from `pp01` at (x, y) in 0-255, `ms` into the loop."""
     out = (ctypes.c_uint8 * 4)()
-    ENGINE.pp_color(pp01, len(pp01), x, y, ctypes.c_uint32(ms), out)
+    ENGINE.pp_color(pp01, len(pp01), x, y, ms, out)
     return bytes(out).hex()
 
 
@@ -64,6 +75,11 @@ class Preview(OperatorTest):
         self.preview([place(1)], [SOLID])
 
         self.assertEqual(self.draft(), before)
+
+    def test_a_preview_without_the_operator_header_is_refused(self):
+        response = self.preview([place(1)], [SOLID], headers={})
+
+        self.assertEqual(response.status_code, 403)
 
     def test_a_cue_the_engine_cannot_play_is_refused(self):
         response = self.preview([place(1)], [{**SOLID, "seconds": 0}])

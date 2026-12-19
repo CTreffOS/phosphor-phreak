@@ -24,6 +24,22 @@ export function moved(origin, dx, dy, { width, height }) {
   return [clamp(origin[0] + dx / Math.max(1, width - 100)), clamp(origin[1] + dy / Math.max(1, height - 103))];
 }
 
+// A place at (x, y): a dot filled with `fill`, its ring, and its number beside it.
+export function drawPlace(ctx, x, y, number, { fill, ring, ringWidth = 1 }) {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(x, y, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = ring;
+  ctx.lineWidth = ringWidth;
+  ctx.beginPath();
+  ctx.arc(x, y, 11, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = color("--paper");
+  ctx.font = "12px Hack, monospace";
+  ctx.fillText(String(number).padStart(2, "0"), x + 18, y + 5);
+}
+
 // Size a canvas for the screen. Returns its 2D context, drawing in CSS pixels, and
 // its size, or null while the canvas is hidden.
 export function fit(canvas) {

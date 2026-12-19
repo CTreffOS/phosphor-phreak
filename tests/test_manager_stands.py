@@ -291,8 +291,8 @@ class WebShell(ManagerTest):
                 self.assertEqual(response.content, (ROOT / "editor" / "fonts" / name).read_bytes())
 
     def test_the_page_makes_no_third_party_requests(self):
-        # The page's own sources; the engine's wasm, if built, imports nothing.
-        files = [p for p in STATIC.rglob("*") if p.suffix in (".html", ".js", ".css")]
+        # Every file but the engine's wasm, if built: it's binary and imports nothing.
+        files = [p for p in STATIC.rglob("*") if p.is_file() and p.suffix != ".wasm"]
         self.assertTrue(files)
         for path in files:
             with self.subTest(file=path.name):

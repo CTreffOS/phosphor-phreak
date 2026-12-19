@@ -82,19 +82,11 @@ function draw() {
   places().forEach((place, i) => {
     const [x, y] = point(place);
     const unassigned = place.active && place.stand == null;
-    ctx.fillStyle = place.active ? color("--leaf") : color("--rule");
-    ctx.beginPath();
-    ctx.arc(x, y, 10, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = unassigned ? color("--lilac") : place.active ? RING : color("--rule");
-    ctx.lineWidth = unassigned ? 2 : 1;
-    ctx.beginPath();
-    ctx.arc(x, y, 11, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.fillStyle = color("--paper");
-    ctx.font = "12px Hack, monospace";
-    ctx.fillText(String(place.number).padStart(2, "0"), x + 18, y + 5);
+    plan.drawPlace(ctx, x, y, place.number, {
+      fill: place.active ? color("--leaf") : color("--rule"),
+      ring: unassigned ? color("--lilac") : place.active ? RING : color("--rule"),
+      ringWidth: unassigned ? 2 : 1,
+    });
     ctx.font = "10px Hack, monospace";
     ctx.fillStyle = unassigned ? color("--lilac") : SCALE;
     const label = place.stand != null ? `Stand ${place.stand}` : place.active ? "no stand" : "";

@@ -36,5 +36,29 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Manager web app: Timeline
   - **Controls:** play, pause, scrub and a strip click; the edits saved; an RGB pick kept the white byte (`0000ff40` → `12ab3440`); the slider gave `…80` for 50 %; an invalid duration was refused, then restored; Solid hides travel, width and the second colour; Add, Earlier and Remove.
   - **Live:** "release 1 … release 2 starts in 0:31" counted down, then switched to release 2 at 0.0 s on release 1's loop end.
   - **Layout:** desktop width and 390 px; the Room tab still drags and saves after the `plan.js` move.
-  - Once, in a fresh browser profile, a synthetic click on Play didn't register (probably a layout shift while the fonts loaded). It didn't happen again in three later runs.
 - The Room tab's own Draft/Live switch (spec, Room) isn't part of this ticket. The switch is on the Timeline's preview plan.
+
+**2026-12-19, after review.**
+
+Fixed:
+- **One loop length.** Every cue length, total, strip block and strip click now rounds the way `show.py` does (half to even, in tenths). A 0.25 s cue reads 0.2 s, which is what the engine plays.
+- **Shared code:**
+  - one `checked_draft()` for saving and previewing a draft;
+  - one `plan.drawPlace()` for both tabs (their label offsets had already drifted apart).
+- **Colour controls** are found by class, not by position.
+- **Play label:** the disabled Play button no longer reads "Pause" in the Live view.
+- **Tests:**
+  - the timeline test binds the engine with declared ctypes types, as `show.Renderer` does;
+  - the no-third-party check skips only `.wasm`;
+  - a preview without `X-Manager` is refused.
+- **Comments** cross-reference the PP01 layout the page reads.
+
+Re-checked in Chromium, each run in a new browser: a cue at 0.25 s; play, pause, scrub and edits; the pixels at each place (they match); wasm against native (0 mismatches in 11,124 samples); the Room tab's drag.
+- The earlier one-off "Play didn't register" came from the test driver. It had reattached to an older browser, where a same-URL navigation changed only the hash and didn't reload the page.
+
+Left as is:
+- Live's clock is the midpoint of each 5 s request, unfiltered; that's good enough for a preview.
+- The strip shows the previous preview's colours for about 150 ms after an edit.
+- In Live, the strip shows the draft's cues, because it's the editor.
+
+**Open:** the spec lists a Draft/Live preview under the Room tab, and no ticket covers it. The Timeline's switch meets story 17 ("a Draft/Live switch on the room plan"); is that enough?

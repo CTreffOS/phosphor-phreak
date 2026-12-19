@@ -81,13 +81,8 @@ def checked_places(places):
     return checked
 
 
-def write_draft(db, body):
-    """Replace the draft if `body` names its current version; return the new draft.
-
-    Raises ValueError for an invalid draft and returns None for a stale version.
-    """
-    if not isinstance(body, dict) or not is_count(body.get("version")):
-        raise ValueError("Send the draft with its version.")
+def checked_draft(body):
+    """The places and cues of a draft the engine can play; raises ValueError otherwise."""
     places = checked_places(body.get("places"))
     cues = body.get("cues")
     if not isinstance(cues, list):
@@ -96,6 +91,17 @@ def write_draft(db, body):
         preview_image(cues)
     except TypeError as e:
         raise ValueError(str(e)) from e
+    return places, cues
+
+
+def write_draft(db, body):
+    """Replace the draft if `body` names its current version; return the new draft.
+
+    Raises ValueError for an invalid draft and returns None for a stale version.
+    """
+    if not isinstance(body, dict) or not is_count(body.get("version")):
+        raise ValueError("Send the draft with its version.")
+    places, cues = checked_draft(body)
     updated = db.execute(
         "UPDATE draft SET version = version + 1, places = ?, cues = ? WHERE version = ?",
         (json.dumps(places), json.dumps(cues), body["version"]),
@@ -110,20 +116,14 @@ def preview(body):
     """
     if not isinstance(body, dict):
         raise ValueError("Send the draft's places and cues.")
-    places = checked_places(body.get("places"))
-    cues = body.get("cues")
-    if not isinstance(cues, list):
-        raise ValueError("Cues must be a list.")
+    places, cues = checked_draft(body)
     nodes = [
         {"id": p["number"], "x": p["x"], "y": p["y"], "active": True}
         for p in places
         if p["active"]
     ]
-    try:
-        # With nothing included the plan stays dark, but the cue strip still plays.
-        return image(nodes, cues, 0, preview=True) if nodes else preview_image(cues)
-    except TypeError as e:
-        raise ValueError(str(e)) from e
+    # With nothing included the plan stays dark, but the cue strip still plays.
+    return image(nodes, cues, 0, preview=True) if nodes else preview_image(cues)
 
 
 START_DELAY_US = 30_000_000

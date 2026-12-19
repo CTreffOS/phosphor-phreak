@@ -88,13 +88,24 @@ function cues() {
   return draft.current()?.cues ?? [];
 }
 
-const tenths = (seconds) => String(Math.round(seconds * 10) / 10);
-const cueLabel = (cue, i) => `${i + 1}. ${cue.effect} (${tenths(cue.seconds)} s)`;
+// Python's round(): halves go to the even neighbour.
+function roundHalfEven(v) {
+  const down = Math.floor(v);
+  const rest = v - down;
+  if (rest !== 0.5) return Math.round(v);
+  return down % 2 === 0 ? down : down + 1;
+}
+// How long a cue plays: editor/show.py stores round(seconds × 10) tenths.
+const cueMs = (cue) => roundHalfEven(cue.seconds * 10) * 100;
+const loopMs = (all) => all.reduce((sum, cue) => sum + cueMs(cue), 0);
+const tenths = (ms) => String(ms / 1000);
+const cueLabel = (cue, i) => `${i + 1}. ${cue.effect} (${tenths(cueMs(cue))} s)`;
 
 // ---- The cue editor. ----
 
 function colorControl(fieldset, key) {
-  const [picker, white] = fieldset.querySelectorAll("input");
+  const picker = fieldset.querySelector(".rgb");
+  const white = fieldset.querySelector(".white");
   const legend = fieldset.querySelector("legend");
   const whiteValue = fieldset.querySelector(".white-value");
   const hex = fieldset.querySelector(".hex");
@@ -152,7 +163,7 @@ function fillFields() {
   if (!cue) return;
   ui.effect.value = cue.effect;
   ui.direction.value = cue.direction;
-  ui.seconds.value = tenths(cue.seconds);
+  ui.seconds.value = tenths(cueMs(cue));
   ui.width.value = String(cue.width);
   for (const input of [ui.seconds, ui.width]) input.removeAttribute("aria-invalid");
   effectControls(cue.effect);
@@ -163,8 +174,7 @@ function fillFields() {
 // The cue list, the count and the buttons, without touching a field being typed in.
 function fillList() {
   const all = cues();
-  const loop = all.reduce((sum, cue) => sum + Math.round(cue.seconds * 10), 0) / 10;
-  ui.count.textContent = all.length ? `${all.length} cues · ${loop} s loop` : "";
+  ui.count.textContent = all.length ? `${all.length} cues · ${tenths(loopMs(all))} s loop` : "";
   ui.select.replaceChildren(
     ...all.map((cue, i) => new Option(cueLabel(cue, i), String(i), false, i === selected)),
   );
@@ -401,7 +411,7 @@ function draw() {
   const editable = view === "draft" && Boolean(draftShow);
   ui.play.disabled = !editable;
   ui.scrub.disabled = !editable;
-  ui.play.textContent = playing ? "Pause" : "Play";
+  ui.play.textContent = playing && view === "draft" ? "Pause" : "Play";
   if (ui.status.textContent !== status) ui.status.textContent = status;
   drawPreview(scene);
   drawStrip();
@@ -415,18 +425,7 @@ function drawPreview(scene) {
   for (const place of scene.places) {
     const [x, y] = plan.point(place, { width, height });
     const light = scene.show && place.active ? scene.show.light(scene.mac(place), scene.ms) : null;
-    ctx.fillStyle = light ?? color("--rule");
-    ctx.beginPath();
-    ctx.arc(x, y, 10, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = light ? RING : color("--rule");
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(x, y, 11, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = color("--paper");
-    ctx.font = "12px Hack, monospace";
-    ctx.fillText(String(place.number).padStart(2, "0"), x + 16, y + 5);
+    plan.drawPlace(ctx, x, y, place.number, { fill: light ?? color("--rule"), ring: light ? RING : color("--rule") });
   }
 }
 
@@ -439,12 +438,13 @@ function drawStrip() {
   ctx.fillStyle = color("--paper");
   ctx.fillRect(0, 0, width, height);
   const all = cues();
-  const total = all.reduce((sum, cue) => sum + cue.seconds, 0);
+  const total = loopMs(all);
   if (!total) return;
   let x = 0;
   let startMs = 0;
   all.forEach((cue, i) => {
-    const span = (width * cue.seconds) / total;
+    const cueLength = cueMs(cue);
+    const span = (width * cueLength) / total;
     ctx.fillStyle = i === selected ? color("--lilac") : color("--leaf");
     ctx.fillRect(x, 3, Math.max(1, span - 2), height - 12);
     ctx.save();
@@ -454,18 +454,17 @@ function drawStrip() {
     ctx.fillStyle = color("--ink");
     ctx.font = "12px Hack, monospace";
     ctx.fillText(`${String(i + 1).padStart(2, "0")}  ${cue.effect}`, x + 8, height / 2);
-    const cueMs = cue.seconds * 1000;
     if (draftShow) {
       const samples = Math.max(1, Math.min(STRIP_SAMPLES, Math.floor(span)));
       for (let step = 0; step < samples; step++) {
-        const ms = startMs + (cueMs * (step + 0.5)) / samples;
+        const ms = startMs + (cueLength * (step + 0.5)) / samples;
         ctx.fillStyle = engine.css(draftShow.rgbw(128, 128, ms));
         ctx.fillRect(x + (span * step) / samples, height - 8, span / samples + 1, 5);
       }
     }
     ctx.restore();
     x += span;
-    startMs += cueMs;
+    startMs += cueLength;
   });
   if (view === "draft" && draftShow) {
     const at = Math.round((width * draftMs()) / draftShow.length) + 0.5;
@@ -481,19 +480,19 @@ function drawStrip() {
 // Clicking a cue selects it and moves the draft preview to that moment.
 ui.strip.addEventListener("pointerdown", (event) => {
   const all = cues();
-  const total = all.reduce((sum, cue) => sum + cue.seconds, 0);
+  const total = loopMs(all);
   if (!total) return;
   const box = ui.strip.getBoundingClientRect();
-  const clicked = (total * (event.clientX - box.left)) / Math.max(1, box.width);
+  const clicked = (total * (event.clientX - box.left)) / Math.max(1, box.width); // ms
   let end = 0;
   for (const [i, cue] of all.entries()) {
-    end += cue.seconds;
+    end += cueMs(cue);
     if (clicked < end || i === all.length - 1) {
       select(i);
       break;
     }
   }
-  if (draftShow) seek(Math.min(draftShow.length - 1, Math.max(0, clicked * 1000)));
+  if (draftShow) seek(Math.min(draftShow.length - 1, Math.max(0, clicked)));
 });
 
 ui.strip.addEventListener("keydown", (event) => {
