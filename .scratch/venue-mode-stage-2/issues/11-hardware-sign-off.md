@@ -1,0 +1,15 @@
+# 11: Hardware sign-off
+
+Spec: [Stage 2](../spec.md), stories 1–39, 43; Testing Decisions, hardware gate.
+
+**What to build:** Provide a reproducible acceptance record for the combined Stage 2 build on real ESP32-C3 stands. This ticket requires an operator with hardware. Automated results alone cannot complete it or authorize cleanup.
+
+**Blocked by:** 02 (Stand adjustments), 03 (Restore previous), 10 (Recover interrupted rollouts)
+
+**Status:** ready-for-agent
+
+- [ ] Record build identities, date, operator, stand numbers, setup, results and any failures. Rebuild the native engine, run the full Python suite, build WebAssembly and firmware, and check affected browser controls including phone-sized Stands.
+- [ ] On the travel-router test network use at least three real stands. Verify the USB upgrade, preserved identity, stored playback, test network and BOOT recovery. Check synchronized releases, late joining, outages, 240 fps clock spread (target ≤10 ms, hard limit 20 ms) and a two-hour soak with stable free heap.
+- [ ] Demonstrate device test and synchronized return, restore after hardware replacement with draft intact, fleet and individual brightness after offline reboot, and unaffected peers. Verify a restored release also takes priority during maintenance.
+- [ ] Demonstrate a signed update on one playing stand, in-person visual approval before proceeding, sequential rollout and real local rollback of an unconfirmed update. Record what the Manager and stand actually reported.
+- [ ] Obtain explicit operator approval for this tested build and record the evidence and decision in ticket 12 before completion. If hardware, approval or a passing result is missing, keep cleanup blocked. Venue network checks remain separate.

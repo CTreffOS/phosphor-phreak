@@ -1,0 +1,15 @@
+# 09: Sequential rollout
+
+Spec: [Stage 2](../spec.md), stories 25–27, 31–34, 37–39.
+
+**What to build:** After visual approval, an operator can update a fixed selection of remaining stands one at a time and see exactly where work pauses. Show approval always takes priority.
+
+**Blocked by:** 08 (Confirm or roll back)
+
+**Status:** ready-for-agent
+
+- [ ] Require visual approval for this rollout and image. Offer individual selection and Select all eligible. Freeze the selection; returning or newly eligible stands never join automatically. Recheck each target before starting.
+- [ ] Show queue position, transfer, reboot, confirmation, rollback and error details on phone-sized Stands. Persist selection, progress, approval and history. Prevent deletion of active images and retain history when unused images are deleted.
+- [ ] Start only after the previous target reports successful confirmation. Pause on the first failure, missing confirmation or newly ineligible target. Pause prevents another start. Stop also withdraws offers and cancels unswitched work. Preserve authorized reboot safety checks.
+- [ ] Normal show approval pauses firmware work without delaying the release. Cancel unswitched downloads; allow an authorized reboot to prove the same release or roll back. Recheck before resuming.
+- [ ] Exercise browser controls and signed polls from several stands. Verify no overlapping updates, no automatic arrivals, no reused approval between rollouts and correct behavior during show changes at download and reboot.
