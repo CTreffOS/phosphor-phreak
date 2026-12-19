@@ -201,12 +201,21 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         return JSONResponse(shows.review(db, manager_now()))
 
     @operator_change
+    async def post_restore_review(request, body):
+        source = body.get("restore") if isinstance(body, dict) else None
+        status, answer = shows.restore_review(db, source, manager_now())
+        return JSONResponse(answer, status_code=status)
+
+    @operator_change
     async def post_approve(request, body):
         version = body.get("version") if isinstance(body, dict) else None
-        if not is_count(version):
-            return JSONResponse({"error": "Send the draft version."}, status_code=400)
         with transaction(db):
-            status, answer = shows.approve(db, version, manager_now())
+            if isinstance(body, dict) and "restore" in body:
+                status, answer = shows.approve_restore(db, body, manager_now())
+            elif is_count(version):
+                status, answer = shows.approve(db, version, manager_now())
+            else:
+                return JSONResponse({"error": "Send the draft version."}, status_code=400)
         return JSONResponse(answer, status_code=status)
 
     @operator_change
@@ -298,6 +307,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/draft/reset", post_reset, methods=["POST"]),
             Route("/api/preview", post_preview, methods=["POST"]),
             Route("/api/release/review", get_review, methods=["GET"]),
+            Route("/api/release/restore/review", post_restore_review, methods=["POST"]),
             Route("/api/release/approve", post_approve, methods=["POST"]),
             Route("/api/release/status", get_status, methods=["GET"]),
             Route("/api/live", get_live, methods=["GET"]),
