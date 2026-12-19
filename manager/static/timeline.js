@@ -2,6 +2,7 @@
 // The Manager builds PP01 from the draft; the stands' engine, as WebAssembly, renders it.
 import { clearNotice, get, notify } from "./api.js";
 import * as draft from "./draft.js";
+import { testPlaces } from "./device-test.js";
 import * as engine from "./engine.js";
 import * as plan from "./plan.js";
 import { color, RING } from "./plan.js";
@@ -59,6 +60,8 @@ let frame = null;
 
 export async function start() {
   running = true;
+  // Room edits may still be waiting for autosave, in which case load keeps them.
+  if (draft.current()) testPlaces(draft.current());
   await Promise.all([
     engine.load().catch((error) => notify(`Can't load the preview engine: ${error.message}`)),
     draft.load().catch((error) => notify(`Can't load the draft: ${error.message}`)),

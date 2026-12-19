@@ -132,6 +132,19 @@ START_DELAY_US = 30_000_000
 def review(db, now):
     """Each included place with its stand's state, and what blocks approval."""
     draft = read_draft(db)
+    live = playing_release(db, now)
+    differences = []
+    if live:
+        if draft["places"] != release_plan(live):
+            differences.append("places and assignments")
+        if draft["cues"] != json.loads(live["cues"]):
+            differences.append("cues")
+    return assignment_review(db, draft["places"], now) | {
+        "version": draft["version"], "differences": differences,
+    }
+
+
+def assignment_review(db, plan, now):
     stands = {
         row["number"]: row
         for row in db.execute(
@@ -139,7 +152,7 @@ def review(db, now):
         )
     }
     places, problems, holders = [], [], {}
-    for p in draft["places"]:
+    for p in plan:
         if not p["active"]:
             continue
         stand = stands.get(p["stand"])
@@ -163,7 +176,6 @@ def review(db, now):
             listed = ", ".join(map(str, held[:-1])) + f" and {held[-1]}"
             problems.append(f"Stand {number} is assigned to places {listed}.")
     return {
-        "version": draft["version"],
         "places": places,
         "problems": problems,
         "approvable": not problems,
@@ -176,12 +188,16 @@ def approve(db, version, now):
     Returns (status, body): 200 with the release, 409 for a stale version,
     422 when the review shows problems or the engine can't play the draft.
     """
-    reviewed = review(db, now)
-    if version != reviewed["version"]:
+    draft = read_draft(db)
+    if version != draft["version"]:
         return 409, {"error": "The draft changed since the review."}
+    return publish(db, draft, now)
+
+
+def publish(db, draft, now):
+    reviewed = assignment_review(db, draft["places"], now)
     if reviewed["problems"]:
         return 422, {"error": "Fix the problems first.", "problems": reviewed["problems"]}
-    draft = read_draft(db)
     macs = dict(
         db.execute("SELECT number, mac FROM stands WHERE number IS NOT NULL").fetchall()
     )
@@ -264,14 +280,72 @@ def current_release(db):
     return db.execute("SELECT * FROM releases ORDER BY revision DESC LIMIT 1").fetchone()
 
 
+def release_plan(release):
+    return [
+        {k: v for k, v in p.items() if k != "mac"} for p in json.loads(release["places"])
+    ]
+
+
+def restore_review(db, source, now):
+    if not is_count(source):
+        return 400, {"error": "Send the release revision."}
+    old = db.execute("SELECT places, cues FROM releases WHERE revision = ?", (source,)).fetchone()
+    if not old:
+        return 404, {"error": "No such release."}
+    live = current_release(db)
+    if live["start_time"] > now:
+        return 409, {"error": "Wait for the pending release to start, then review again."}
+
+    current = {p["number"]: p for p in json.loads(live["places"])}
+    places = release_plan(old)
+    changes = []
+    for p in places:
+        number = p["number"]
+        match = current.pop(number, None)
+        p["stand"] = match["stand"] if match and match["active"] else None
+        if match and match["name"] != p["name"]:
+            before, after = match["name"] or "(unnamed)", p["name"] or "(unnamed)"
+            changes.append(f"Place {number} renamed from {before} to {after}.")
+        if p["active"] and p["stand"] is None:
+            changes.append(f"Place {number} has no live assignment.")
+        if not p["active"] and match and match["active"]:
+            changes.append(f"Place {number} will be excluded.")
+    for p in current.values():
+        name = f" ({p['name']})" if p["name"] else ""
+        changes.append(f"Place {p['number']}{name} will be removed.")
+    return 200, {
+        "restore": source, "live": live["revision"], "places": places,
+        "cues": json.loads(old["cues"]), "changes": changes,
+        "stands": [n for n, in db.execute(
+            "SELECT number FROM stands WHERE number IS NOT NULL ORDER BY number"
+        )],
+    }
+
+
+def approve_restore(db, body, now):
+    # Rebuild from immutable history; only assignment repairs come from the page.
+    code, candidate = restore_review(db, body["restore"], now)
+    if code != 200:
+        return code, candidate
+    if not is_count(body.get("live")) or body["live"] != candidate["live"]:
+        return 409, {"error": "The live release changed. Review the restore again."}
+    repairs = body.get("repairs")
+    included = {str(p["number"]): p for p in candidate["places"] if p["active"]}
+    if not isinstance(repairs, dict) or not repairs.keys() <= included.keys():
+        return 400, {"error": "Send assignments for included places only."}
+    for number, stand in repairs.items():
+        if stand is not None and (not is_int(stand) or stand < 1):
+            return 400, {"error": "Invalid stand number."}
+        included[number]["stand"] = stand
+    return publish(db, candidate, now)
+
+
 def reset_draft(db):
     """Set the draft to the current release's room and cues; None if there's none."""
     release = current_release(db)
     if release is None:
         return None
-    places = [
-        {k: v for k, v in p.items() if k != "mac"} for p in json.loads(release["places"])
-    ]
+    places = release_plan(release)
     db.execute(
         "UPDATE draft SET version = version + 1, places = ?, cues = ?",
         (json.dumps(places), release["cues"]),

@@ -86,6 +86,13 @@ main:has(#room:not([hidden]), #timeline:not([hidden])) { max-width: 1280px; }
   display: block; width: 100%; min-height: 44px; margin: 0;
   accent-color: var(--leaf); touch-action: pan-y;
 }
+#firmware-library { margin-bottom: 12px; overflow-wrap: anywhere; }
+#firmware-library summary { cursor: pointer; font-weight: bold; }
+#firmware-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#firmware-upload input { max-width: 100%; }
+#firmware-images { list-style: none; padding: 0; }
+#firmware-images li { border-top: 1px solid var(--rule); padding: 8px 0; }
+#firmware-images code { display: block; margin: 4px 0; }
 #brightness-help { margin-top: 0; }
 .stand .brightness { grid-column: 1 / -1; }
 .stand-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -174,6 +181,9 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
 .stage { display: grid; gap: 8px; min-width: 0; }
 .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .toolbar .summary { margin: 0; }
+#device-test { margin: 0 0 12px; min-width: 0; border: 1px solid var(--rule); }
+#device-test label { max-width: 100%; }
+#device-test select { max-width: 100%; }
 .switch { display: inline-flex; }
 .switch button { border-radius: 0; }
 .switch button:first-child { border-radius: 3px 0 0 3px; }
@@ -251,3 +261,14 @@ input[aria-invalid="true"] { border: 2px solid var(--lilac); }
 .history-list summary { cursor: pointer; color: var(--rule); padding: 4px 0; }
 .history-list details dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0 12px; }
 .history-list details dd { margin: 0; }
+#restore {
+  width: min(42rem, 94vw);
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+#restore::backdrop { background: rgb(3 18 2 / 55%); }
+#restore select { font: inherit; min-height: 36px; }
+#restore-changes { border-left: 6px solid var(--lilac); padding-left: 26px; }
+#restore-problem { font-weight: bold; }

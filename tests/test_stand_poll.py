@@ -40,6 +40,7 @@ class Shell:
         self.core.network(Stand.NETWORK_TEST)
         self.core.addresses(True, False, Stand.DNS_DHCP)
         self.counter = 0
+        self.boot = "5f0c2a9e81d34b77"
         self.new_connection = True
         self.stored_numbers = []
         self.stored_level = None
@@ -56,7 +57,7 @@ class Shell:
 
     def body(self, **status):
         self.counter += 1
-        fields = dict(firmware="0.9.0", build="1a2b3c4d5e6f", boot_id="5f0c2a9e81d34b77",
+        fields = dict(firmware="0.9.0", build="1a2b3c4d5e6f", boot_id=self.boot,
                       counter=self.counter, rssi=-61, bssid=bytes.fromhex("0a1b2c3d4e5f"),
                       channel=6, free_heap=123456) | status
         return self.core.poll_body(self.local(), PollStatus.of(**fields))
@@ -91,6 +92,10 @@ class Shell:
             pp01 = base64.b64decode(release["pp01"])
             if hashlib.sha256(pp01).hexdigest() == release["sha256"]:
                 self.core.release(pp01, release["start_time"], t4)
+        if test := reply.get("device_test"):
+            pp01 = base64.b64decode(test["pp01"]) if "pp01" in test else None
+            self.core.device_test(self.boot, test["boot_id"], test["id"], pp01,
+                                  test.get("ttl", 0), t1, t4)
 
 
 class PollBody(OperatorTest):

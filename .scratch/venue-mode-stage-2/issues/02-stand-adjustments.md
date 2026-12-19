@@ -21,3 +21,6 @@ each release saved once, 25% × 80% showed 20%, changing fleet to 50% showed
 40%, and a zero adjustment survived reload. Checked pending, confirmed and
 unsupported states, 44 px controls and no horizontal overflow. No hardware
 was flashed or tested.
+
+After merging `c36a735`, rebuilt native and WebAssembly engines, reran the
+phone check and passed all 311 Python tests and the `stands.js` syntax check.
