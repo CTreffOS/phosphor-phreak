@@ -39,6 +39,12 @@ enum { NUMBER_BIT_US = 120000, NUMBER_US = 5500000, NUMBER_BITS = 6 };
 enum { BLINK_US = 1500000, BLINK_HALF_US = 200000, BLINK_LEVEL = 55,
        IDENTIFY_US = 2 * (BLINK_US + NUMBER_US) };
 
+/* 40C3 gets this long to give an address before the test network takes over,
+ * and is tried again this often from the test network. */
+enum { WIFI_JOIN_US = 60000000, WIFI_RETRY_US = 300000000 };
+/* With no network to join, scan again this often. */
+enum { WIFI_SCAN_US = 10000000 };
+
 size_t stand_size(void) { return sizeof(Stand); }
 
 /* Hue `n` (30° steps from red) at `level`, as R, G, B. */
@@ -534,12 +540,6 @@ void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
   out->ipv6_global = s->ipv6_global;
   out->dns = s->dns;
 }
-
-/* 40C3 gets this long to give an address before the test network takes over,
- * and is tried again this often from the test network. */
-enum { WIFI_JOIN_US = 60000000, WIFI_RETRY_US = 300000000 };
-/* With no network to join, scan again this often. */
-enum { WIFI_SCAN_US = 10000000 };
 
 /* CRC-32 as zlib computes it (reflected, polynomial 0xEDB88320). */
 static uint32_t crc32(const uint8_t *p, size_t n) {

@@ -29,7 +29,7 @@ class NetworkChoice(unittest.TestCase):
         wifi = Wifi(has_test=True, local=0)
         self.assertEqual(wifi.scanned(sees_40c3=False, local=0), TEST)
 
-    def test_falls_back_to_the_test_network_after_60_s_on_40c3_without_an_address(self):
+    def test_the_test_network_takes_over_after_60_s_on_40c3_without_an_address(self):
         wifi = Wifi(has_test=True, local=0)
         wifi.scanned(sees_40c3=True, local=SECOND)
         self.assertEqual(wifi.check(60 * SECOND), NONE)

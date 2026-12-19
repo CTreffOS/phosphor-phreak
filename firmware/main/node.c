@@ -37,6 +37,9 @@ extern const uint8_t isrg_root_x1_end[] asm("_binary_isrg_root_x1_pem_end");
 /* After a disconnect, wait this long before joining again; give one attempt
  * this long before starting another. */
 enum { REJOIN_US = 2000000, ATTEMPT_US = 15000000 };
+/* A firmware image on trial that isn't confirmed this long after boot rolls
+ * back. */
+enum { TRIAL_US = 120000000 };
 
 typedef struct {
   uint16_t n;
@@ -52,7 +55,7 @@ static uint8_t mac[6];
 static uint8_t level = 25;
 static atomic_bool pending_firmware;
 /* Wi-Fi as the event handler last saw it. */
-static atomic_bool associated, has_ipv4, has_ipv6, scan_done, dropped;
+static atomic_bool associated, has_ipv4, scan_done, dropped;
 /* When the network task joins next (local µs); only it uses this. */
 static int64_t join_at;
 static nvs_handle_t store;
@@ -121,20 +124,25 @@ static void wifi_event(void *a, esp_event_base_t base, int32_t id, void *d) {
     associated = true;
     esp_netif_create_ip6_linklocal(station);
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
-    associated = has_ipv4 = has_ipv6 = false;
+    associated = has_ipv4 = false;
     dropped = true;
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE)
     scan_done = true;
+  /* An address from before join() left that network doesn't count. */
   else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP)
-    has_ipv4 = true;
+    has_ipv4 = associated;
   else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP)
     has_ipv4 = false;
-  else if (base == IP_EVENT && id == IP_EVENT_GOT_IP6) {
-    const ip_event_got_ip6_t *e = d;
-    if (esp_netif_ip6_get_addr_type((esp_ip6_addr_t *)&e->ip6_info.ip) ==
-        ESP_IP6_ADDR_IS_GLOBAL)
-      has_ipv6 = true;
-  }
+}
+/* Whether the station holds a global IPv6 address now: one from a router
+ * advertisement goes when its lifetime ends, with no event. */
+static bool global_ipv6(void) {
+  esp_ip6_addr_t a[CONFIG_LWIP_IPV6_NUM_ADDRESSES];
+  int n = associated ? esp_netif_get_all_ip6(station, a) : 0;
+  for (int i = 0; i < n; i++)
+    if (esp_netif_ip6_get_addr_type(&a[i]) == ESP_IP6_ADDR_IS_GLOBAL)
+      return true;
+  return false;
 }
 /* Leave the current network or attempt and set up the station for `n`; the
  * network task joins it shortly, and again after each disconnect. The core
@@ -153,7 +161,7 @@ static void join(StandNetwork n, int64_t t) {
     cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
   }
   esp_wifi_disconnect();
-  associated = has_ipv4 = has_ipv6 = false;
+  associated = has_ipv4 = false;
   join_at = t + REJOIN_US;
   if (n == STAND_NETWORK_40C3)
     esp_wifi_sta_enterprise_enable();
@@ -179,58 +187,6 @@ static bool sees_venue(void) {
   esp_wifi_clear_ap_list();
   return count > 0;
 }
-static void networks(void *arg) {
-  bool scanning = false, venue = venue_settings();
-  for (;;) {
-    int64_t t = now_us();
-    if (pending_firmware && t > 120000000)
-      esp_ota_mark_app_invalid_rollback_and_reboot();
-    if (dropped) {
-      dropped = false;
-      join_at = t + REJOIN_US;
-    }
-    stand_wifi_address(&wifi, has_ipv4 || has_ipv6, t);
-    StandNetwork go = stand_wifi_check(&wifi, t);
-    if (scan_done) {
-      scan_done = scanning = false;
-      StandNetwork seen = stand_wifi_scanned(&wifi, sees_venue(), t);
-      if (seen != STAND_NETWORK_NONE)
-        go = seen;
-    } else if (!venue) {
-      if (wifi.target == STAND_NETWORK_NONE && stand_wifi_scan_due(&wifi, t))
-        go = stand_wifi_scanned(&wifi, false, t);
-    } else if (!scanning && stand_wifi_scan_due(&wifi, t)) {
-      wifi_scan_config_t scan = {.ssid = (uint8_t *)VENUE_SSID};
-      scanning = esp_wifi_scan_start(&scan, false) == ESP_OK;
-    }
-    if (go != STAND_NETWORK_NONE)
-      join(go, t);
-    else if (wifi.target != STAND_NETWORK_NONE && !associated && t >= join_at &&
-             !scanning) {
-      join_at = t + ATTEMPT_US;
-      esp_wifi_connect();
-    }
-    if ((has_ipv4 || has_ipv6) && wifi.target == STAND_NETWORK_TEST)
-      wifi_setup_confirm(store, &network);
-    bool ipv4 = has_ipv4, ipv6 = has_ipv6, online = ipv4 || ipv6;
-    StandDns dns = online ? dns_source() : STAND_DNS_NONE;
-    xSemaphoreTake(mutex, portMAX_DELAY);
-    stand_network(&stand, online ? wifi.target : STAND_NETWORK_NONE);
-    if (online)
-      stand_addresses(&stand, ipv4, ipv6, dns);
-    xSemaphoreGive(mutex);
-    vTaskDelay(pdMS_TO_TICKS(250));
-  }
-}
-/* The identity record: the provisioned stand number and the stand's key, or
- * false if the partition is missing or holds no valid record. */
-static bool read_identity(uint16_t *number) {
-  uint8_t rec[STAND_IDENTITY_RECORD];
-  const esp_partition_t *part = esp_partition_find_first(
-      ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "identity");
-  return part && esp_partition_read(part, 0, rec, sizeof(rec)) == ESP_OK &&
-         stand_identity(rec, sizeof(rec), number, key);
-}
 /* The 802.1X settings for 40C3. If one is refused, 40C3 is never joined (the
  * test network still is) rather than joined with weaker checks. */
 static bool venue_settings(void) {
@@ -252,6 +208,60 @@ static bool venue_settings(void) {
       return false;
     }
   return true;
+}
+static void network_task(void *arg) {
+  bool scanning = false, venue = venue_settings();
+  for (;;) {
+    int64_t t = now_us();
+    if (pending_firmware && t > TRIAL_US)
+      esp_ota_mark_app_invalid_rollback_and_reboot();
+    if (dropped) {
+      dropped = false;
+      join_at = t + REJOIN_US;
+    }
+    bool ipv4 = has_ipv4, ipv6 = global_ipv6(), online = ipv4 || ipv6;
+    stand_wifi_address(&wifi, online, t);
+    StandNetwork next = stand_wifi_check(&wifi, t);
+    if (scan_done) {
+      scan_done = scanning = false;
+      StandNetwork seen = stand_wifi_scanned(&wifi, sees_venue(), t);
+      if (seen != STAND_NETWORK_NONE)
+        next = seen;
+    } else if (!scanning && stand_wifi_scan_due(&wifi, t)) {
+      wifi_scan_config_t scan = {.ssid = (uint8_t *)VENUE_SSID};
+      /* Without its settings, 40C3 can't be joined: as good as not seen. */
+      if (!venue)
+        next = stand_wifi_scanned(&wifi, false, t);
+      else
+        scanning = esp_wifi_scan_start(&scan, false) == ESP_OK;
+    }
+    if (next != STAND_NETWORK_NONE) {
+      join(next, t);
+      ipv4 = ipv6 = online = false;
+    } else if (wifi.target != STAND_NETWORK_NONE && !associated && t >= join_at &&
+             !scanning) {
+      join_at = t + ATTEMPT_US;
+      esp_wifi_connect();
+    }
+    if (online && wifi.target == STAND_NETWORK_TEST)
+      wifi_setup_confirm(store, &network);
+    StandDns dns = online ? dns_source() : STAND_DNS_NONE;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    stand_network(&stand, online ? wifi.target : STAND_NETWORK_NONE);
+    if (online)
+      stand_addresses(&stand, ipv4, ipv6, dns);
+    xSemaphoreGive(mutex);
+    vTaskDelay(pdMS_TO_TICKS(250));
+  }
+}
+/* The identity record: the provisioned stand number and the stand's key, or
+ * false if the partition is missing or holds no valid record. */
+static bool read_identity(uint16_t *number) {
+  uint8_t rec[STAND_IDENTITY_RECORD];
+  const esp_partition_t *part = esp_partition_find_first(
+      ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "identity");
+  return part && esp_partition_read(part, 0, rec, sizeof(rec)) == ESP_OK &&
+         stand_identity(rec, sizeof(rec), number, key);
 }
 void app_main(void) {
   ESP_ERROR_CHECK(nvs_flash_init());
@@ -308,8 +318,8 @@ void app_main(void) {
   ESP_ERROR_CHECK(rmt_enable(channel));
   if (released.n)
     play_stored();
-  /* The rollback check: an image on trial that isn't confirmed within 2 min
-   * rolls back. Nothing installs one in stage 1. */
+  /* The rollback check (TRIAL_US). Nothing installs an image on trial in
+   * stage 1. */
   esp_ota_img_states_t state;
   if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) ==
           ESP_OK &&
@@ -320,5 +330,5 @@ void app_main(void) {
       ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
   }
   xTaskCreate(render, "show", 6144, NULL, 5, NULL);
-  xTaskCreate(networks, "network", 4096, NULL, 3, NULL);
+  xTaskCreate(network_task, "network", 4096, NULL, 3, NULL);
 }
