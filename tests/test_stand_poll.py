@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager import stand_key
-from test_manager_releases import OperatorTest, place
+from test_manager_releases import OPERATOR, OperatorTest, place
 
 from show import Renderer, image
 from stand_harness import PollStatus, Stand
@@ -43,9 +43,17 @@ class Shell:
         self.boot = "5f0c2a9e81d34b77"
         self.new_connection = True
         self.stored_numbers = []
+        self.stored_level = None
 
     def local(self):
         return self.test.now - OFFSET
+
+    def offline_boot(self, release):
+        core = Stand(self.mac)
+        core.level(self.stored_level)
+        core.boot_identity(0, True, self.stored_numbers[-1], 0)
+        core.release(base64.b64decode(release["pp01"]), release["start_time"], 0)
+        return core
 
     def body(self, **status):
         self.counter += 1
@@ -74,6 +82,9 @@ class Shell:
     def answer(self, reply, t1, t4):
         self.core.time_sample(t1, reply["t2"], reply["t3"], t4, self.new_connection)
         self.new_connection = False
+        if "level" in reply:
+            self.stored_level = reply["level"]
+            self.core.level(self.stored_level)
         if self.core.poll_answer(reply["stand_number"], reply["identify"], t4):
             self.stored_numbers.append(reply["stand_number"])
         release = reply.get("release")
@@ -162,11 +173,121 @@ def solid(rgbw):
             "width": 50, "base": rgbw, "accent": "00000000"}
 
 
+class FleetBrightness(OperatorTest):
+    def fleet(self):
+        return self.client.get("/api/stands").json()
+
+    def save(self, level):
+        return self.client.post("/api/stands/brightness", json={"brightness": level},
+                                headers=OPERATOR)
+
+    def test_zero_keeps_non_show_displays_at_their_own_levels(self):
+        self.save(0)
+        shell = Shell(self)
+        shell.poll()
+        self.assertEqual(json.loads(shell.body())["level"], 0)
+        reference = Stand(MAC)
+        reference.boot_identity(1, True, 0, shell.local())
+        for core in (reference, shell.core):
+            core.network(Stand.NETWORK_NONE)
+
+        def same_display(seconds):
+            at = shell.local() + seconds * SECOND
+            expected = reference.frame(at)
+            self.assertNotEqual(expected, [(0, 0, 0, 0)] * 12)
+            self.assertEqual(shell.core.frame(at), expected)
+
+        same_display(1)  # number
+        same_display(20)  # offline animation and blinking status pixel
+        for core in (reference, shell.core):
+            core.identify(shell.local() + 21 * SECOND)
+        same_display(21)
+        for core in (reference, shell.core):
+            core.hotspot()
+        same_display(22)
+
+    def test_missed_polls_and_offline_reboot_keep_level_and_show_position(self):
+        a, b = Shell(self), Shell(self, mac="a0b1c2d3e4f6")
+        for shell in (a, b):
+            shell.poll()
+            shell.poll()
+        self.put_draft([place(1, stand=1), place(2, stand=2)],
+                       cues=[solid("c8645028"), solid("000000c8")])
+        approved = self.approve().json()
+        history = self.client.get("/api/releases").json()
+        stored = a.poll().json()["release"]
+        b.poll()
+        self.now = approved["start_time"] + SECOND
+        self.assertEqual(a.core.frame(a.local()), [(25, 50, 20, 10)] * 12)
+        self.save(50)
+        b.core.poll_failed(False)
+        self.assertNotIn("release", a.poll().json())
+        self.assertEqual(a.core.frame(a.local()), [(50, 100, 40, 20)] * 12)
+        self.assertEqual(b.core.frame(b.local()), [(25, 50, 20, 10)] * 12)
+        self.now += 6 * SECOND
+        self.save(0)
+        a.poll()
+        self.assertEqual(a.core.frame(a.local()), [(0, 0, 0, 0)] * 12)
+        self.assertEqual(a.offline_boot(stored).frame(37 * SECOND), [(0, 0, 0, 0)] * 12)
+        self.assertEqual(b.core.frame(b.local()), [(0, 0, 0, 50)] * 12)
+        self.save(100)
+        a.poll()
+        self.assertEqual(a.core.frame(a.local()), [(0, 0, 0, 200)] * 12)
+        self.assertEqual(self.client.get("/api/releases").json(), history)
+        # Reboot without another Manager answer, using the shell's saved values.
+        reboot = a.offline_boot(stored)
+        self.assertEqual(reboot.frame(37 * SECOND), [(0, 0, 0, 200)] * 12)
+
+    def test_only_a_signed_level_report_confirms_brightness(self):
+        old = self.polled(1)
+        self.put_draft([place(1, stand=1)])
+        self.approve()
+        self.save(0)
+        self.assertIn("release", old.poll().json())
+        self.assertEqual(self.fleet()["stands"][0]["brightness_status"], "unsupported")
+        for invalid in (False, None, "0"):
+            old.poll(level=invalid)
+            self.assertNotEqual(self.fleet()["stands"][0]["brightness_status"], "confirmed")
+        shell = Shell(self)
+        self.assertEqual(shell.poll().json()["level"], 0)
+
+        def current():
+            return next(s for s in self.fleet()["stands"] if s["mac"] == MAC)
+
+        stand = current()
+        self.assertEqual(stand["effective_brightness"], 0)
+        self.assertEqual(stand["brightness_status"], "pending")
+        shell.poll()
+        self.assertEqual(current()["brightness_status"], "confirmed")
+        self.save(100)
+        self.assertEqual(current()["brightness_status"], "pending")
+
+    def test_operator_setting_survives_restart_independently_of_the_show(self):
+        old = self.polled(7, MAC)
+        self.put_draft([place(1, stand=7)])
+        self.assertEqual(self.approve().status_code, 200)
+        draft = self.draft()
+        history = self.client.get("/api/releases").json()
+        self.assertEqual(self.fleet()["brightness"], 25)
+        url = "/api/stands/brightness"
+        self.assertEqual(self.client.post(url, json={"brightness": 5}).status_code, 403)
+        self.assertEqual(self.client.post(url, content="{}", headers=OPERATOR).status_code, 415)
+        for invalid in (-1, 101, False, None, "20", 20.5):
+            self.assertEqual(self.save(invalid).status_code, 400)
+        self.assertEqual(self.fleet()["brightness"], 25)
+        self.assertEqual(self.save(0).status_code, 200)
+        self.client = self.start()
+        self.assertEqual(self.fleet()["brightness"], 0)
+        self.assertEqual(self.draft(), draft)
+        self.assertEqual(self.client.get("/api/releases").json(), history)
+        self.assertEqual(self.stand(old.mac).poll().json()["stand_number"], 7)
+
+
 class Releases(OperatorTest):
     def setUp(self):
         super().setUp()
         self.shell = Shell(self)
-        self.shell.core.level(100)
+        self.client.post("/api/stands/brightness", json={"brightness": 100}, headers=OPERATOR)
         self.shell.poll()
         self.shell.poll()  # a time sample over the kept-alive connection
 
