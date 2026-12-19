@@ -33,9 +33,14 @@ def main(argv=None, *, esptool=run_esptool):
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(f"Installing {version} SHA-256 {hashlib.sha256(image).hexdigest()}", flush=True)
-    # Keep Stage 1's rollback bootloader, partition table, identity and NVS.
+    # Keep the bootloader, partition table and identity. The verified image
+    # consumes this marker and clears only its trial-related NVS keys.
     # Clear both boot selectors so even a stand using ota_1 starts ota_0.
     with tempfile.TemporaryDirectory() as folder:
+        marker = Path(folder) / "recovery.bin"
+        marker.write_bytes(b"PPR3" + hashlib.sha256(image).hexdigest().encode("ascii"))
+        esptool(["--chip", "esp32c3", "--port", args.port, "--after", "no-reset",
+                 "write-flash", "0x12000", str(marker)])
         selector = Path(folder) / "otadata.bin"
         selector.write_bytes(b"\xff" * 8192)
         app = Path(folder) / "signed.bin"

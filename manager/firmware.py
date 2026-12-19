@@ -13,6 +13,7 @@ from esptool import FatalError
 from esptool.bin_image import ESP32C3FirmwareImage
 
 SLOT = 1_966_080
+RECOVERY_MARKER = b"PP-RECOVERY-PROTOCOL-3"
 SIZE_ERROR = f"Signed image exceeds the {SLOT:,}-byte slot."
 SCHEMA = """
 -- Rollout history can reference the identity permanently; active work should
@@ -62,6 +63,8 @@ def validate(image, pem):
             or app.checksum != app.calculate_checksum()
             or any(len(s.data) % 4 for s in app.segments)):
         raise ValueError("Invalid application segments, checksum or digest.")
+    if not any(RECOVERY_MARKER in segment.data for segment in app.segments):
+        raise ValueError("Firmware lacks recovery protocol 3; use the USB bootstrap build.")
     end = app.data_length + 32
     if binary[end:] != b"\xff" * (-end % 4096):
         raise ValueError("Unexpected data after the application.")

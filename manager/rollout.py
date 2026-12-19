@@ -88,8 +88,6 @@ def start(db, polls, body, now):
         if not row or mac == first:
             raise stands.Refused("Choose remaining known stands.")
         reasons = download.exclusions(db, polls, row, rollout["sha256"], now)
-        if polls.get(mac, {}).get("updater") != 2:
-            reasons.append("Stand needs the trial-capable USB upgrade.")
         if reasons:
             raise stands.Refused(" ".join(reasons))
         db.execute("INSERT INTO firmware_rollout_target VALUES (?, ?, ?, 'queued', NULL)",
@@ -127,8 +125,6 @@ def advance(db, polls, now):
         db.execute("UPDATE firmware_rollout SET state = 'complete', file = NULL WHERE id = ?", (rollout["id"],))
         return
     try:
-        if polls.get(target["mac"], {}).get("updater") != 2:
-            raise stands.Refused("Stand needs the trial-capable USB upgrade.")
         download.issue(db, polls, {"mac": target["mac"], "sha256": rollout["sha256"]}, now)
     except stands.Refused as error:
         db.execute("UPDATE firmware_rollout SET state = 'paused', reason = ? WHERE id = ?", (str(error), rollout["id"]))

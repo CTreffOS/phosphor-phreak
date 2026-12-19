@@ -106,6 +106,8 @@ class StandFirmware(unittest.TestCase):
         image = sign(application(), key)
         expected = hashlib.sha256(image).hexdigest().encode()
         self.assertTrue(accept(image, len(image), expected, digest, verify))
+        legacy = sign(application(recovery=False), key)
+        self.assertFalse(accept(legacy, len(legacy), hashlib.sha256(legacy).hexdigest().encode(), digest, verify))
         self.assertFalse(accept(image, len(image), b"0" * 64, digest, verify))
         altered = image[:100] + b"!" + image[101:]
         self.assertFalse(accept(altered, len(altered), hashlib.sha256(altered).hexdigest().encode(), digest, verify))

@@ -178,16 +178,19 @@ class Upgrade(ProvisionTest):
         upgrade.main(["--build", str(self.build), "--public-key", str(self.public),
                       "--port", "/dev/ttyACM3"], esptool=self.esptool)
 
-    def test_only_signed_app_and_boot_selection_change(self):
+    def test_usb_upgrade_writes_recovery_marker_before_app_and_boot_selection(self):
         import hashlib
         out = io.StringIO()
         with redirect_stdout(out), patch.dict(os.environ, {"MANAGER_PASSWORD": PASSWORD}), \
              patch("socket.create_connection", side_effect=AssertionError("unexpected network access")):
             self.upgrade()
         image = self.signed.read_bytes()
-        self.assertEqual(self.flashed(), {0xf000: b"\xff" * 8192, 0x20000: image})
+        marker, install = self.esptool.written
+        self.assertEqual(marker, {0x12000: b"PPR3" + hashlib.sha256(image).hexdigest().encode()})
+        self.assertEqual(install, {0xf000: b"\xff" * 8192, 0x20000: image})
         self.assertEqual(self.manager.requests, [])
-        run, = self.esptool.runs
+        first, run = self.esptool.runs
+        self.assertIn("no-reset", first)
         self.assertIn("/dev/ttyACM3", run)
         self.assertNotIn("--erase-all", run)
         self.assertIn(hashlib.sha256(image).hexdigest(), out.getvalue())
@@ -198,7 +201,7 @@ class Upgrade(ProvisionTest):
 
     def test_bad_signature_wrong_build_or_unsafe_profile_never_reach_usb(self):
         from cryptography.hazmat.primitives.asymmetric import rsa
-        from test_manager_firmware import sign
+        from test_manager_firmware import application, sign
         image = self.signed.read_bytes()
         for path, replacement in [
             (self.app, bytes(4096)),
@@ -214,6 +217,12 @@ class Upgrade(ProvisionTest):
                  redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
                 self.upgrade()
             path.write_bytes(original)
+        self.assertEqual(self.esptool.runs, [])
+        legacy = application(recovery=False)
+        self.app.write_bytes(legacy)
+        self.signed.write_bytes(sign(legacy, self.key))
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            self.upgrade()
         self.assertEqual(self.esptool.runs, [])
 
     def test_provision_cannot_accidentally_flash_unsigned_intermediate(self):

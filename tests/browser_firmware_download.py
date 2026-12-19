@@ -35,7 +35,7 @@ def main():
         nonlocal counter
         counter += 1
         body = {"mac": MAC, "stand_number": 1, "boot_id": boot, "counter": counter,
-                "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 2,
+                 "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 3,
                 "firmware_sha256": "1" * 64, "fallback": True, "display": "show"} | fields
         raw = json.dumps(body).encode()
         key = hmac.digest(KEY, MAC.encode(), "sha256")
@@ -48,7 +48,7 @@ def main():
         peer_counters[number] = peer_counters.get(number, 0) + 1
         body = {"mac": mac, "stand_number": number, "boot_id": f"peer-{number}",
                 "counter": peer_counters[number], "test_seen": 0, "test_remaining": 0,
-                "identify_seen": 0, "updater": 2, "firmware_sha256": "1" * 64,
+                "identify_seen": 0, "updater": 3, "firmware_sha256": "1" * 64,
                 "fallback": True, "display": "show"} | fields
         raw = json.dumps(body).encode()
         key = hmac.digest(KEY, mac.encode(), "sha256")
@@ -90,9 +90,9 @@ def main():
                     db.execute("UPDATE releases SET start_time = ? WHERE revision = ?",
                                (int(time.time() * 1_000_000) - 1_000_000, release["revision"]))
                     db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", ("a" * 64, "browser-fixture", 8192))
-                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("a" * 64, bytes(8192)))
+                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("a" * 64, b"PP-RECOVERY-PROTOCOL-3" + bytes(8192 - 22)))
                     db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", ("b" * 64, "browser-older", 8192))
-                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("b" * 64, bytes(8192)))
+                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("b" * 64, b"PP-RECOVERY-PROTOCOL-3" + bytes(8192 - 22)))
                 poll(playing=release["revision"], stored_revision=release["revision"])
                 for n in (2, 3):
                     peer_poll(n, playing=release["revision"], stored_revision=release["revision"])

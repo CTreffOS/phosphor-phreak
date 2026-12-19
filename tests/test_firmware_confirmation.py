@@ -3,6 +3,8 @@
 import base64
 import ctypes as c
 import os
+import hashlib
+import sqlite3
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
@@ -37,7 +39,7 @@ class Confirmation(OperatorTest):
         self.report()
 
     def report(self, **fields):
-        values = dict(playing=self.revision, stored_revision=self.revision, updater=2,
+        values = dict(playing=self.revision, stored_revision=self.revision, updater=3,
                       firmware_sha256="1" * 64, fallback=True, display="show",
                       identify_seen=0, test_seen=0, test_remaining=0)
         return self.target.poll(**(values | fields))
@@ -59,6 +61,27 @@ class Confirmation(OperatorTest):
             "sha256": self.image_id, "revision": self.revision,
         })
         self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "rebooting")
+
+    def test_old_updater_requires_usb_bootstrap(self):
+        self.report(updater=2)
+        target = self.client.get("/api/firmware/download").json()["targets"][0]
+        self.assertIn("USB", " ".join(target["reasons"]))
+        response = self.client.post("/api/firmware/download", headers=OPERATOR,
+                                    json={"mac": self.target.mac, "sha256": self.image_id})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("USB", response.json()["error"])
+
+    def test_existing_legacy_image_cannot_be_used_for_a_downgrade(self):
+        legacy = sign(application(recovery=False), self.key)
+        digest = hashlib.sha256(legacy).hexdigest()
+        with sqlite3.connect(self.database) as db:
+            db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", (digest, "legacy", len(legacy)))
+            db.execute("INSERT INTO firmware_files VALUES (?, ?)", (digest, legacy))
+        self.report()
+        response = self.client.post("/api/firmware/download", headers=OPERATOR,
+                                    json={"mac": self.target.mac, "sha256": digest})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("recovery", response.json()["error"].lower())
 
     def test_ineligible_or_legacy_stand_is_never_authorized_to_switch(self):
         self.report()
@@ -254,7 +277,7 @@ class Confirmation(OperatorTest):
         self.put_draft([place(1, stand=1), place(2, stand=2)])
         release = self.approve().json()
         self.now, self.revision = release["start_time"] + SECOND, release["revision"]
-        peer.poll(playing=self.revision, stored_revision=self.revision, updater=2,
+        peer.poll(playing=self.revision, stored_revision=self.revision, updater=3,
                   firmware_sha256=self.image_id, fallback=True, display="show",
                   identify_seen=0, test_seen=0, test_remaining=0)
         self.report()

@@ -1,6 +1,6 @@
 """One boot-bound firmware download and trial."""
 
-from . import device_test, shows, stands
+from . import device_test, firmware, shows, stands
 from .checks import is_count, is_int
 from stand_name import friendly_name
 
@@ -43,7 +43,9 @@ def exclusions(db, polls, row, image, now):
     problems = []
     if not stands.seen(row["last_seen"], now):
         problems.append("Stand is not online.")
-    if (type(poll.get("updater")) is not int or poll.get("updater") not in (1, 2) or not isinstance(poll.get("firmware_sha256"), str)
+    if type(poll.get("updater")) is not int or poll.get("updater") != 3:
+        problems.append("USB bootstrap to recovery-capable firmware is required.")
+    if (not isinstance(poll.get("firmware_sha256"), str)
             or len(poll["firmware_sha256"]) != 64
             or any(ch not in "0123456789abcdef" for ch in poll["firmware_sha256"])
             or poll.get("fallback") is not True
@@ -78,7 +80,7 @@ def status(db, polls, now, image=None, deadline_now=None, clock_epoch=""):
             "SELECT i.*, d.mac, d.sha256, s.number FROM firmware_isolation i"
             " JOIN firmware_download d ON d.id = i.attempt JOIN stands s ON s.mac = d.mac ORDER BY i.attempt DESC")],
         "targets": [{"mac": row["mac"], "number": row["number"], "name": friendly_name(row["mac"]),
-                     "trial_capable": polls.get(row["mac"], {}).get("updater") == 2,
+                     "trial_capable": polls.get(row["mac"], {}).get("updater") == 3,
                      "reasons": exclusions(db, polls, row, image, now)}
                     for row in db.execute("SELECT * FROM stands WHERE number IS NOT NULL ORDER BY number")],
     }
@@ -91,6 +93,9 @@ def issue(db, polls, body, now):
     row = db.execute("SELECT * FROM stands WHERE mac = ?", (body["mac"],)).fetchone()
     if not image or not row:
         raise ValueError("Choose a known stand and stored image.")
+    image_bytes = db.execute("SELECT image FROM firmware_files WHERE sha256 = ?", (image["sha256"],)).fetchone()[0]
+    if firmware.RECOVERY_MARKER not in image_bytes[:-4096]:
+        raise stands.Refused("Firmware lacks recovery protocol 3; use a recovery-capable image.")
     attempt = latest(db)
     if attempt and attempt["file"]:
         raise stands.Refused("Withdraw the current download first.")
@@ -154,7 +159,7 @@ def report(db, body, now, deadline_now, clock_epoch):
     elif state in ("downloading", "verified") and (state != "verified" or offset == attempt["size"]):
         db.execute("UPDATE firmware_download SET offset = ?, state = ? WHERE id = ?",
                    (offset, state, attempt["id"]))
-        if state == "verified" and body.get("updater") == 2:
+        if state == "verified" and body.get("updater") == 3:
             row = db.execute("SELECT * FROM stands WHERE mac = ?", (body["mac"],)).fetchone()
             if not exclusions(db, {body["mac"]: body}, row, attempt["sha256"], now):
                 db.execute("INSERT INTO firmware_trial(id, authorized_at, previous_hash, clock_epoch) VALUES (?, ?, ?, ?)",

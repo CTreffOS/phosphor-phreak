@@ -19,6 +19,7 @@
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
 #include "esp_image_format.h"
 #include "esp_secure_boot.h"
+#include "esp_flash.h"
 #endif
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -98,16 +99,41 @@ static uint32_t range_counter;
 static bool download_verified, download_failed;
 static const char *download_error;
 static void firmware_offer(const cJSON *offer, const char *boot, int64_t local, bool visible);
-typedef struct {
-  uint32_t version, phase;
-  StandTrial trial;
-  char previous_hash[65];
-} TrialRecord;
-static TrialRecord trial_record;
+static bool verify_application(const esp_partition_t *part, size_t expected, char hash[65],
+                               const char *target_hash);
+static StandTrialRecord trial_record;
 static bool trial_storage_fault;
-static bool save_trial(void) {
-  return nvs_set_blob(store, "fw_trial", &trial_record, sizeof(trial_record)) == ESP_OK &&
+static bool persist_trial(void *unused, const StandTrialRecord *record) {
+  (void)unused;
+  return nvs_set_blob(store, "fw_trial", record, sizeof(*record)) == ESP_OK &&
          nvs_commit(store) == ESP_OK;
+}
+static bool save_trial(void) { return persist_trial(NULL, &trial_record); }
+static bool clear_usb_trial_key(void *unused, const char *key_name) {
+  (void)unused;
+  esp_err_t result = nvs_erase_key(store, key_name);
+  return result == ESP_OK || result == ESP_ERR_NVS_NOT_FOUND;
+}
+static bool commit_usb_trial(void *unused) { (void)unused; return nvs_commit(store) == ESP_OK; }
+static bool consume_usb_trial(void *unused) {
+  (void)unused;
+  uint8_t consumed = 0;
+  return esp_flash_write(NULL, &consumed, USB_TRIAL_MARKER_OFFSET, 1) == ESP_OK;
+}
+static bool usb_selectors_erased(void) {
+  const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                                                         ESP_PARTITION_SUBTYPE_DATA_OTA, NULL);
+  if (!part || part->size != 8192) return false;
+  uint8_t bytes[256];
+  for (size_t offset = 0; offset < part->size; offset += sizeof(bytes))
+    if (esp_partition_read(part, offset, bytes, sizeof(bytes)) != ESP_OK ||
+        !stand_usb_erased(bytes, sizeof(bytes))) return false;
+  return true;
+}
+static void erase_trial(void) {
+  esp_err_t erased = nvs_erase_key(store, "fw_trial");
+  if ((erased == ESP_OK || erased == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(store) == ESP_OK)
+    memset(&trial_record, 0, sizeof(trial_record));
 }
 static bool active_slot_recorded(void) {
   esp_ota_img_states_t state;
@@ -116,7 +142,24 @@ static bool active_slot_recorded(void) {
   return running && selected && running->address == selected->address && !trial_storage_fault &&
          esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_VALID;
 }
+static void reconcile_trial(void) {
+  if (trial_storage_fault) return;
+  stand_trial_reconcile(&trial_record, running_verified, running_hash, pending_firmware,
+                        active_slot_recorded(), esp_ota_check_rollback_is_possible(), boot_id,
+                        persist_trial, NULL);
+  if (trial_record.phase == TRIAL_ROLLBACK && running_verified &&
+      !strcmp(running_hash, trial_record.trial.sha256)) {
+    char fallback_hash[65] = {0};
+    const esp_partition_t *fallback = esp_ota_get_next_update_partition(NULL);
+    bool verified = verify_application(fallback, 0, fallback_hash, NULL) &&
+                    !strcmp(fallback_hash, trial_record.previous_hash);
+    if (stand_trial_rollback_needed(&trial_record, running_verified, running_hash,
+                                    esp_ota_check_rollback_is_possible(), verified))
+      esp_ota_mark_app_invalid_rollback_and_reboot();
+  }
+}
 static void trial_reply(const cJSON *root);
+static void retry_prepared(void);
 #endif
 static rmt_channel_handle_t channel;
 static rmt_encoder_handle_t encoder;
@@ -265,16 +308,24 @@ static bool venue_settings(void) {
 static void network_task(void *arg) {
   bool scanning = false, venue = venue_settings();
   StandButton boot_button = {0};
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+  int64_t trial_retry_at = 0;
+#endif
   for (;;) {
     int64_t t = now_us();
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+    if (t >= trial_retry_at) {
+      xSemaphoreTake(download_mutex, portMAX_DELAY);
+      reconcile_trial();
+      retry_prepared();
+      xSemaphoreGive(download_mutex);
+      trial_retry_at = t + 5000000;
+    }
+#endif
     if (pending_firmware && stand_trial_expired(t)) {
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
       xSemaphoreTake(download_mutex, portMAX_DELAY);
-      if (pending_firmware && stand_trial_expired(now_us())) {
-        if (trial_record.phase == TRIAL_PROOF || trial_record.phase == TRIAL_CONFIRMING) {
-          trial_record.phase = TRIAL_ROLLBACK;
-          save_trial();
-        }
+      if (stand_trial_timeout(&trial_record, pending_firmware, now_us(), persist_trial, NULL)) {
         esp_ota_mark_app_invalid_rollback_and_reboot();
       }
       xSemaphoreGive(download_mutex);
@@ -546,7 +597,7 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
   xSemaphoreTake(download_mutex, portMAX_DELAY);
   if (n && n < sizeof(body)) {
     int extra = snprintf(body + n - 1, sizeof(body) - n + 1,
-        ",\"updater\":2,\"firmware_sha256\":\"%s\",\"fallback\":%s,"
+        ",\"updater\":3,\"firmware_sha256\":\"%s\",\"fallback\":%s,"
         "\"download_id\":%" PRIu32 ",\"download_offset\":%" PRIu32 ","
         "\"download_state\":\"%s\",\"download_error\":\"%s\"}", running_hash,
         running_verified && download_available && !pending_firmware && !trial_record.phase && active_slot_recorded() && esp_ota_get_next_update_partition(NULL) ? "true" : "false",
@@ -555,8 +606,11 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
         download_error ? download_error : "");
     n = extra > 0 && (size_t)extra < sizeof(body) - n + 1 ? n - 1 + extra : 0;
   }
-  if (n && (trial_record.phase == TRIAL_PROOF || trial_record.phase == TRIAL_CONFIRMING ||
-            trial_record.phase == TRIAL_CONFIRMED || trial_record.phase == TRIAL_ROLLBACK)) {
+  if (n && !trial_storage_fault && (trial_record.phase == TRIAL_PROOF || trial_record.phase == TRIAL_CONFIRMING ||
+            trial_record.phase == TRIAL_MARKING ||
+            trial_record.phase == TRIAL_CONFIRMED ||
+            stand_trial_rollback_reportable(&trial_record, running_verified, running_hash,
+                                            pending_firmware, active_slot_recorded(), boot_id))) {
     const StandTrial *t = &trial_record.trial;
     const char *state = trial_record.phase == TRIAL_CONFIRMED ? "confirmed" :
                         trial_record.phase == TRIAL_ROLLBACK ? "rollback" : "proof";
@@ -774,25 +828,18 @@ static void trial_reply(const cJSON *root) {
   char mac_text[13];
   snprintf(mac_text, sizeof(mac_text), "%02x%02x%02x%02x%02x%02x",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  if (trial_record.phase == TRIAL_PROOF && pending_firmware && trial_json(proof, &ack, true) &&
+  if (!trial_storage_fault && trial_json(proof, &ack, true) &&
       cJSON_IsString(proof_mac) && !strcmp(proof_mac->valuestring, mac_text)) {
     xSemaphoreTake(mutex, portMAX_DELAY);
-    bool can = stand_trial_confirmable(&stand, &trial_record.trial, &ack, now_us()) &&
-               esp_ota_check_rollback_is_possible();
-    if (can) {
-      trial_record.phase = TRIAL_CONFIRMING;
-      bool marked = save_trial() && stand_trial_confirmable(&stand, &trial_record.trial, &ack, now_us()) &&
-                    esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
-      if (marked && !stand_trial_expired(now_us())) {
+    if (stand_trial_begin_confirmation(&trial_record, &stand, &ack, pending_firmware,
+                                       esp_ota_check_rollback_is_possible(), now_us(), persist_trial, NULL)) {
+      bool marked = stand_trial_confirmable(&stand, &trial_record.trial, &ack, now_us()) &&
+                     esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
+      int result = stand_trial_finish_confirmation(&trial_record, marked, now_us(), persist_trial, NULL);
+      if (result == TRIAL_MARK_CONFIRMED) {
         pending_firmware = false;
-        trial_record.phase = TRIAL_CONFIRMED;
-        save_trial();
-      } else if (marked) {
-        trial_record.phase = TRIAL_ROLLBACK;
-        save_trial();
+      } else if (result == TRIAL_MARK_ROLLBACK) {
         esp_ota_mark_app_invalid_rollback_and_reboot();
-      } else {
-        trial_record.phase = TRIAL_PROOF;
       }
     }
     xSemaphoreGive(mutex);
@@ -809,12 +856,9 @@ static void trial_reply(const cJSON *root) {
     xSemaphoreTake(mutex, portMAX_DELAY);
     bool fallback = running_verified && active_slot_recorded();
     bool valid = stand_trial_switchable(&stand, &ack, &held, verified, fallback, now_us());
-    if (valid) {
-      trial_record.version = 1;
-      trial_record.phase = TRIAL_PREPARED;
-      trial_record.trial = ack;
-      memcpy(trial_record.previous_hash, running_hash, sizeof(running_hash));
-      bool saved = save_trial();
+    int preparation = stand_trial_prepare(&trial_record, &ack, running_hash, valid, persist_trial, NULL);
+    if (preparation != TRIAL_NOT_PREPARED) {
+      bool saved = preparation == TRIAL_PREPARE_SAVED;
       bool eligible = saved && stand_trial_switchable(&stand, &ack, &held, verified,
                                                        running_verified && active_slot_recorded(), now_us());
       bool switched = eligible && esp_ota_set_boot_partition(part) == ESP_OK;
@@ -825,16 +869,38 @@ static void trial_reply(const cJSON *root) {
       if (action == TRIAL_RESTART) {
         esp_restart();
       } else if (action == TRIAL_ERASE) {
-        esp_err_t erased = nvs_erase_key(store, "fw_trial");
-        if ((erased == ESP_OK || erased == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(store) == ESP_OK)
-          memset(&trial_record, 0, sizeof(trial_record));
-        else
-          trial_storage_fault = true;
+        erase_trial();
       }
     }
     xSemaphoreGive(mutex);
   }
   xSemaphoreGive(download_mutex);
+}
+
+static void retry_prepared(void) {
+  if (trial_storage_fault || pending_firmware || trial_record.phase != TRIAL_PREPARED ||
+      strcmp(boot_id, trial_record.trial.previous_boot)) return;
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  const esp_partition_t *selected = esp_ota_get_boot_partition();
+  esp_ota_img_states_t state;
+  bool previous = running_verified && !strcmp(running_hash, trial_record.previous_hash) && running &&
+                  esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_VALID;
+  bool old_selected = selected && running && selected->address == running->address;
+  bool target = selected && !old_selected && download_verified &&
+                verify_application(selected, stand.download_size, NULL, trial_record.trial.sha256);
+  StandTrial held = {.id = stand.download_seen, .revision = download_revision};
+  memcpy(held.mac, mac, sizeof(held.mac));
+  memcpy(held.previous_boot, boot_id, sizeof(held.previous_boot));
+  memcpy(held.sha256, download_hash, sizeof(held.sha256));
+  xSemaphoreTake(mutex, portMAX_DELAY);
+  bool eligible = target && esp_ota_check_rollback_is_possible() &&
+                  stand_trial_switchable(&stand, &trial_record.trial, &held, true, previous, now_us());
+  bool saved = eligible && save_trial();
+  int action = stand_trial_retry_prepared(&trial_record, boot_id, saved, previous,
+                                          old_selected, target, eligible);
+  if (action == TRIAL_ERASE) erase_trial();
+  else if (action == TRIAL_RESTART) esp_restart();
+  xSemaphoreGive(mutex);
 }
 
 typedef struct { uint8_t bytes[4096]; size_t n; bool overflow; } RangeReply;
@@ -1022,12 +1088,22 @@ void app_main(void) {
   if (slot_state == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY)
     pending_firmware = true;
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+  uint8_t usb_trial[USB_TRIAL_MARKER_SIZE];
+  const esp_partition_t *usb_running = esp_ota_get_running_partition();
+  const esp_partition_t *usb_selected = esp_ota_get_boot_partition();
+  if (esp_flash_read(NULL, usb_trial, USB_TRIAL_MARKER_OFFSET, sizeof(usb_trial)) != ESP_OK ||
+      stand_usb_trial_bootstrap(usb_trial, sizeof(usb_trial), running_verified, running_hash,
+                                slot_state == ESP_ERR_NOT_FOUND && usb_selectors_erased() && usb_selected && usb_running &&
+                                    usb_selected->address == usb_running->address,
+                                usb_running && usb_running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0,
+                                clear_usb_trial_key, commit_usb_trial, consume_usb_trial, NULL) == USB_TRIAL_BLOCKED)
+    trial_storage_fault = true;
   size_t trial_size = sizeof(trial_record);
   esp_err_t trial_status = nvs_get_blob(store, "fw_trial", &trial_record, &trial_size);
   if (trial_status == ESP_ERR_NVS_NOT_FOUND) {
     memset(&trial_record, 0, sizeof(trial_record));
   } else if (trial_status != ESP_OK || trial_size != sizeof(trial_record) || trial_record.version != 1 ||
-             trial_record.phase < TRIAL_PREPARED || trial_record.phase > TRIAL_ROLLBACK ||
+             trial_record.phase < TRIAL_PREPARED || trial_record.phase > TRIAL_MARKING ||
              !trial_record.trial.id || !trial_record.trial.revision ||
              memcmp(trial_record.trial.mac, mac, sizeof(mac)) ||
              !trial_record.trial.previous_boot[0] ||
@@ -1037,22 +1113,13 @@ void app_main(void) {
     trial_storage_fault = true;
     memset(&trial_record, 0, sizeof(trial_record));
   }
-  uint32_t recovered = stand_trial_recover(trial_record.phase, running_verified,
-      !strcmp(running_hash, trial_record.previous_hash), !strcmp(running_hash, trial_record.trial.sha256),
-      pending_firmware, active_slot_recorded(), esp_ota_check_rollback_is_possible(),
-      strcmp(boot_id, trial_record.trial.previous_boot) != 0);
-  if (recovered != trial_record.phase) {
-    uint32_t previous_phase = trial_record.phase;
-    if (recovered == TRIAL_PROOF) strcpy(trial_record.trial.boot, boot_id);
-    trial_record.phase = recovered;
-    if (!save_trial()) trial_record.phase = previous_phase;
-  }
+  reconcile_trial();
   /* The USB upgrader erases both selectors; register the already-running,
    * verified slot before it can serve as the fallback for a network update. */
   char seed[65] = {0};
   size_t seed_size = sizeof(seed);
   esp_err_t seed_status = nvs_get_str(store, "ota_seed", seed, &seed_size);
-  if (seed_status != ESP_ERR_NVS_NOT_FOUND) {
+  if (seed_status != ESP_ERR_NVS_NOT_FOUND && !trial_storage_fault) {
     bool ours = seed_status == ESP_OK && seed_size == sizeof(seed) && running_verified &&
                 !strcmp(seed, running_hash) && !trial_record.phase;
     if (ours && pending_firmware && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {

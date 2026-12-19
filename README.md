@@ -159,15 +159,26 @@ Nur nach erfolgreicher Prüfung **Stands → Firmware images** öffnen,
 `signed.bin` wählen und **Validate and upload** drücken. Version und volle
 SHA-256 mit dem lokalen Ergebnis vergleichen. Die Grenze von 1.966.080 Bytes
 schließt den Signatursektor ein. Dieselbe Datei für alle Stände aufbewahren:
-erneutes Signieren ändert den Hash. Auch ältere signierte Versionen können
-gespeichert werden. Ein Upload startet kein Update. **Delete image** entfernt
+erneutes Signieren ändert den Hash. Ältere signierte Versionen sind nur als
+Netzwerkziel zulässig, wenn sie das Wiederherstellungsprotokoll 3 unterstützen.
+Der Manager und der Stand prüfen die signierte Protokollkennung; sie ist eine
+Zusicherung des Build-Verantwortlichen, kein Beweis für korrektes Verhalten.
+Ein Upload startet kein Update. **Delete image** entfernt
 ungenutzte Dateien; die Identität bleibt für die Historie erhalten.
 Der Build allein rüstet vorhandene Stände nicht nach.
 
-### Bestehenden Stage-1-Stand einmalig per USB aufrüsten oder retten
+### Jeden Stand vor Netzwerk-Updates per USB aufrüsten oder retten
 
 Nur für bereits eingerichtete ESP32-C3 mit der unveränderten
 Stage-1-Partitionstabelle (`firmware/partitions.csv`) und Rollback-Bootloader.
+**Auch ein bereits über USB installierter älterer Updater muss einmalig auf
+diesen recovery-fähigen Build aufgerüstet werden.** Die Wiederherstellung nach
+einem Rollback läuft in der bisherigen Firmware; alte Builds können den neuen
+Zustand nicht nachträglich verstehen. Der Manager lehnt Updater vor Protokoll 3
+ab und zeigt den nötigen USB-Schritt an. Vor der Aufrüstung den Manager mit
+dieser Prüfung bereitstellen und alte Manager abschalten: Ein alter Manager
+kann die neue Sperre nicht durchsetzen. Erst nach dieser Aufrüstung und einer
+erfolgreichen Prüfung eines einzelnen Teststands Netzwerk-Updates einsetzen.
 Zuerst einen einzelnen Teststand wählen. MAC, Standnummer, laufende Release
 und Helligkeit festhalten. Einen bekannten funktionierenden signierten
 Build samt `config/sdkconfig.json`, `phosphor_phreak.bin`, `signed.bin`,
@@ -183,10 +194,16 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
    ```
 
    Das Skript prüft Profil, Build und Signatur vor dem ersten USB-Zugriff.
-   Es schreibt die signierte Anwendung einschließlich öffentlichem Schlüssel
+   Es schreibt zuerst einen an den signierten Image-Hash gebundenen
+   Wiederherstellungsmarker in den freien Sektor 0x12000, dann die signierte
+   Anwendung einschließlich öffentlichem Schlüssel
    nach `ota_0` (0x20000) und setzt die Bootauswahl zurück (0xf000–0x10fff).
-   Bootloader, Partitionstabelle, Identität, NVS mit Testnetz, Release und
-   Einstellungen sowie `ota_1` bleiben erhalten. Keine Manager-Anmeldung,
+   Bootloader, Partitionstabelle, Identität, Testnetz, Release und Einstellungen
+   sowie `ota_1` bleiben erhalten. Nach erfolgreichem USB-Start und Prüfung von
+   Hash und leerer Bootauswahl löscht die Firmware ausschließlich `fw_trial`
+   und `ota_seed` aus NVS und verbraucht den Marker; bei Unterbrechung wird das
+   sicher wiederholt. Ein zuvor unbekannter Manager-Rollout muss dort weiterhin
+   ausdrücklich behandelt werden. Keine Manager-Anmeldung,
    keine eFuses, kein Hardware Secure Boot. Kein `erase-flash`, `idf.py flash`
    oder `provision.py` verwenden: das Zwischenprodukt ist unsigniert.
 2. Version und SHA-256 abgleichen. Nach Reset im USB-Log bei 115200 Baud
@@ -198,10 +215,18 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
    unabhängig von diesem USB-Rettungsvorgang.
 3. Bei Abbruch, falschem Build oder fehlgeschlagener Prüfung den Stand
    isolieren. BOOT halten, Reset kurz drücken, BOOT loslassen, Port erneut
-   prüfen und denselben Befehl mit dem gesicherten Build und passendem
-   öffentlichen Schlüssel wiederholen. Danach normal zurücksetzen und
+   prüfen und denselben Befehl mit einem gesicherten recovery-fähigen Build und
+   passendem öffentlichen Schlüssel wiederholen. Ein älterer Build ohne
+   Protokoll 3 kann nur mit einem separaten, manuell geprüften USB-Rettungsweg
+   zurückgebracht werden; er darf danach keine Netzwerk-Updates durchführen.
+   Danach normal zurücksetzen und
    Schritt 2 wiederholen. USB setzt die Bootauswahl zurück; für diesen
    Vorgang gibt es keinen automatischen Rücksprung zur vorigen Anwendung.
+   Lässt sich die bisherige Anwendung bei einem unterbrochenen Rollback nicht
+   verifizieren, bleibt das Update gesperrt; den Stand isoliert per USB retten.
+   Ein Reset während der noch nicht dauerhaft gespeicherten Bestätigung führt
+   vorsichtshalber ebenfalls zum Rollback, auch wenn der neue Slot schon als
+   gültig markiert wurde.
 
 ## Show-Firmware per USB einrichten
 
