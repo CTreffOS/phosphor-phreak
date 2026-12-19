@@ -435,6 +435,33 @@ class ReleaseStatus(RoomTest):
         status = self.status()
         self.assertEqual((status["picked_up"], status["stands"]), (2, 3))
 
+    def test_a_replacing_approval_is_the_release_while_the_first_still_plays(self):
+        self.room()
+        self.approve()
+        self.now += 40 * SECOND
+        self.room(cues=[FAST])
+        self.approve()
+        self.room()
+        self.approve()
+
+        status = self.status()
+
+        self.assertEqual((status["release"]["revision"], status["playing"]), (3, 1))
+
+    def test_a_stand_that_lost_its_number_is_not_counted(self):
+        self.room()
+        self.approve()
+        self.first.poll(stored_revision=1)
+        self.client.post(
+            "/api/provision",
+            json={"mac": "a0b1c2d3e4f9", "number": 1, "replace": True},
+            headers=OPERATOR,
+        )
+
+        status = self.status()
+
+        self.assertEqual((status["picked_up"], status["stands"]), (0, 2))
+
     def test_a_stand_still_storing_an_older_release_is_not_counted(self):
         self.room()
         self.approve()

@@ -125,7 +125,6 @@ main:has(#room:not([hidden]), #timeline:not([hidden])) { max-width: 1280px; }
 }
 .stand details dd { margin: 0; overflow-wrap: anywhere; }
 .badges { display: inline-flex; gap: 6px; flex-wrap: wrap; vertical-align: middle; }
-.badge.ok { background: var(--leaf); }
 .badge {
   background: var(--lilac);
   color: var(--ink);
@@ -226,7 +225,9 @@ input[aria-invalid="true"] { border: 2px solid var(--lilac); }
   border-left: 6px solid var(--leaf);
   padding: 4px 8px;
 }
-.review-list li.problem { border-left-color: var(--lilac); }
+.review-list li.unassigned { border-left-color: var(--lilac); }
+.review-list li.not-seen { border-left-color: var(--rule); }
+.badge.ok { background: var(--leaf); }
 .review-list .where, .history-list .where { font-weight: bold; overflow-wrap: anywhere; }
 .problems { margin: 0 0 12px; padding-left: 20px; font-weight: bold; }
 .problems:empty { display: none; }

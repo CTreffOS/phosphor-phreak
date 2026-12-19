@@ -27,3 +27,20 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Manager web app: Release;
 - **Tests:** `ReleaseStatus` in `tests/test_manager_releases.py`: no release, pending then playing, a pending release over a playing one, the pick-up count (stands without a place included), and a stand storing an older release not counted.
 - **Checked by hand** in headless Chromium (Playwright) against a Manager with 3 simulated stands, one of which never stores releases: an unassigned place and a stand assigned twice each disabled Approve with the reason; approval counted down from 0:28 and turned into "playing" at the start time with "2 of 3 stands"; a second approval waited for release 1's loop end, and a third replaced it ("Replaced", "never started"); at 390 px the page has no horizontal scroll and an open `<details>` stays open across refreshes. No page errors.
 - **Not done:** `rustc` is no longer installed on this machine, so `build-engine.sh` failed; the suite ran against the existing `libphosphor.so` (the engine is unchanged).
+
+**2026-12-19, after review.**
+
+Fixed:
+- **History `<details>`** stay open when the list is redrawn (a tag changing at the start time used to close them).
+- **Review styling:** only an unassigned place is marked as a problem; a stand not seen gets a quieter mark, since it doesn't block approval. The label says "not seen" instead of repeating the server's 30 s.
+- **Countdown clock** runs on `performance.now()`, as the Timeline's does, so a wall-clock step on the operator's machine doesn't skew it.
+- **One mapping** from a release to its history tag and badge style.
+- **Tests:** status with a replacing approval while the first release plays, and a stand that lost its number left out of both counts.
+- Re-checked in Chromium: an open entry stayed open across Pending → Playing; no page errors.
+
+Left as is:
+- **Pick-up denominator** counts every numbered stand, seen or not, matching "every stand receives the release"; a stand that's gone keeps it short of n. The Stands tab shows which.
+- **Small helpers** (`el`, `count`, `countdown`, the clock offset) are copied per tab, as `stands.js` and `timeline.js` already do; a shared module is a separate refactor.
+- `/api/release/status` sits beside `/api/live` rather than extending it, so the 2 s refresh doesn't carry base64 PP01.
+- A Room edit whose autosave failed isn't flagged on the Release tab; approval uses the saved version the review shows, and a 409 explains a race.
+- The history shows start times, not end times; the next entry's start is the end.

@@ -22,13 +22,15 @@ let ticker = null;
 let loop = 0;
 let status = null;
 let review = null;
-// Manager time − page time (µs), from the latest status.
+// Manager time − the page's monotonic clock (µs), from the latest status.
 let offset = 0;
 // The newest revision the history was read for, so it's read again only after an approval.
 let historyFor;
 let history = [];
 // The history's tags as last drawn; it's drawn again when one changes.
 let drawnTags = null;
+// Releases whose "Places and stands" are open, by revision, kept across redraws.
+const openDetails = new Set();
 let approving = false;
 
 export function start() {
@@ -51,22 +53,26 @@ document.addEventListener("visibilitychange", () => {
   if (running && !document.hidden) refresh();
 });
 
+function pageNow() {
+  return performance.now() * 1000;
+}
+
 function managerNow() {
-  return Date.now() * 1000 + offset;
+  return pageNow() + offset;
 }
 
 async function refresh() {
   clearTimeout(timer);
   const mine = ++loop;
   try {
-    const sent = Date.now() * 1000;
+    const sent = pageNow();
     const [nextStatus, nextReview] = await Promise.all([
       get("/api/release/status"),
       get("/api/release/review"),
     ]);
     if (mine !== loop) return;
     // The Manager's clock as of the middle of the request.
-    offset = nextStatus.now - (sent + Date.now() * 1000) / 2;
+    offset = nextStatus.now - (sent + pageNow()) / 2;
     status = nextStatus;
     review = nextReview;
     const newest = status.release?.revision ?? null;
@@ -120,7 +126,8 @@ function renderReview() {
       : `${count(places.length, "included place")}, draft version ${review.version}.`;
   reviewList.replaceChildren(
     ...places.map((place) => {
-      const item = el("li", { className: place.state === "seen" ? "" : "problem" });
+      // Only an unassigned place blocks approval; a stand not seen doesn't.
+      const item = el("li", { className: place.state.replace(" ", "-") });
       item.append(
         el("span", { className: "where", textContent: placeLabel(place) }),
         el("span", { textContent: standText(place) }),
@@ -137,7 +144,7 @@ function renderReview() {
 
 function standText(place) {
   if (place.state === "unassigned") return place.stand == null ? "No stand" : `Stand ${place.stand} is unknown`;
-  return `Stand ${place.stand} · ${place.state === "seen" ? "seen" : "not seen in 30 s"}`;
+  return `Stand ${place.stand} · ${place.state}`;
 }
 
 approveButton.addEventListener("click", async () => {
@@ -156,7 +163,7 @@ approveButton.addEventListener("click", async () => {
 });
 
 function renderHistory() {
-  const tags = history.map(historyTag).join();
+  const tags = history.map((release) => historyTag(release)?.text).join();
   if (tags === drawnTags) return;
   drawnTags = tags;
   historySummary.textContent =
@@ -169,10 +176,7 @@ function historyItem(release) {
   const title = el("div", { className: "where" });
   title.append(`Release ${release.revision} `, el("span", { className: "badges" }));
   const tag = historyTag(release);
-  if (tag) {
-    const className = tag === "Replaced" ? "badge" : "badge ok";
-    title.lastChild.append(el("span", { className, textContent: tag }));
-  }
+  if (tag) title.lastChild.append(el("span", { className: tag.className, textContent: tag.text }));
   item.append(title);
 
   const facts = el("dl", { className: "facts" });
@@ -184,6 +188,11 @@ function historyItem(release) {
   item.append(facts);
 
   const details = el("details");
+  details.open = openDetails.has(release.revision);
+  details.addEventListener("toggle", () => {
+    if (details.open) openDetails.add(release.revision);
+    else openDetails.delete(release.revision);
+  });
   details.append(el("summary", { textContent: "Places and stands" }));
   const list = el("dl");
   for (const place of included) {
@@ -197,11 +206,11 @@ function historyItem(release) {
   return item;
 }
 
-// What became of a release, as of the status read with the history.
+// What became of a release, as of the latest status.
 function historyTag(release) {
-  if (release.replaced) return "Replaced";
-  if (release.revision === status?.playing) return "Playing";
-  if (release.start_time > (status?.now ?? 0)) return "Pending";
+  if (release.replaced) return { text: "Replaced", className: "badge" };
+  if (release.revision === status?.playing) return { text: "Playing", className: "badge ok" };
+  if (release.start_time > (status?.now ?? 0)) return { text: "Pending", className: "badge ok" };
   return null;
 }
 
