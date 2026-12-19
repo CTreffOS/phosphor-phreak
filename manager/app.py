@@ -11,6 +11,9 @@ from starlette.routing import Route
 
 from show import MAC
 
+# The stand shows its number in at most 6 bits.
+MAX_STAND_NUMBER = 63
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS stands (
     mac TEXT PRIMARY KEY,
@@ -64,26 +67,28 @@ def lowest_free_number(db):
 def stand_number(db, mac, reported):
     """The Manager's stand number for a genuine stand, assigning one if needed.
 
-    A known MAC keeps the Manager's number. Otherwise the reported number is
-    adopted if no other stand holds it, else the stand gets the lowest free
-    number and is flagged renumbered.
+    A known MAC keeps the Manager's number. An unknown MAC has its reported
+    number adopted if no other stand holds it and it can be displayed. Any
+    other stand, including a known MAC that lost its number to another,
+    gets the lowest free number and is flagged renumbered.
     """
     row = db.execute("SELECT number FROM stands WHERE mac = ?", (mac,)).fetchone()
     if row and row["number"] is not None:
         return row["number"]
-    free = (
-        is_int(reported)
-        and reported >= 1
+    adoptable = (
+        row is None
+        and is_int(reported)
+        and 1 <= reported <= MAX_STAND_NUMBER
         and not db.execute(
             "SELECT 1 FROM stands WHERE number = ?", (reported,)
         ).fetchone()
     )
-    number = reported if free else lowest_free_number(db)
+    number = reported if adoptable else lowest_free_number(db)
     db.execute(
         "INSERT INTO stands (mac, number, renumbered) VALUES (?, ?, ?)"
         " ON CONFLICT (mac) DO UPDATE"
         " SET number = excluded.number, renumbered = excluded.renumbered",
-        (mac, number, int(not free)),
+        (mac, number, int(not adoptable)),
     )
     return number
 
@@ -140,11 +145,11 @@ def create_app(database=None, fleet_key_file=None):
         try:
             body = json.loads(raw)
             mac = body["mac"]
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, RecursionError):
             return malformed()
         if not isinstance(mac, str) or not MAC.fullmatch(mac):
             return malformed()
-        signature = request.headers.get("X-Stand-Signature", "")
+        signature = request.headers.get("X-Stand-Signature", "").lower()
         expected = hmac.digest(stand_key(mac), raw, "sha256").hex()
         if not hmac.compare_digest(signature.encode(), expected.encode()):
             return refused()
@@ -154,12 +159,18 @@ def create_app(database=None, fleet_key_file=None):
         if counter <= counters.get((mac, boot_id), -1):
             return refused()
         counters[mac, boot_id] = counter
-        number = stand_number(db, mac, body.get("stand_number"))
-        save_status(db, mac, body, t2)
+        db.execute("BEGIN")
+        try:
+            number = stand_number(db, mac, body.get("stand_number"))
+            save_status(db, mac, body, t2)
+            (identify,) = db.execute(
+                "SELECT identify FROM stands WHERE mac = ?", (mac,)
+            ).fetchone()
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        db.execute("COMMIT")
         polls[mac] = body
-        (identify,) = db.execute(
-            "SELECT identify FROM stands WHERE mac = ?", (mac,)
-        ).fetchone()
         return JSONResponse(
             {"t2": t2, "t3": now_us(), "stand_number": number, "identify": identify}
         )

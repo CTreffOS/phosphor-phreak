@@ -8,7 +8,7 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Stand ↔ Manager protoco
 
 **Status:** resolved
 
-- [x] New Manager package importing `show`, `plan` and `stand_name` from the editor in place; one worker; SQLite in WAL mode at a configurable path; fleet key read from a configurable secret file
+- [ ] New Manager package importing `show`, `plan` and `stand_name` from the editor in place; one worker; SQLite in WAL mode at a configurable path; fleet key read from a configurable secret file (all but the `stand_name` import, which arrives with its first use in ticket 07; see Comments)
 - [x] Poll signature checked over the raw body; bad signature and a counter already seen for that boot ID are refused with a status the stand can read as "refused"; a new boot ID starts a new counter
 - [x] Stand-number rules: known MAC → Manager's number; unknown MAC with a free number → adopted; unknown MAC with a taken number or none → lowest free number, flagged renumbered
 - [x] Response carries t2/t3 (Unix µs), the stand number and the Identify counter; unknown fields ignored both ways
@@ -27,5 +27,23 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Stand ↔ Manager protoco
   - Status fields: `firmware` and `build` are strings. `stored_revision` and `playing` are integers, or `null` when the stand has no release or plays the offline animation.
   - Responses: **403** `{"error": "refused"}` for a missing or bad signature or a replayed counter. **400** for a body that isn't a JSON object with a valid MAC, boot ID and counter. Neither changes any stored state.
 - **Storage:** a `stands` table with the MAC, number (unique), renumbered flag, Identify counter, last seen (Unix µs), firmware, build, boot ID, and stored and playing revision. The latest full poll per MAC is in `app.state.polls`. Draft and release tables come with ticket 04.
-- **Numbers:** a known MAC with a number keeps it. A known MAC without a number (left that way by ticket 05's `replace`) follows the rules for an unknown MAC, so the flag gets set. The renumbered flag is never cleared here.
+- **Numbers:** a known MAC with a number keeps it. A known MAC without a number (left that way by ticket 05's `replace`) always gets the lowest free number and the flag. The renumbered flag is never cleared here.
 - **Verification:** the Manager tests need Starlette, so `AGENTS.md` now runs the suite with `.venv/bin/python`.
+
+**2026-12-19, after review.**
+
+- **Fixed:**
+  - A known MAC that lost its number is always renumbered and flagged. Before, it could adopt a free number it reported without the flag.
+  - Stand numbers are adopted only up to 63, because the stand shows at most 6 bits. A larger reported number is treated as no number.
+  - The signature header is accepted in either hex case.
+  - Deeply nested JSON gets 400, not 500.
+  - The number, the status and the Identify read are written in one transaction.
+  - Renamed `free` to `adoptable`, and the test base class to `ManagerTest`.
+  - The run line lives only in `AGENTS.md`.
+- **Left for later tickets:**
+  - The lowest free number isn't capped at 63. Ticket 05's provisioning should refuse a 64th stand.
+  - Refused polls aren't recorded anywhere. Ticket 07 needs a "refused" problem state and should keep the last refusal per MAC in memory.
+  - Replay memory keeps every (MAC, boot ID) until restart. It grows by one entry per stand reboot, which is small, and in exchange an earlier boot's polls can't be replayed.
+  - One SQLite connection is shared. The poll endpoint is async, so it runs only on the event loop. Tickets 04 and 07 must keep their endpoints async too, or add a lock, because Starlette runs sync endpoints in a thread pool.
+  - Ticket 15's firmware must treat a 400 as a firmware bug, neither ok nor refused.
+  - Two tests read `app.state.polls`. Move them to ticket 07's stand list API once it exists.

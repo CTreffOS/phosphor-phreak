@@ -55,7 +55,7 @@ class Stand:
         return response
 
 
-class Manager(unittest.TestCase):
+class ManagerTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -79,7 +79,7 @@ class Manager(unittest.TestCase):
             return db.execute("SELECT * FROM stands WHERE mac = ?", (mac,)).fetchone()
 
 
-class SignedPolls(Manager):
+class SignedPolls(ManagerTest):
     def test_a_signed_poll_gets_manager_time_its_number_and_identify(self):
         before = time.time_ns() // 1000
         response = self.stand("a0b1c2d3e4f5").poll()
@@ -99,6 +99,16 @@ class SignedPolls(Manager):
 
         self.assertEqual(response.status_code, 403)
         self.assertIsNone(self.stored("a0b1c2d3e4f5"))
+
+    def test_a_signature_in_uppercase_hex_is_accepted(self):
+        stand = self.stand("a0b1c2d3e4f5")
+        raw = stand.body()
+        signature = hmac.digest(stand_key(stand.mac), raw, "sha256").hex().upper()
+        response = self.client.post(
+            "/stand/v1/poll", content=raw, headers={"X-Stand-Signature": signature}
+        )
+
+        self.assertEqual(response.status_code, 200)
 
     def test_a_replayed_poll_is_refused(self):
         stand = self.stand("a0b1c2d3e4f5")
@@ -139,14 +149,15 @@ class SignedPolls(Manager):
 
     def test_a_malformed_poll_is_rejected(self):
         stand = self.stand("a0b1c2d3e4f5")
-        for raw in (
+        for case, raw in enumerate((
             b"not json",
             b"[]",
             json.dumps({"mac": "A0:B1:C2:D3:E4:F5", "boot_id": "b", "counter": 1}).encode(),
             stand.body(counter="1"),
             stand.body(boot_id=None),
-        ):
-            with self.subTest(raw=raw):
+            b"[" * 100000 + b"]" * 100000,
+        )):
+            with self.subTest(case=case):
                 self.assertEqual(stand.send(raw).status_code, 400)
 
     def test_the_database_is_in_wal_mode(self):
@@ -155,7 +166,7 @@ class SignedPolls(Manager):
         self.assertEqual(mode, "wal")
 
 
-class StandStatus(Manager):
+class StandStatus(ManagerTest):
     def test_each_poll_saves_the_stands_status(self):
         stand = self.stand("a0b1c2d3e4f5")
         before = time.time_ns() // 1000
@@ -203,7 +214,7 @@ class StandStatus(Manager):
         self.assertNotIn("6.6.6", json.dumps(self.client.app.state.polls))
 
 
-class StandNumbers(Manager):
+class StandNumbers(ManagerTest):
     def test_an_unknown_stand_reporting_a_free_number_keeps_it(self):
         answer = self.stand("a0b1c2d3e4f5", number=7).poll().json()
 
@@ -226,6 +237,15 @@ class StandNumbers(Manager):
 
         self.assertEqual(answer["stand_number"], 2)
         self.assertTrue(self.stored("a0b1c2d3e4f5")["renumbered"])
+
+    def test_a_reported_number_too_large_to_display_is_not_adopted(self):
+        answer = self.stand("a0b1c2d3e4f5", number=64).poll().json()
+
+        self.assertEqual(answer["stand_number"], 1)
+        self.assertTrue(self.stored("a0b1c2d3e4f5")["renumbered"])
+
+    def test_the_highest_displayable_number_is_adopted(self):
+        self.assertEqual(self.stand("a0b1c2d3e4f5", number=63).poll().json()["stand_number"], 63)
 
     def test_a_known_stand_gets_the_managers_number(self):
         stand = self.stand("a0b1c2d3e4f5", number=4)
