@@ -22,11 +22,27 @@ CREATE TABLE IF NOT EXISTS firmware_rollout_attempt (
     attempt INTEGER NOT NULL UNIQUE REFERENCES firmware_download(id),
     FOREIGN KEY (rollout, position) REFERENCES firmware_rollout_target(rollout, position)
 );
+CREATE TABLE IF NOT EXISTS firmware_isolation (
+    attempt INTEGER PRIMARY KEY REFERENCES firmware_download(id),
+    verification TEXT NOT NULL, note TEXT NOT NULL, recorded_at INTEGER NOT NULL
+);
 """
 
 
 def current(db):
     return db.execute("SELECT * FROM firmware_rollout ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def isolate(db, polls, attempt, body, now):
+    if (body.get("verification") not in ("powered_off", "isolated")
+            or not isinstance(body.get("note"), str) or not 1 <= len(body["note"].strip()) <= 500):
+        raise ValueError("Record power-off or isolation and how it was verified.")
+    if not attempt or attempt["state"] != "unknown":
+        raise stands.Refused("This attempt is not awaiting isolation verification.")
+    db.execute("INSERT INTO firmware_isolation VALUES (?, ?, ?, ?)",
+               (attempt["id"], body["verification"], body["note"].strip(), now))
+    download.cancel(db, attempt, "withdrawn", "Operator verified " + body["verification"].replace("_", " ") + ".")
+    polls.pop(attempt["mac"], None)
 
 
 def status(db, id=None):
@@ -40,8 +56,9 @@ def status(db, id=None):
                              " LEFT JOIN firmware_images i ON i.sha256 = d.sha256"
                              " WHERE t.rollout = ? ORDER BY t.position", (row["id"],)):
         attempts = [dict(item) for item in db.execute(
-            "SELECT d.id, d.state, d.offset, d.error FROM firmware_rollout_attempt a"
-            " JOIN firmware_download d ON d.id = a.attempt WHERE a.rollout = ? AND a.position = ? ORDER BY d.id",
+            "SELECT d.id, d.state, d.offset, d.error, i.verification, i.note, i.recorded_at FROM firmware_rollout_attempt a"
+            " JOIN firmware_download d ON d.id = a.attempt LEFT JOIN firmware_isolation i ON i.attempt = d.id"
+            " WHERE a.rollout = ? AND a.position = ? ORDER BY d.id",
             (row["id"], target["position"]))]
         targets.append(dict(target) | {"name": friendly_name(target["mac"]), "attempts": attempts})
     first = db.execute("SELECT d.mac, d.state, d.error, s.number, i.version FROM firmware_download d"
@@ -86,7 +103,7 @@ def advance(db, polls, now):
     rollout = current(db)
     if not rollout or rollout["state"] not in ("running", "paused", "stopped"):
         return
-    target = db.execute("SELECT * FROM firmware_rollout_target WHERE rollout = ? AND state = 'active'",
+    target = db.execute("SELECT * FROM firmware_rollout_target WHERE rollout = ? AND state IN ('active', 'failed')",
                         (rollout["id"],)).fetchone()
     if target:
         attempt = db.execute("SELECT * FROM firmware_download WHERE id = ?", (target["attempt"],)).fetchone()
@@ -124,10 +141,11 @@ def advance(db, polls, now):
 
 
 def action(db, polls, body, now):
-    if not isinstance(body, dict) or not is_count(body.get("id")) or body.get("action") not in ("pause", "resume", "stop"):
+    if not isinstance(body, dict) or not is_count(body.get("id")) or body.get("action") not in ("pause", "resume", "stop", "skip", "retry", "isolate"):
         raise ValueError("Choose a rollout and action.")
     row = current(db)
-    if not row or row["id"] != body["id"] or row["state"] not in ("choosing", "running", "paused"):
+    if not row or row["id"] != body["id"] or (row["state"] not in ("choosing", "running", "paused")
+            and not (row["state"] == "stopped" and body["action"] == "isolate")):
         raise stands.Refused("This rollout is not active.")
     action = body["action"]
     if action == "resume":
@@ -135,6 +153,34 @@ def action(db, polls, body, now):
             raise stands.Refused("This rollout needs recovery before resuming.")
         db.execute("UPDATE firmware_rollout SET state = 'running', reason = NULL WHERE id = ?", (row["id"],))
         advance(db, polls, now)
+    elif action == "isolate":
+        if not is_count(body.get("attempt")):
+            raise ValueError("Choose an attempt.")
+        target = db.execute("SELECT d.* FROM firmware_rollout_target t JOIN firmware_download d ON d.id = t.attempt"
+                            " WHERE t.rollout = ? AND t.state = 'failed' AND d.id = ? AND d.state = 'unknown'",
+                            (row["id"], body["attempt"])).fetchone()
+        if row["state"] not in ("paused", "stopped") or not target:
+            raise stands.Refused("This attempt is not awaiting isolation verification.")
+        isolate(db, polls, target, body, now)
+    elif action in ("skip", "retry"):
+        target = db.execute("SELECT t.*, d.state AS attempt_state FROM firmware_rollout_target t"
+                            " JOIN firmware_download d ON d.id = t.attempt"
+                            " WHERE t.rollout = ? AND t.state = 'failed' ORDER BY t.position LIMIT 1",
+                            (row["id"],)).fetchone()
+        if action == "skip" and not target and not db.execute(
+                "SELECT 1 FROM firmware_rollout_target WHERE rollout = ? AND state IN ('active', 'failed')", (row["id"],)).fetchone():
+            target = db.execute("SELECT *, NULL AS attempt_state FROM firmware_rollout_target"
+                                " WHERE rollout = ? AND state = 'queued' ORDER BY position LIMIT 1", (row["id"],)).fetchone()
+        if (row["state"] != "paused" or not target or not is_count(body.get("position")) or body.get("position") != target["position"]
+                or (target["attempt"] is not None and not is_count(body.get("attempt"))) or body.get("attempt") != target["attempt"]
+                or target["attempt_state"] not in (None, "failed", "ineligible", "rebooted", "rolled_back", "cancelled", "withdrawn")):
+            raise stands.Refused("The stand's outcome must be accounted for before recovery.")
+        if action == "retry":
+            db.execute("UPDATE firmware_rollout_target SET state = 'queued', attempt = NULL WHERE rollout = ? AND position = ?",
+                       (row["id"], target["position"]))
+        else:
+            db.execute("UPDATE firmware_rollout_target SET state = 'skipped' WHERE rollout = ? AND position = ?",
+                       (row["id"], target["position"]))
     elif action == "pause":
         if row["state"] != "running":
             raise stands.Refused("This rollout is not running.")
