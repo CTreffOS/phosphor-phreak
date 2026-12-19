@@ -11,20 +11,28 @@ tauschen die Geräte Takt und freigegebene Shows direkt über ESP-NOW aus.
 Flatpak bauen: `sh editor/build-bundle.sh PhosphorPhreak.flatpak` (Rust und
 `org.gnome.Platform//51` erforderlich). Auf dem Wartungslaptop:
 `flatpak install --user ./PhosphorPhreak.flatpak`, danach
-`flatpak run de.aufsteller.PhosphorPhreak`. Alternativ aus dem Checkout
-mit GTK 4, PyGObject, Pycairo und OpenSSL 3: `sh editor/build-engine.sh`,
-dann `/usr/bin/python3 editor/editor.py`.
+`flatpak run de.aufsteller.PhosphorPhreak`.
 
-Mit **Places → Set plan size** Plätze hinzufügen (1 bis 255). Nummerierte
-Plätze im Raumplan verschieben. Für aussortierte Geräte den Platz auswählen
-und **In this show** abwählen; Nummer und Position bleiben erhalten.
+Für den Start aus dem Checkout benötigt der Editor GTK ab 4.10,
+libadwaita ab 1.5, PyGObject, Pycairo und
+OpenSSL 3. Zuerst `sh editor/build-engine.sh` ausführen, dann
+`/usr/bin/python3 editor/editor.py`.
+
+Mit dem Plus neben **Room map** die Gesamtzahl der Plätze festlegen und
+mit **Set plan size** bestätigen. Der Raumplan lässt sich auf bis zu 255 Plätze
+erweitern. Die nummerierten Plätze lassen sich im Raumplan verschieben.
+Um einen Platz aus der Show zu nehmen, **In this show** abwählen.
+Nummer und Position bleiben erhalten.
 Im Reiter **Timeline** bis zu 32 Abschnitte mit **Solid**, **Fade** oder
 **Pulse** anlegen, Dauer, Laufrichtung, Breite und die zwei Farben ändern.
 Farben sind vier Hex-Bytes `RRGGBBWW`; `000000b8` verwendet nur den
 Weißkanal. **Apply cue** übernimmt eine Bearbeitung in den Entwurf.
-**Preview timeline** spielt den Entwurf lokal ab; **Save plan** speichert
-Raumplan, Gerätezuordnung und Timeline gemeinsam. Frühere Raumpläne lassen
-sich als Projekt mit dem lila Standardpuls öffnen.
+**Preview timeline** spielt den Entwurf lokal ab. Unter **Presets** lässt
+sich eine Vorlage im Raumplan ausprobieren. **Append** hängt die Vorlage
+an die Timeline an. **Replace timeline** ersetzt die bisherigen Abschnitte.
+**Save plan…** im Hauptmenü speichert Raumplan, Gerätezuordnung und Timeline
+gemeinsam. Frühere Raumpläne lassen sich als Projekt mit dem lila
+Standardpuls öffnen.
 
 ## Show-Firmware per USB einrichten
 
@@ -105,12 +113,12 @@ Show. **Identify** lässt den gewählten Stand blinken. **Take offline** und
 einen Ausfall und Wiedereinstieg. **End simulation** stellt den ursprünglichen
 Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel.
 
-1. Im Reiter **Fleet** mit **Open fleet key** den Schlüssel öffnen.
-   Geräte melden sich etwa einmal je Sekunde. Platznummer wählen, eine
-   Geräte-MAC auswählen, mit **Identify** blinken lassen und **Assign to
-   place** drücken. Auf dieselbe Weise kann ein Ersatzgerät einen Platz
+1. Im Reiter **Fleet** mit **Open fleet key…** den Schlüssel öffnen.
+   Geräte melden sich etwa einmal je Sekunde. Platznummer und Stand auswählen.
+   **Identify** lässt den Stand blinken. **Assign to place** weist ihm den
+   Platz zu. Auf dieselbe Weise kann ein Ersatzgerät einen Platz
    übernehmen. Nach einem Umbau das Projekt speichern.
-2. **Test on device** spielt die aktuelle Timeline ausschließlich auf dem
+2. **Test on stand** spielt die aktuelle Timeline ausschließlich auf dem
    ausgewählten Gerät ab. **End test** kehrt zur Freigabe zurück, spätestens
    nach zwei Minuten endet der Test auch ohne Editor.
 3. **Review release…** zeigt die Plätze, zugewiesenen Geräte und ihre
@@ -124,9 +132,9 @@ Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel
    Versionsstand prüfen; ein bereits freigegebenes Paket kann sich verbreiten.
 4. Die Übertragungsbestätigungen und die aktuellen Wiedergabemeldungen
    getrennt prüfen. Änderungen am Entwurf unterbrechen die Wiedergabe nicht.
-   **Restore previous…** gibt die vorherige auf dem Wartungslaptop gespeicherte
-   Fassung mit ihren damaligen Zuweisungen unter einer neuen Versionsnummer
-   frei. Der aktuelle Entwurf bleibt erhalten.
+   **Restore previous release** gibt die vorherige lokal gespeicherte Fassung
+   mit ihren damaligen Zuweisungen unter einer neuen Versionsnummer frei.
+   Der aktuelle Entwurf bleibt erhalten.
 5. **Apply brightness** sendet die Helligkeit an den gewählten Teilnehmer;
    der Wert wird gespeichert und über Funk weitergegeben. Anschließend dürfen
    Editor und Accesspoint abgeschaltet werden. Die Geräte bleiben auf ihrem
@@ -143,9 +151,11 @@ Nachbarn. Ein nur im Editor getesteter Entwurf wird nicht weiterverteilt.
 
 ## Firmware-OTA und Abnahme
 
-Firmware-Updates im Wartungs-WLAN mit **Test firmware…** zuerst auf einem
-spielenden Stand prüfen. Als Datei `firmware/build/phosphor_phreak.bin`
-wählen (reines App-Image). Beim Update auf 0.3.3 überschreibt
+Im Wartungs-WLAN unter **Fleet** den Flottenschlüssel öffnen und im Hauptmenü
+**Maintenance…** wählen. Mit **Choose image…** das reine App-Image
+`firmware/build/phosphor_phreak.bin` öffnen. Mit **Test firmware…** das
+Image zuerst auf einem Stand prüfen, der die freigegebene Show abspielt.
+Beim Update auf 0.3.3 überschreibt
 `idf.py -C firmware -DPROJECT_VER=0.3.3 build` eine im Build-Verzeichnis
 gespeicherte ältere Versionsnummer. Der Editor wartet auf eine neue Boot-ID, den
 erwarteten Firmware-Build und die Rückkehr zur freigegebenen Show.
