@@ -9,16 +9,6 @@ from test_manager_releases import OperatorTest, place
 
 
 class RoomEdits(OperatorTest):
-    def test_a_stale_edit_gets_the_current_draft_to_reload(self):
-        version = self.draft()["version"]
-        self.put_draft([place(1, name="From the phone")], version=version)
-
-        response = self.put_draft([place(1, name="From the laptop")], version=version)
-
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["draft"], self.draft())
-        self.assertEqual(response.json()["draft"]["places"], [place(1, name="From the phone")])
-
     def test_a_room_holds_up_to_255_places(self):
         places = [place(n, x=(n % 16) / 16, y=(n // 16) / 16) for n in range(1, 256)]
         self.assertEqual(self.put_draft(places).status_code, 200)

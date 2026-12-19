@@ -17,7 +17,10 @@
     <button role="tab" id="tab-release" aria-controls="release" aria-selected="false">Release</button>
   </nav>
 </header>
-<p class="notice" id="notice" role="status" hidden></p>
+<div class="notice" id="notice" hidden>
+  <span id="notice-text" role="status"></span>
+  <button type="button" id="notice-dismiss">Dismiss</button>
+</div>
 <main>
   <section role="tabpanel" id="room" aria-labelledby="tab-room" hidden>
     <h2 class="section">Room</h2>

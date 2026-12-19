@@ -1,5 +1,6 @@
 // The Stands tab: every stand, refreshed every 2 s, with Identify per stand.
 import { clearNotice, get, notify, post } from "./api.js";
+import { placeLabel } from "./labels.js";
 
 const REFRESH_MS = 2000;
 // How long an Identify button says "Sent": about one poll and a margin.
@@ -137,8 +138,7 @@ function standName(stand) {
 }
 
 function placeText(place) {
-  if (!place) return "No place";
-  return place.name ? `Place ${place.number} · ${place.name}` : `Place ${place.number}`;
+  return place ? placeLabel(place) : "No place";
 }
 
 function playsText(plays) {

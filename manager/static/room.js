@@ -1,6 +1,7 @@
 // The Room tab: places on the room plan, their names, stands and inclusion.
 import { get, notify, post } from "./api.js";
 import * as draft from "./draft.js";
+import { placeLabel } from "./labels.js";
 
 const MAX_PLACES = 255; // editor/plan.py
 const PICK_RADIUS = 24;
@@ -24,16 +25,16 @@ let stands = []; // from /api/stands
 let drag = null;
 
 export async function start() {
-  try {
-    await Promise.all([draft.load(), loadStands()]);
-  } catch (error) {
-    notify(`Can't load the draft: ${error.message}`);
-  }
+  await Promise.all([
+    draft.load().catch((error) => notify(`Can't load the draft: ${error.message}`)),
+    loadStands().catch((error) => notify(`Can't load the stands: ${error.message}`)),
+  ]);
 }
 
 export function stop() {}
 
 draft.onLoad(() => {
+  drag = null; // a drag on the replaced draft ends here
   const places = draft.current().places;
   if (selected >= places.length) selected = Math.max(0, places.length - 1);
   fillPanel();
@@ -59,27 +60,33 @@ function point(place, { width, height } = size()) {
   return [52 + place.x * Math.max(1, width - 100), 58 + place.y * Math.max(1, height - 103)];
 }
 
+// The nearest place within reach; a tie goes to the lower place, as in room_map.py.
 function pick(x, y) {
   let best = null;
-  let bestDistance = PICK_RADIUS;
+  let bestDistance = Infinity;
   places().forEach((place, i) => {
     const [px, py] = point(place);
     const distance = Math.hypot(px - x, py - y);
-    if (distance <= bestDistance) {
+    if (distance < bestDistance) {
       best = i;
       bestDistance = distance;
     }
   });
-  return best;
+  return bestDistance <= PICK_RADIUS ? best : null;
 }
 
+const clamp = (v) => Math.min(1, Math.max(0, v));
+
 function moved(origin, dx, dy, { width, height } = size()) {
-  const clamp = (v) => Math.min(1, Math.max(0, v));
   return [clamp(origin[0] + dx / Math.max(1, width - 100)), clamp(origin[1] + dy / Math.max(1, height - 103))];
 }
 
 const css = getComputedStyle(document.documentElement);
 const color = (name) => css.getPropertyValue(name).trim();
+// Instrument colours on the ink plan, from editor/room_map.py.
+const GRID = "#243B21";
+const SCALE = "#87AB82";
+const RING = "#7DAD82";
 
 function draw() {
   const { width, height } = size();
@@ -89,61 +96,61 @@ function draw() {
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
   }
-  const cr = canvas.getContext("2d");
-  cr.setTransform(scale, 0, 0, scale, 0, 0);
-  cr.fillStyle = color("--ink");
-  cr.fillRect(0, 0, width, height);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.fillStyle = color("--ink");
+  ctx.fillRect(0, 0, width, height);
 
-  cr.font = "10px Hack, monospace";
-  cr.lineWidth = 1;
+  ctx.font = "10px Hack, monospace";
+  ctx.lineWidth = 1;
   for (let i = 0; i <= 10; i++) {
     const [x, y] = point({ x: i / 10, y: i / 10 });
-    cr.strokeStyle = "#243B21";
-    cr.beginPath();
-    cr.moveTo(x + 0.5, 49);
-    cr.lineTo(x + 0.5, height - 36);
-    cr.moveTo(42, y + 0.5);
-    cr.lineTo(width - 36, y + 0.5);
-    cr.stroke();
+    ctx.strokeStyle = GRID;
+    ctx.beginPath();
+    ctx.moveTo(x + 0.5, 49);
+    ctx.lineTo(x + 0.5, height - 36);
+    ctx.moveTo(42, y + 0.5);
+    ctx.lineTo(width - 36, y + 0.5);
+    ctx.stroke();
     if (i % 2 === 0) {
       const label = String(i * 10).padStart(2, "0");
-      cr.fillStyle = "#87AB82";
-      cr.fillText(label, x - 9, height - 14);
-      cr.fillText(label, 10, y + 4);
+      ctx.fillStyle = SCALE;
+      ctx.fillText(label, x - 9, height - 14);
+      ctx.fillText(label, 10, y + 4);
     }
   }
 
   places().forEach((place, i) => {
     const [x, y] = point(place);
     const unassigned = place.active && place.stand == null;
-    cr.fillStyle = place.active ? color("--leaf") : color("--rule");
-    cr.beginPath();
-    cr.arc(x, y, 10, 0, Math.PI * 2);
-    cr.fill();
-    cr.strokeStyle = unassigned ? color("--lilac") : place.active ? "#7DAD82" : color("--rule");
-    cr.lineWidth = unassigned ? 2 : 1;
-    cr.beginPath();
-    cr.arc(x, y, 11, 0, Math.PI * 2);
-    cr.stroke();
+    ctx.fillStyle = place.active ? color("--leaf") : color("--rule");
+    ctx.beginPath();
+    ctx.arc(x, y, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = unassigned ? color("--lilac") : place.active ? RING : color("--rule");
+    ctx.lineWidth = unassigned ? 2 : 1;
+    ctx.beginPath();
+    ctx.arc(x, y, 11, 0, Math.PI * 2);
+    ctx.stroke();
 
-    cr.fillStyle = color("--paper");
-    cr.font = "12px Hack, monospace";
-    cr.fillText(String(place.number).padStart(2, "0"), x + 18, y + 5);
-    cr.font = "10px Hack, monospace";
-    cr.fillStyle = unassigned ? color("--lilac") : "#87AB82";
+    ctx.fillStyle = color("--paper");
+    ctx.font = "12px Hack, monospace";
+    ctx.fillText(String(place.number).padStart(2, "0"), x + 18, y + 5);
+    ctx.font = "10px Hack, monospace";
+    ctx.fillStyle = unassigned ? color("--lilac") : SCALE;
     const label = place.stand != null ? `Stand ${place.stand}` : place.active ? "no stand" : "";
-    cr.fillText(label, x + 18, y + 17);
+    ctx.fillText(label, x + 18, y + 17);
 
     if (i === selected) {
-      cr.strokeStyle = color("--leaf");
-      cr.lineWidth = 2;
-      cr.beginPath();
+      ctx.strokeStyle = color("--leaf");
+      ctx.lineWidth = 2;
+      ctx.beginPath();
       for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-        cr.moveTo(x + a * 7, y + b * 16);
-        cr.lineTo(x + a * 16, y + b * 16);
-        cr.lineTo(x + a * 16, y + b * 7);
+        ctx.moveTo(x + a * 7, y + b * 16);
+        ctx.lineTo(x + a * 16, y + b * 16);
+        ctx.lineTo(x + a * 16, y + b * 7);
       }
-      cr.stroke();
+      ctx.stroke();
     }
   });
 }
@@ -164,7 +171,9 @@ canvas.addEventListener("pointerdown", (event) => {
   const place = places()[i];
   drag = { at: [x, y], origin: [place.x, place.y], moved: false };
   canvas.setPointerCapture(event.pointerId);
+  // No text selection or scrolling while dragging; keep the arrow keys working.
   event.preventDefault();
+  canvas.focus();
 });
 
 canvas.addEventListener("pointermove", (event) => {
@@ -191,8 +200,8 @@ canvas.addEventListener("keydown", (event) => {
   event.preventDefault();
   const by = event.shiftKey ? NUDGE * 5 : NUDGE;
   draft.change(() => {
-    place.x = Math.min(1, Math.max(0, place.x + step[0] * by));
-    place.y = Math.min(1, Math.max(0, place.y + step[1] * by));
+    place.x = clamp(place.x + step[0] * by);
+    place.y = clamp(place.y + step[1] * by);
   });
   draw();
 });
@@ -228,7 +237,7 @@ function fillStands() {
   const known = new Set();
   for (const stand of stands) {
     known.add(stand.number);
-    const elsewhere = places().find((p) => p !== place && p.stand === stand.number);
+    const elsewhere = placeHolding(stand.number, place);
     const at = elsewhere ? ` (at place ${elsewhere.number})` : "";
     options.push(new Option(`Stand ${stand.number} · ${stand.name}${at}`, String(stand.number)));
   }
@@ -245,12 +254,13 @@ function standFor(number) {
   return number == null ? null : stands.find((stand) => stand.number === number);
 }
 
-function placeLabel(place) {
-  return place.name ? `Place ${place.number} · ${place.name}` : `Place ${place.number}`;
+// The place other than `except` that holds stand `number`, if any.
+function placeHolding(number, except) {
+  return number == null ? null : places().find((p) => p !== except && p.stand === number);
 }
 
-// A free spot for a new place, as editor/plan.py's extend() picks it.
-function slot(i) {
+// Where place i+1 goes when it's added, as editor/plan.py's extend() puts it.
+function defaultSpot(i) {
   const layer = Math.floor(i / 35);
   const cell = i % 35;
   const row = Math.floor(cell / 7);
@@ -262,12 +272,12 @@ function slot(i) {
 }
 
 panel.add.addEventListener("click", () => {
-  const all = places();
-  if (all.length >= MAX_PLACES) return;
+  const index = places().length;
+  if (!draft.current() || index >= MAX_PLACES) return;
   draft.change((d) => {
-    d.places.push({ number: all.length + 1, ...slot(all.length), active: true, name: "", stand: null });
+    d.places.push({ number: index + 1, ...defaultSpot(index), active: true, name: "", stand: null });
   });
-  select(all.length - 1);
+  select(index);
 });
 
 panel.select.addEventListener("change", () => select(Number(panel.select.value)));
@@ -292,7 +302,7 @@ panel.active.addEventListener("change", () => {
 panel.stand.addEventListener("change", () => {
   const place = places()[selected];
   const number = panel.stand.value === "" ? null : Number(panel.stand.value);
-  const elsewhere = number == null ? null : places().find((p) => p !== place && p.stand === number);
+  const elsewhere = placeHolding(number, place);
   draft.change(() => {
     place.stand = number;
     if (elsewhere) elsewhere.stand = null;
@@ -323,7 +333,7 @@ panel.identify.addEventListener("click", async () => {
 panel.reset.addEventListener("click", async () => {
   if (!confirm("Throw away the draft and start again from the current release?")) return;
   try {
-    draft.reloaded(await post("/api/draft/reset"));
+    draft.adopt(await post("/api/draft/reset"));
     notify("The draft is back to the current release.");
   } catch (error) {
     notify(`Not reset: ${error.message}`);

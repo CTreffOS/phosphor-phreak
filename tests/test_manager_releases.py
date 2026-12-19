@@ -77,6 +77,8 @@ class Draft(OperatorTest):
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.draft()["places"], [place(1)])
+        # The page reloads the current draft from the answer.
+        self.assertEqual(response.json()["draft"], self.draft())
 
     def test_an_invalid_draft_is_refused(self):
         for case, places in enumerate((

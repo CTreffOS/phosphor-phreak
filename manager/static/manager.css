@@ -66,14 +66,19 @@ nav [role="tab"]:hover { background: var(--rule); }
 nav [role="tab"][aria-selected="true"] { background: var(--paper); color: var(--ink); }
 
 .notice {
-  margin: 0;
-  padding: 8px 16px;
+  padding: 4px 16px;
   background: var(--lilac);
   color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
+.notice[hidden] { display: none; }
+.notice span { flex: 1; }
+.notice button { background: transparent; border-color: var(--ink); min-height: 32px; }
 
-main { padding: 12px 16px 32px; max-width: 1280px; }
-#stands { max-width: 960px; }
+main { padding: 12px 16px 32px; max-width: 960px; }
+main:has(#room:not([hidden])) { max-width: 1280px; }
 .summary { color: var(--rule); font-weight: bold; margin: 0 0 12px; }
 
 /* Stands: one card per stand, designed for a phone first. */
@@ -158,4 +163,3 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
 #place-fields { display: grid; gap: 12px; }
 #place-fields[hidden] { display: none; }
 #draft-reset { margin-top: 12px; }
-.notice { cursor: pointer; }

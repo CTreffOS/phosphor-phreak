@@ -18,12 +18,13 @@ export async function post(path, body = {}) {
 }
 
 const notice = document.getElementById("notice");
+const noticeText = document.getElementById("notice-text");
 let noticeSource = null;
 
 // A line under the tabs. `source` names who may clear it again.
 export function notify(text, source = "page") {
   notice.hidden = false;
-  notice.textContent = text;
+  noticeText.textContent = text;
   noticeSource = source;
 }
 
@@ -31,9 +32,8 @@ export function notify(text, source = "page") {
 export function clearNotice(source) {
   if (noticeSource !== source) return;
   notice.hidden = true;
-  notice.textContent = "";
+  noticeText.textContent = "";
   noticeSource = null;
 }
 
-// A click dismisses whatever it says.
-notice.addEventListener("click", () => clearNotice(noticeSource));
+document.getElementById("notice-dismiss").addEventListener("click", () => clearNotice(noticeSource));
