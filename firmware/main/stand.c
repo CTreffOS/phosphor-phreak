@@ -613,6 +613,7 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
     add(&j, "%02x", s->mac[i]);
   add(&j, "\",\"stand_number\":");
   add(&j, f.stand_number ? "%u" : "null", f.stand_number);
+  add(&j, ",\"level\":%u", s->level);
   add(&j, ",\"firmware\":");
   add_string(&j, status->firmware);
   add(&j, ",\"build\":");
