@@ -11,6 +11,7 @@ const standChoice = document.getElementById("download-stand");
 const downloadStatus = document.getElementById("download-status");
 const exclusions = document.getElementById("download-exclusions");
 const cancel = document.getElementById("download-cancel");
+const visual = document.getElementById("firmware-visual");
 let activeDownload = null;
 
 library.addEventListener("toggle", refreshImages);
@@ -38,21 +39,24 @@ export async function refreshDownload() {
   try {
     const status = await get(`${path}/download?sha256=${encodeURIComponent(imageChoice.value)}`);
     const old = standChoice.value;
-    standChoice.replaceChildren(...status.targets.map(({ mac, number, name, reasons }) => {
-      const option = new Option(`Stand ${number} · ${name}${reasons.length ? " · ineligible" : ""}`, mac);
-      option.disabled = reasons.length > 0;
+    standChoice.replaceChildren(...status.targets.map(({ mac, number, name, reasons, trial_capable }) => {
+      const option = new Option(`Stand ${number} · ${name}${reasons.length || !trial_capable ? " · ineligible" : ""}`, mac);
+      option.disabled = reasons.length > 0 || !trial_capable;
       return option;
     }));
-    if (status.targets.some(({ mac, reasons }) => mac === old && !reasons.length)) standChoice.value = old;
-    exclusions.replaceChildren(...status.targets.filter(({ reasons }) => reasons.length).map(({ number, reasons }) => {
+    if (status.targets.some(({ mac, reasons, trial_capable }) => mac === old && !reasons.length && trial_capable)) standChoice.value = old;
+    exclusions.replaceChildren(...status.targets.filter(({ reasons, trial_capable }) => reasons.length || !trial_capable).map(({ number, reasons, trial_capable }) => {
       const li = document.createElement("li");
-      li.textContent = `Stand ${number}: ${reasons.join(" ")}`;
+      li.textContent = `Stand ${number}: ${reasons.join(" ")}${trial_capable ? "" : " Firmware needs the trial-capable USB upgrade."}`;
       return li;
     }));
     activeDownload = status.attempt;
     const a = activeDownload;
-    downloadStatus.textContent = a ? `Stand ${a.number} · ${a.name} · firmware ${a.version} · SHA-256 ${a.sha256} · ${a.state} · ${a.offset} / ${a.size} bytes${a.error ? ` · ${a.error}` : ""}` : "No download started.";
-    cancel.hidden = !a?.file;
+    const note = a?.state === "unknown" ? " · Outcome unknown; silence does not prove rollback." :
+      a?.state === "rejected" ? " · Lights rejected. Recover with a separate eligible signed rollout or USB." : "";
+    downloadStatus.textContent = a ? `Stand ${a.number} · ${a.name} · firmware ${a.version} · SHA-256 ${a.sha256} · ${a.state} · ${a.offset} / ${a.size} bytes${a.error ? ` · ${a.error}` : ""}${note}` : "No update started.";
+    cancel.hidden = !a?.file || !["offered", "downloading", "verified"].includes(a.state);
+    visual.hidden = a?.state !== "awaiting_visual";
     document.getElementById("download-start").disabled = !!a?.file || !standChoice.value || standChoice.selectedOptions[0]?.disabled || !imageChoice.value;
   } catch (error) {
     downloadStatus.textContent = `Can't load download status: ${error.message}`;
@@ -61,12 +65,24 @@ export async function refreshDownload() {
 
 downloadForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!confirm("Download and verify this image on the selected playing stand? Firmware will not switch.")) return;
+  if (!confirm("Update this playing stand? It will reboot after download. The selected image may be an older build; downgrades use the same safeguards.")) return;
   try {
     await post(`${path}/download`, { mac: standChoice.value, sha256: imageChoice.value });
     await refreshDownload();
   } catch (error) { downloadStatus.textContent = `Download not started: ${error.message}`; }
 });
+
+for (const [id, approved] of [["firmware-approve", true], ["firmware-reject", false]]) {
+  document.getElementById(id).addEventListener("click", async () => {
+    const a = activeDownload;
+    if (!a || a.state !== "awaiting_visual") return;
+    if (!confirm(`${approved ? "Approve" : "Reject"} the lights on Stand ${a.number} for firmware ${a.version}?\nSHA-256: ${a.sha256}`)) return;
+    try {
+      await post(`${path}/visual`, { id: a.id, sha256: a.sha256, approved });
+      await refreshDownload();
+    } catch (error) { downloadStatus.textContent = `Visual decision failed: ${error.message}`; }
+  });
+}
 
 cancel.addEventListener("click", async () => {
   if (!activeDownload) return;

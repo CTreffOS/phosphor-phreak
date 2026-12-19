@@ -139,15 +139,20 @@
       </form>
       <p id="firmware-result" role="status"></p>
       <ul id="firmware-images"></ul>
-      <h3>Download to one playing stand</h3>
-      <p>Playback continues. This downloads and verifies only; it does not switch firmware.</p>
+      <h3>Update one playing stand</h3>
+      <p>Playback continues during download. The stand reboots after verification; watch its lights and approve or reject the exact image below. Older signed builds use the same checks.</p>
       <form id="firmware-download">
         <label>Image <select id="download-image" required></select></label>
         <label>Stand <select id="download-stand" required></select></label>
-        <button class="primary" id="download-start" disabled>Start download</button>
+        <button class="primary" id="download-start" disabled>Start update</button>
         <button type="button" id="download-cancel" hidden>Withdraw download</button>
       </form>
       <p id="download-status" role="status"></p>
+      <div id="firmware-visual" hidden>
+        <p>Does this stand display the correct colors? Approval applies only to this image and rollout.</p>
+        <button type="button" class="primary" id="firmware-approve">Approve lights</button>
+        <button type="button" id="firmware-reject">Reject lights</button>
+      </div>
       <ul id="download-exclusions"></ul>
     </details>
     <label for="fleet-brightness">Fleet brightness</label>
