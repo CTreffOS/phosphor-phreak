@@ -122,7 +122,23 @@
     <p class="summary" id="stands-summary">Loading…</p>
     <ol class="stand-list" id="stand-list"></ol>
   </section>
-  <section role="tabpanel" id="release" aria-labelledby="tab-release" hidden></section>
+  <section role="tabpanel" id="release" aria-labelledby="tab-release" hidden>
+    <h2 class="section">Release</h2>
+    <div class="release-status" id="release-status" role="status">
+      <p class="headline" id="release-headline">Loading…</p>
+      <p class="summary" id="release-pickup"></p>
+    </div>
+    <h3 class="section">Review the draft</h3>
+    <p class="summary" id="review-summary"></p>
+    <ol class="review-list" id="review-list"></ol>
+    <ul class="problems" id="review-problems"></ul>
+    <div class="row">
+      <button type="button" class="primary" id="approve" aria-describedby="review-problems" disabled>Approve release</button>
+    </div>
+    <h3 class="section">History</h3>
+    <p class="summary" id="history-summary"></p>
+    <ol class="history-list" id="history-list"></ol>
+  </section>
 </main>
 </body>
 </html>

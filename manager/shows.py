@@ -323,3 +323,24 @@ def history(db):
             f"SELECT *, {NOT_REPLACED} AS kept FROM releases ORDER BY revision DESC"
         )
     ]
+
+
+def status(db, now):
+    """The newest release, what plays, and how many stands store the newest release."""
+    newest = current_release(db)
+    playing = playing_release(db, now)
+    (stands,) = db.execute("SELECT COUNT(*) FROM stands WHERE number IS NOT NULL").fetchone()
+    picked_up = 0
+    if newest:
+        (picked_up,) = db.execute(
+            "SELECT COUNT(*) FROM stands WHERE number IS NOT NULL AND stored_revision = ?",
+            (newest["revision"],),
+        ).fetchone()
+    return {
+        "now": now,
+        "release": newest
+        and {k: newest[k] for k in ("revision", "approved", "start_time")},
+        "playing": playing and playing["revision"],
+        "picked_up": picked_up,
+        "stands": stands,
+    }

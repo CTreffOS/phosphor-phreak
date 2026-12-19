@@ -233,6 +233,9 @@ def create_app(database=None, fleet_key_file=None, clock=None):
     async def get_live(request):
         return JSONResponse(shows.live(db, manager_now()))
 
+    async def get_status(request):
+        return JSONResponse(shows.status(db, manager_now()))
+
     async def get_releases(request):
         return JSONResponse(shows.history(db))
 
@@ -251,6 +254,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/preview", post_preview, methods=["POST"]),
             Route("/api/release/review", get_review, methods=["GET"]),
             Route("/api/release/approve", post_approve, methods=["POST"]),
+            Route("/api/release/status", get_status, methods=["GET"]),
             Route("/api/live", get_live, methods=["GET"]),
             Route("/api/releases", get_releases, methods=["GET"]),
             Route("/api/stands", get_stands, methods=["GET"]),

@@ -125,6 +125,7 @@ main:has(#room:not([hidden]), #timeline:not([hidden])) { max-width: 1280px; }
 }
 .stand details dd { margin: 0; overflow-wrap: anywhere; }
 .badges { display: inline-flex; gap: 6px; flex-wrap: wrap; vertical-align: middle; }
+.badge.ok { background: var(--leaf); }
 .badge {
   background: var(--lilac);
   color: var(--ink);
@@ -206,3 +207,40 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
 .cue-color .white-value { font-weight: normal; color: var(--rule); }
 .cue-color .hex { color: var(--rule); }
 input[aria-invalid="true"] { border: 2px solid var(--lilac); }
+
+/* Release: what plays now, the review with Approve, then the history. */
+#release h3.section { margin-top: 24px; }
+.release-status {
+  border: 1px solid var(--rule);
+  border-left: 6px solid var(--leaf);
+  padding: 8px 10px;
+}
+.release-status .headline { font: 28px/1.1 "Jersey 10", monospace; margin: 0 0 4px; }
+.release-status .summary { margin: 0; }
+.review-list, .history-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
+.review-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  border-left: 6px solid var(--leaf);
+  padding: 4px 8px;
+}
+.review-list li.problem { border-left-color: var(--lilac); }
+.review-list .where, .history-list .where { font-weight: bold; overflow-wrap: anywhere; }
+.problems { margin: 0 0 12px; padding-left: 20px; font-weight: bold; }
+.problems:empty { display: none; }
+#release .row { display: flex; gap: 12px; }
+.history-list .release { border: 1px solid var(--rule); padding: 8px 10px; }
+.history-list .facts {
+  margin: 4px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  color: var(--rule);
+}
+.history-list .facts dt { display: none; }
+.history-list .facts dd { margin: 0; }
+.history-list summary { cursor: pointer; color: var(--rule); padding: 4px 0; }
+.history-list details dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0 12px; }
+.history-list details dd { margin: 0; }

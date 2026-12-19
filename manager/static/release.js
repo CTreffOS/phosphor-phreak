@@ -1,0 +1,237 @@
+// The Release tab: review and approve the draft, follow the start time, read the history.
+import { clearNotice, get, notify, post } from "./api.js";
+import { placeLabel } from "./labels.js";
+
+const REFRESH_MS = 2000;
+// The countdown ticks between refreshes on the page's own clock.
+const TICK_MS = 250;
+
+const headline = document.getElementById("release-headline");
+const pickup = document.getElementById("release-pickup");
+const reviewSummary = document.getElementById("review-summary");
+const reviewList = document.getElementById("review-list");
+const problemList = document.getElementById("review-problems");
+const approveButton = document.getElementById("approve");
+const historySummary = document.getElementById("history-summary");
+const historyList = document.getElementById("history-list");
+
+let running = false;
+let timer = null;
+let ticker = null;
+// Each refresh loop gets a number; a loop that isn't the latest stops.
+let loop = 0;
+let status = null;
+let review = null;
+// Manager time − page time (µs), from the latest status.
+let offset = 0;
+// The newest revision the history was read for, so it's read again only after an approval.
+let historyFor;
+let history = [];
+// The history's tags as last drawn; it's drawn again when one changes.
+let drawnTags = null;
+let approving = false;
+
+export function start() {
+  if (running) return;
+  running = true;
+  historyFor = undefined;
+  drawnTags = null;
+  refresh();
+  ticker = setInterval(renderStatus, TICK_MS);
+}
+
+export function stop() {
+  running = false;
+  loop += 1;
+  clearTimeout(timer);
+  clearInterval(ticker);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (running && !document.hidden) refresh();
+});
+
+function managerNow() {
+  return Date.now() * 1000 + offset;
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  const mine = ++loop;
+  try {
+    const sent = Date.now() * 1000;
+    const [nextStatus, nextReview] = await Promise.all([
+      get("/api/release/status"),
+      get("/api/release/review"),
+    ]);
+    if (mine !== loop) return;
+    // The Manager's clock as of the middle of the request.
+    offset = nextStatus.now - (sent + Date.now() * 1000) / 2;
+    status = nextStatus;
+    review = nextReview;
+    const newest = status.release?.revision ?? null;
+    if (newest !== historyFor) {
+      const releases = await get("/api/releases");
+      if (mine !== loop) return;
+      historyFor = newest;
+      history = releases;
+      drawnTags = null;
+    }
+    renderHistory();
+    renderStatus();
+    renderReview();
+    clearNotice("release");
+  } catch {
+    if (mine !== loop) return;
+    notify("Can't reach the Manager. Trying again…", "release");
+  }
+  timer = setTimeout(refresh, REFRESH_MS);
+}
+
+function renderStatus() {
+  if (!status) return;
+  const release = status.release;
+  if (!release) {
+    headline.textContent = "No release yet. Stands play the offline animation.";
+    pickup.textContent = "";
+    return;
+  }
+  const left = release.start_time - managerNow();
+  if (left > 0) {
+    const before =
+      status.playing == null
+        ? "Until then, stands play the offline animation."
+        : `Until then, release ${status.playing} plays.`;
+    headline.textContent = `Release ${release.revision} starts in ${countdown(left)}. ${before}`;
+  } else {
+    headline.textContent = `Release ${release.revision} playing since ${clockTime(release.start_time)}.`;
+  }
+  pickup.textContent =
+    status.stands === 0
+      ? "No stands yet."
+      : `${status.picked_up} of ${count(status.stands, "stand")} picked up release ${release.revision}.`;
+}
+
+function renderReview() {
+  const places = review.places;
+  reviewSummary.textContent =
+    places.length === 0
+      ? "No place is included in the show."
+      : `${count(places.length, "included place")}, draft version ${review.version}.`;
+  reviewList.replaceChildren(
+    ...places.map((place) => {
+      const item = el("li", { className: place.state === "seen" ? "" : "problem" });
+      item.append(
+        el("span", { className: "where", textContent: placeLabel(place) }),
+        el("span", { textContent: standText(place) }),
+      );
+      return item;
+    }),
+  );
+  problemList.replaceChildren(
+    ...review.problems.map((problem) => el("li", { textContent: problem })),
+  );
+  approveButton.disabled = approving || !review.approvable;
+  approveButton.title = review.approvable ? "" : "Fix the problems listed above first.";
+}
+
+function standText(place) {
+  if (place.state === "unassigned") return place.stand == null ? "No stand" : `Stand ${place.stand} is unknown`;
+  return `Stand ${place.stand} · ${place.state === "seen" ? "seen" : "not seen in 30 s"}`;
+}
+
+approveButton.addEventListener("click", async () => {
+  if (!review?.approvable || approving) return;
+  approving = true;
+  approveButton.disabled = true;
+  try {
+    // The status line above says when it starts.
+    await post("/api/release/approve", { version: review.version });
+  } catch (error) {
+    notify(`Not approved: ${error.message}`);
+  } finally {
+    approving = false;
+    if (running) refresh();
+  }
+});
+
+function renderHistory() {
+  const tags = history.map(historyTag).join();
+  if (tags === drawnTags) return;
+  drawnTags = tags;
+  historySummary.textContent =
+    history.length === 0 ? "Nothing approved yet." : count(history.length, "release");
+  historyList.replaceChildren(...history.map(historyItem));
+}
+
+function historyItem(release) {
+  const item = el("li", { className: "release" });
+  const title = el("div", { className: "where" });
+  title.append(`Release ${release.revision} `, el("span", { className: "badges" }));
+  const tag = historyTag(release);
+  if (tag) {
+    const className = tag === "Replaced" ? "badge" : "badge ok";
+    title.lastChild.append(el("span", { className, textContent: tag }));
+  }
+  item.append(title);
+
+  const facts = el("dl", { className: "facts" });
+  fact(facts, "Approved", `approved ${dateTime(release.approved)}`);
+  fact(facts, "Start", startText(release));
+  const included = release.places.filter((place) => place.active);
+  fact(facts, "Places", count(included.length, "place"));
+  fact(facts, "Cues", count(release.cues.length, "cue"));
+  item.append(facts);
+
+  const details = el("details");
+  details.append(el("summary", { textContent: "Places and stands" }));
+  const list = el("dl");
+  for (const place of included) {
+    list.append(
+      el("dt", { textContent: placeLabel(place) }),
+      el("dd", { textContent: `Stand ${place.stand}` }),
+    );
+  }
+  details.append(list);
+  item.append(details);
+  return item;
+}
+
+// What became of a release, as of the status read with the history.
+function historyTag(release) {
+  if (release.replaced) return "Replaced";
+  if (release.revision === status?.playing) return "Playing";
+  if (release.start_time > (status?.now ?? 0)) return "Pending";
+  return null;
+}
+
+function startText(release) {
+  if (release.replaced) return "never started";
+  const started = release.start_time <= (status?.now ?? 0);
+  return `${started ? "started" : "starts"} ${dateTime(release.start_time)}`;
+}
+
+function countdown(us) {
+  const seconds = Math.ceil(us / 1e6);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function clockTime(us) {
+  return new Date(us / 1000).toLocaleTimeString("en-GB");
+}
+
+function dateTime(us) {
+  return new Date(us / 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "medium" });
+}
+
+function fact(list, name, value) {
+  list.append(el("dt", { textContent: name }), el("dd", { textContent: value }));
+}
+
+function count(n, noun) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+function el(tag, props = {}) {
+  return Object.assign(document.createElement(tag), props);
+}

@@ -385,6 +385,66 @@ class StartTime(RoomTest):
         self.assertEqual(self.approve().json()["start_time"], t + 65 * SECOND)
 
 
+class ReleaseStatus(RoomTest):
+    def status(self):
+        return self.client.get("/api/release/status").json()
+
+    def test_before_the_first_approval_there_is_no_release(self):
+        self.assertEqual(
+            self.status(),
+            {"now": self.now, "release": None, "playing": None, "picked_up": 0, "stands": 2},
+        )
+
+    def test_an_approved_release_is_pending_until_its_start_time_then_plays(self):
+        self.room()
+        approved = self.now
+        self.approve()
+
+        pending = self.status()
+        self.now = approved + 30 * SECOND
+        started = self.status()
+
+        release = {"revision": 1, "approved": approved, "start_time": approved + 30 * SECOND}
+        self.assertEqual(pending["release"], release)
+        self.assertIsNone(pending["playing"])
+        self.assertEqual(started["release"], release)
+        self.assertEqual(started["playing"], 1)
+
+    def test_a_pending_release_shows_while_the_previous_one_plays(self):
+        self.room()
+        self.approve()
+        self.now += 40 * SECOND
+        self.room(cues=[FAST])
+        self.approve()
+
+        status = self.status()
+
+        self.assertEqual(status["release"]["revision"], 2)
+        self.assertEqual(status["playing"], 1)
+
+    def test_stands_that_store_the_newest_release_are_counted(self):
+        self.room()
+        self.approve()
+        self.first.poll(stored_revision=None)
+        self.second.poll(stored_revision=None)
+        self.assertEqual(self.status()["picked_up"], 0)
+
+        self.first.poll(stored_revision=1)
+        self.polled(3).poll(stored_revision=1)  # a stand with no place counts too
+
+        status = self.status()
+        self.assertEqual((status["picked_up"], status["stands"]), (2, 3))
+
+    def test_a_stand_still_storing_an_older_release_is_not_counted(self):
+        self.room()
+        self.approve()
+        self.first.poll(stored_revision=1)
+        self.room(cues=[FAST])
+        self.approve()
+
+        self.assertEqual(self.status()["picked_up"], 0)
+
+
 class OperatorChanges(OperatorTest):
     def test_a_change_without_the_manager_header_is_refused(self):
         body = {"version": self.draft()["version"], "places": [], "cues": [DEFAULT]}
