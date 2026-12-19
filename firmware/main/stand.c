@@ -746,7 +746,7 @@ uint8_t stand_hotspot_channel(const uint8_t *heard, size_t n) {
   static const uint8_t allowed[] = {1, 5, 9};
   uint8_t best = allowed[0];
   size_t fewest = SIZE_MAX;
-  for (size_t i = 0; i < sizeof(allowed); i++) {
+  for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
     size_t overlapping = 0;
     for (size_t j = 0; j < n; j++)
       overlapping += abs(heard[j] - allowed[i]) < 4;

@@ -53,3 +53,26 @@ join it. ESP-IDF calls that might be refused or differ on 5.5.6:
 `ESP_ERROR_CHECK`: the stand reboots instead of running a non-compliant
 hotspot). Beacons may still go out at 6 Mbit/s: ESP-IDF has no setting for
 the AP's basic rates that I know of; check with a sniffer.
+
+**2026-12-19, after review.** Fixed:
+- The gesture does nothing on a stand without a key, instead of rebooting it
+  for a hotspot it then won't open.
+- A setup request left by older firmware doesn't open the hotspot on an image
+  on trial (its 10-minute reboot would roll the image back): the rollback
+  check now runs before the hotspot decision.
+- The AP protocol is 11b/g/n, a set ESP-IDF lists; "no 802.11b" comes from
+  `esp_wifi_config_11b_rate(WIFI_IF_AP, true)`. 11g/n alone might be refused.
+- Comments name `wifi_setup.c` as where the firmware derives the password;
+  `sizeof` idiom in `stand_hotspot_channel`.
+
+Left open, for the operator:
+- Beacons may still go out at 6 Mbit/s, so "at least 12 Mbit/s" is only
+  met for data frames until a sniffer says otherwise.
+- `esp_wifi_config_80211_tx_rate` may be deprecated in 5.5 (a warning).
+- If any AP setting is refused, the stand reboots into normal playback with
+  no hint; check the serial log.
+- `enroll.py` no longer works with this firmware (old fleet-key password);
+  ticket 12 retires it.
+- A test network saved while 40C3 is visible is only kept if the stand gets
+  an address on it before the next reboot (the old trial-then-confirm rule).
+- The C and Python password derivations share only the pinned test value.

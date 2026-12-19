@@ -71,6 +71,8 @@ static int64_t released_start, previous_start;
 static uint8_t mac[6];
 static uint8_t level = 25;
 static atomic_bool pending_firmware;
+/* Whether the identity record holds the stand's key. */
+static bool has_key;
 /* Wi-Fi as the event handler last saw it. */
 static atomic_bool associated, has_ipv4, scan_done, dropped;
 /* When the network task joins next (local µs); only it uses this. */
@@ -233,10 +235,11 @@ static void network_task(void *arg) {
     int64_t t = now_us();
     if (pending_firmware && t > TRIAL_US)
       esp_ota_mark_app_invalid_rollback_and_reboot();
-    /* The BOOT gesture reboots into the setup hotspot, except while a
-     * firmware image is on trial: rebooting it would roll it back. */
+    /* The BOOT gesture reboots into the setup hotspot, except without a
+     * key (nobody could know its password) or while a firmware image is on
+     * trial (rebooting it would roll it back). */
     if (stand_button(&boot_button, gpio_get_level(GPIO_NUM_9) == 0, t) &&
-        !pending_firmware)
+        has_key && !pending_firmware)
       wifi_setup_request(store);
     if (dropped) {
       dropped = false;
@@ -531,13 +534,26 @@ void app_main(void) {
   /* A stand number the Manager sent wins over the identity record's. Without
    * a valid record the stand has no key, so the offline animation shows red. */
   uint16_t provisioned = 0, number = 0;
-  bool has_key = read_identity(&provisioned);
+  has_key = read_identity(&provisioned);
   nvs_get_u16(store, "number", &number);
   stand_boot_identity(&stand, provisioned, has_key, number, now_us());
   char device_name[32];
   wifi_device_name(mac, device_name);
-  /* Without a key, nobody could know the hotspot's password. */
-  bool setup = wifi_setup_requested(store) && has_key;
+  /* The rollback check (TRIAL_US). Nothing installs an image on trial in
+   * stage 1. */
+  esp_ota_img_states_t state;
+  if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) ==
+          ESP_OK &&
+      state == ESP_OTA_IMG_PENDING_VERIFY) {
+    if (esp_ota_check_rollback_is_possible())
+      pending_firmware = true;
+    else
+      ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
+  }
+  /* A request left by older firmware is dropped under the same rules as
+   * the gesture: the hotspot's 10-minute reboot would roll back an image
+   * on trial, which never reaches its check while the hotspot runs. */
+  bool setup = wifi_setup_requested(store) && has_key && !pending_firmware;
   rmt_tx_channel_config_t tx = {.gpio_num = 3,
                                 .clk_src = RMT_CLK_SRC_DEFAULT,
                                 .resolution_hz = 20000000,
@@ -573,17 +589,6 @@ void app_main(void) {
   stand_wifi_init(&wifi, network.ssid[0] != 0, now_us());
   if (released.n)
     play_stored();
-  /* The rollback check (TRIAL_US). Nothing installs an image on trial in
-   * stage 1. */
-  esp_ota_img_states_t state;
-  if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) ==
-          ESP_OK &&
-      state == ESP_OTA_IMG_PENDING_VERIFY) {
-    if (esp_ota_check_rollback_is_possible())
-      pending_firmware = true;
-    else
-      ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
-  }
   xTaskCreate(render, "show", 6144, NULL, 5, NULL);
   xTaskCreate(network_task, "network", 4096, NULL, 3, NULL);
   /* TLS needs the room. */

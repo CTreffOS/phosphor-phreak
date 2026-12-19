@@ -56,7 +56,7 @@ class StandList(OperatorTest):
 
         (stand,) = self.listed()
         # The password is the first 8 bytes of HMAC-SHA256(stand key,
-        # "hotspot") in hex, as the firmware derives it (node.c).
+        # "hotspot") in hex, as the firmware derives it (wifi_setup.c).
         self.assertEqual(
             stand["hotspot"],
             {"ssid": "Phosphor-Scarlet-Comet-D3E4F5", "password": "7de60137cd057a8d"},

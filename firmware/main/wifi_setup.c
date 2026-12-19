@@ -170,7 +170,8 @@ void wifi_setup_run(nvs_handle_t store,const uint8_t key[32],const char *name) {
   memcpy(cfg.ap.ssid,name,ssid);
   cfg.ap.ssid_len=ssid;
   /* The password: HMAC-SHA256(stand key, "hotspot"), first 8 bytes in hex.
-   * The Manager shows it for each stand (manager/stands.py). */
+   * The Manager shows it for each stand (manager/stands.py, whose test pins
+   * the value for a known key). */
   uint8_t hash[32];
   ESP_ERROR_CHECK(mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),key,32,
                                   (const uint8_t*)"hotspot",7,hash));
@@ -178,7 +179,8 @@ void wifi_setup_run(nvs_handle_t store,const uint8_t key[32],const char *name) {
   cfg.ap.authmode=WIFI_AUTH_WPA2_PSK;cfg.ap.pairwise_cipher=WIFI_CIPHER_TYPE_CCMP;
   cfg.ap.max_connection=2;cfg.ap.channel=channel;cfg.ap.beacon_interval=100;
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
-  ESP_ERROR_CHECK(esp_wifi_set_protocol(WIFI_IF_AP,WIFI_PROTOCOL_11G|WIFI_PROTOCOL_11N));
+  /* 11g/n without b isn't a protocol set ESP-IDF lists; the 11b rates go below. */
+  ESP_ERROR_CHECK(esp_wifi_set_protocol(WIFI_IF_AP,WIFI_PROTOCOL_11B|WIFI_PROTOCOL_11G|WIFI_PROTOCOL_11N));
   ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_AP,WIFI_BW_HT20));
   /* No 802.11b rates, and frames sent at 12 Mbit/s rather than below. */
   ESP_ERROR_CHECK(esp_wifi_config_11b_rate(WIFI_IF_AP,true));

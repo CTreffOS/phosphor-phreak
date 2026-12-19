@@ -144,7 +144,7 @@ REPORTED = ("network", "ipv4", "ipv6_global", "rssi", "free_heap", "clock")
 
 def hotspot_password(key):
     """The WPA2 password of a stand's setup hotspot, from its key, as the
-    firmware derives it (node.c): 16 hex digits."""
+    firmware derives it (firmware/main/wifi_setup.c): 16 hex digits."""
     return hmac.digest(key, b"hotspot", "sha256")[:8].hex()
 
 
