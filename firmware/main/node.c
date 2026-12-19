@@ -758,7 +758,11 @@ static void download_task(void *arg) {
     }
     uint32_t counter = active ? ++range_counter : 0;
     xSemaphoreGive(download_mutex);
-    if (!active) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }
+    if (!active) {
+      if (http) { esp_http_client_cleanup(http); http = NULL; }
+      vTaskDelay(pdMS_TO_TICKS(250));
+      continue;
+    }
     xSemaphoreTake(mutex, portMAX_DELAY);
     bool ipv4 = stand.ipv4;
     xSemaphoreGive(mutex);
