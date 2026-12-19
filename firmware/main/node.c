@@ -271,7 +271,8 @@ static void network_task(void *arg) {
     vTaskDelay(pdMS_TO_TICKS(250));
   }
 }
-/* Polling the Manager. One client keeps its TLS connection open between polls
+/* Polling the Manager. Since boot, only the poll task writes `released`,
+ * `previous` and `record`. One client keeps its TLS connection open between polls
  * and is made again only after an error, a change of network or of address
  * family. Only the poll task uses these. */
 enum { BODY_MAX = 1024, REPLY_MAX = (STAND_MAX_SHOW + 2) / 3 * 4 + 1024 };
@@ -297,6 +298,12 @@ static esp_err_t http_event(esp_http_client_event_t *e) {
     }
   }
   return ESP_OK;
+}
+
+/* 32 bytes as 64 lowercase hex digits and a NUL. */
+static void hex32(const uint8_t bytes[32], char out[65]) {
+  for (int i = 0; i < 32; i++)
+    sprintf(out + 2 * i, "%02x", bytes[i]);
 }
 
 static void drop_client(void) {
@@ -349,8 +356,7 @@ static size_t decode_release(const cJSON *release, int64_t *start) {
   uint8_t digest[32];
   char hex[65];
   mbedtls_sha256(delivered, n, digest, 0);
-  for (int i = 0; i < 32; i++)
-    sprintf(hex + 2 * i, "%02x", digest[i]);
+  hex32(digest, hex);
   if (strcasecmp(hex, sha->valuestring)) {
     ESP_LOGE("poll", "release sha256 mismatch");
     return 0;
@@ -368,7 +374,12 @@ static bool answered(int64_t t1, bool new_connection) {
               *number = cJSON_GetObjectItem(root, "stand_number"),
               *identify = cJSON_GetObjectItem(root, "identify"),
               *release = cJSON_GetObjectItem(root, "release");
-  if (!cJSON_IsNumber(t2) || !cJSON_IsNumber(t3) || !cJSON_IsNumber(identify)) {
+  /* A number out of range would wrap when cast: not an answer. */
+  bool numbered = cJSON_IsNull(number) ||
+                  (cJSON_IsNumber(number) && number->valuedouble >= 0 &&
+                   number->valuedouble <= UINT16_MAX);
+  if (!cJSON_IsNumber(t2) || !cJSON_IsNumber(t3) || !cJSON_IsNumber(identify) ||
+      identify->valuedouble < 0 || identify->valuedouble > UINT32_MAX || !numbered) {
     cJSON_Delete(root);
     return false;
   }
@@ -396,10 +407,10 @@ static bool answered(int64_t t1, bool new_connection) {
       save_release("previous", &previous, previous_start);
     save_release("newest", &released, released_start);
   }
-  if (renumbered)
-    nvs_set_u16(store, "number", stand_number);
-  if (fresh || renumbered)
-    nvs_commit(store);
+  if (renumbered && nvs_set_u16(store, "number", stand_number) != ESP_OK)
+    ESP_LOGE("poll", "storing stand number %u failed", stand_number);
+  if ((fresh || renumbered) && nvs_commit(store) != ESP_OK)
+    ESP_LOGE("poll", "committing to NVS failed");
   return true;
 }
 
@@ -421,15 +432,18 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
   }
   xSemaphoreTake(mutex, portMAX_DELAY);
   bool ipv4 = stand.ipv4;
+  xSemaphoreGive(mutex);
+  bool new_connection = ready_client(ipv4);
+  /* t1 as late as the body allows: a delay before sending would bias the
+   * offset by half of it. */
+  xSemaphoreTake(mutex, portMAX_DELAY);
   int64_t t1 = now_us();
   size_t n = stand_poll_body(&stand, t1, &status, body, sizeof(body));
   xSemaphoreGive(mutex);
-  uint8_t mac_bytes[32];
+  uint8_t digest[32];
   mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, sizeof(key),
-                  (const uint8_t *)body, n, mac_bytes);
-  for (int i = 0; i < 32; i++)
-    sprintf(signature + 2 * i, "%02x", mac_bytes[i]);
-  bool new_connection = ready_client(ipv4);
+                  (const uint8_t *)body, n, digest);
+  hex32(digest, signature);
   esp_err_t err = ESP_FAIL;
   if (client && n) {
     esp_http_client_set_header(client, "X-Stand-Signature", signature);
@@ -459,19 +473,22 @@ static void poll_task(void *arg) {
            esp_random());
   uint32_t counter = 0, jitter = esp_random();
   int64_t last = 0;
-  StandNetwork on = STAND_NETWORK_NONE;
+  StandNetwork polled_on = STAND_NETWORK_NONE;
   for (;;) {
     xSemaphoreTake(mutex, portMAX_DELAY);
     StandNetwork network = stand.network;
     int64_t wait = stand_poll_wait(&stand, jitter);
     xSemaphoreGive(mutex);
-    if (network != on) {
+    if (network != polled_on) {
       drop_client();
-      on = network;
+      polled_on = network;
     }
-    if (network != STAND_NETWORK_NONE && now_us() >= last + wait) {
+    /* Waits count from the start of the last poll, so answered polls come
+     * every 5 s however long each takes. */
+    int64_t t = now_us();
+    if (network != STAND_NETWORK_NONE && t >= last + wait) {
+      last = t;
       poll_manager(boot_id, ++counter);
-      last = now_us();
       jitter = esp_random();
     }
     vTaskDelay(pdMS_TO_TICKS(250));

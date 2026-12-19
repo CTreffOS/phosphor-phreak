@@ -54,3 +54,24 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Stand ↔ Manager protoco
 - **Hardware check for the operator** (still open): on the travel router, a
   release approved in the Manager plays. Note the free heap the stand reports
   (Stands tab) during a show with the connection open.
+
+**2026-12-19, after review.** Fixed:
+- t1 is now taken after the client is ready, just before the body.
+- Polls are timed from each poll's start, so answered polls come every 5 s.
+- The reply's `stand_number` and `identify` are range-checked before the casts.
+- Failed NVS writes are logged.
+- The backoff shift can't go negative.
+- One hex helper.
+- Renamed `digest` and `polled_on`.
+- AGENTS.md lists `test_stand_poll.py`.
+
+Left as is:
+- The shell still skips re-storing a release it already holds. That is a
+  storage dedupe, not a show decision.
+- A stand without a key keeps polling every 60 s, as story 84 asks.
+- `dns_source` can be `dhcp` for IPv4 DNS, from the existing enum. The
+  Manager doesn't show it yet.
+- t4 is taken at the first header event, a small constant delay. Check it
+  during the 240 fps clock-spread test.
+- A silent reconnect by esp_http_client isn't flagged as a new connection.
+  The round-trip filter drops that sample.

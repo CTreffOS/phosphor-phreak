@@ -607,6 +607,7 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
   add_string(&j, status->build);
   add(&j, ",\"boot_id\":");
   add_string(&j, status->boot_id);
+  /* Uptime in whole seconds, for reading; t1 carries the µs. */
   add(&j, ",\"counter\":%" PRIu32 ",\"uptime\":%" PRId64 ",\"stored_revision\":",
       status->counter, local / 1000000);
   add_revision(&j, f.stored);
@@ -645,7 +646,7 @@ int64_t stand_poll_wait(const Stand *s, uint32_t random) {
     if (s->poll == STAND_POLL_ANSWERED)
       return STAND_POLL_US;
     /* Doubling from 5 s; past 60 s nothing changes, so stop counting. */
-    int doublings = s->unreachable - 1;
+    int doublings = s->unreachable > 0 ? s->unreachable - 1 : 0;
     limit = doublings >= 4 ? MAX_BACKOFF_US : (int64_t)STAND_POLL_US << doublings;
     if (limit > MAX_BACKOFF_US)
       limit = MAX_BACKOFF_US;
