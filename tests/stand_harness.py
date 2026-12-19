@@ -48,9 +48,21 @@ def library():
         lib.stand_poll_fields.argtypes = [c.c_void_p, c.c_int64, c.POINTER(PollFields)]
         lib.stand_boot_identity.argtypes = [c.c_void_p, c.c_uint16, c.c_bool, c.c_uint16, c.c_int64]
         lib.stand_network.argtypes = [c.c_void_p, c.c_int]
+        lib.stand_addresses.argtypes = [c.c_void_p, c.c_bool, c.c_bool, c.c_int]
         lib.stand_poll_failed.argtypes = [c.c_void_p, c.c_bool]
         lib.stand_poll_answer.argtypes = [c.c_void_p, c.c_uint16, c.c_uint32, c.c_int64]
         lib.stand_poll_answer.restype = c.c_bool
+        lib.stand_identity.argtypes = [c.c_char_p, c.c_size_t, c.POINTER(c.c_uint16), c.c_char_p]
+        lib.stand_identity.restype = c.c_bool
+        lib.stand_wifi_size.restype = c.c_size_t
+        lib.stand_wifi_init.argtypes = [c.c_void_p, c.c_bool, c.c_int64]
+        lib.stand_wifi_scan_due.argtypes = [c.c_void_p, c.c_int64]
+        lib.stand_wifi_scan_due.restype = c.c_bool
+        lib.stand_wifi_scanned.argtypes = [c.c_void_p, c.c_bool, c.c_int64]
+        lib.stand_wifi_scanned.restype = c.c_int
+        lib.stand_wifi_address.argtypes = [c.c_void_p, c.c_bool, c.c_int64]
+        lib.stand_wifi_check.argtypes = [c.c_void_p, c.c_int64]
+        lib.stand_wifi_check.restype = c.c_int
         _lib = lib
     return _lib
 
@@ -63,6 +75,10 @@ class PollFields(c.Structure):
         ("clock_rtt", c.c_int64),
         ("clock_ppb", c.c_int32),
         ("stand_number", c.c_uint16),
+        ("network", c.c_int),
+        ("ipv4", c.c_bool),
+        ("ipv6_global", c.c_bool),
+        ("dns", c.c_int),
     ]
 
 
@@ -71,6 +87,8 @@ class Stand:
 
     # StandNetwork in stand.h.
     NETWORK_NONE, NETWORK_40C3, NETWORK_TEST = range(3)
+    # StandDns in stand.h.
+    DNS_NONE, DNS_DHCP, DNS_RA, DNS_DHCPV6 = range(4)
 
     def __init__(self, mac):
         self.lib = library()
@@ -111,6 +129,9 @@ class Stand:
     def network(self, network):
         self.lib.stand_network(self.state, network)
 
+    def addresses(self, ipv4, ipv6_global, dns):
+        self.lib.stand_addresses(self.state, ipv4, ipv6_global, dns)
+
     def poll_failed(self, refused):
         self.lib.stand_poll_failed(self.state, refused)
 
@@ -122,3 +143,34 @@ class Stand:
         f = PollFields()
         self.lib.stand_poll_fields(self.state, local, c.byref(f))
         return f
+
+
+def identity(record):
+    """The identity record's (stand number, key), or None if it isn't valid."""
+    number, key = c.c_uint16(), c.create_string_buffer(32)
+    if not library().stand_identity(record, len(record), c.byref(number), key):
+        return None
+    return number.value, key.raw
+
+
+class Wifi:
+    """The network choice (StandWifi in stand.h). Times are local µs."""
+
+    def __init__(self, has_test, local):
+        self.lib = library()
+        self.state = c.create_string_buffer(self.lib.stand_wifi_size())
+        self.lib.stand_wifi_init(self.state, has_test, local)
+
+    def scan_due(self, local):
+        return self.lib.stand_wifi_scan_due(self.state, local)
+
+    def scanned(self, sees_40c3, local):
+        """A scan finished: the network to join now, or NETWORK_NONE to stay."""
+        return self.lib.stand_wifi_scanned(self.state, sees_40c3, local)
+
+    def address(self, addressed, local):
+        self.lib.stand_wifi_address(self.state, addressed, local)
+
+    def check(self, local):
+        """The network to switch to now, or NETWORK_NONE to stay."""
+        return self.lib.stand_wifi_check(self.state, local)

@@ -384,6 +384,14 @@ void stand_network(Stand *s, StandNetwork network) {
   if (network != s->network && s->poll != STAND_POLL_REFUSED)
     s->poll = STAND_POLL_NONE;
   s->network = network;
+  if (network == STAND_NETWORK_NONE)
+    stand_addresses(s, false, false, STAND_DNS_NONE);
+}
+
+void stand_addresses(Stand *s, bool ipv4, bool ipv6_global, StandDns dns) {
+  s->ipv4 = ipv4;
+  s->ipv6_global = ipv6_global;
+  s->dns = dns;
 }
 
 void stand_poll_failed(Stand *s, bool refused) {
@@ -521,4 +529,81 @@ void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
   /* The offset shrinks as fast as the timer gains. */
   out->clock_ppb = -s->drift_ppb;
   out->stand_number = s->number;
+  out->network = s->network;
+  out->ipv4 = s->ipv4;
+  out->ipv6_global = s->ipv6_global;
+  out->dns = s->dns;
+}
+
+/* 40C3 gets this long to give an address before the test network takes over,
+ * and is tried again this often from the test network. */
+enum { WIFI_JOIN_US = 60000000, WIFI_RETRY_US = 300000000 };
+/* With no network to join, scan again this often. */
+enum { WIFI_SCAN_US = 10000000 };
+
+/* CRC-32 as zlib computes it (reflected, polynomial 0xEDB88320). */
+static uint32_t crc32(const uint8_t *p, size_t n) {
+  uint32_t crc = 0xFFFFFFFF;
+  for (size_t i = 0; i < n; i++) {
+    crc ^= p[i];
+    for (int bit = 0; bit < 8; bit++)
+      crc = crc >> 1 ^ (0xEDB88320 & -(crc & 1));
+  }
+  return ~crc;
+}
+
+bool stand_identity(const uint8_t *record, size_t n, uint16_t *number,
+                    uint8_t key[32]) {
+  enum { CRC_AT = STAND_IDENTITY_RECORD - 4, VERSION = 1 };
+  if (n < STAND_IDENTITY_RECORD || memcmp(record, "PPID", 4) || record[4] != VERSION ||
+      crc32(record, CRC_AT) != (uint32_t)(record[CRC_AT] | record[CRC_AT + 1] << 8 |
+                                          record[CRC_AT + 2] << 16 |
+                                          (uint32_t)record[CRC_AT + 3] << 24))
+    return false;
+  *number = record[5];
+  memcpy(key, record + 6, 32);
+  return true;
+}
+
+size_t stand_wifi_size(void) { return sizeof(StandWifi); }
+
+void stand_wifi_init(StandWifi *w, bool has_test, int64_t local) {
+  memset(w, 0, sizeof(*w));
+  w->has_test = has_test;
+  w->scan_at = local;
+}
+
+bool stand_wifi_scan_due(const StandWifi *w, int64_t local) {
+  return w->target != STAND_NETWORK_40C3 && local >= w->scan_at;
+}
+
+static StandNetwork join(StandWifi *w, StandNetwork network, int64_t local) {
+  w->target = network;
+  w->addressed = false;
+  w->since = local;
+  if (network == STAND_NETWORK_TEST)
+    w->scan_at = local + WIFI_RETRY_US;
+  return network;
+}
+
+StandNetwork stand_wifi_scanned(StandWifi *w, bool sees_40c3, int64_t local) {
+  if (sees_40c3)
+    return join(w, STAND_NETWORK_40C3, local);
+  if (w->has_test && w->target != STAND_NETWORK_TEST)
+    return join(w, STAND_NETWORK_TEST, local);
+  w->scan_at = local + (w->has_test ? WIFI_RETRY_US : WIFI_SCAN_US);
+  return STAND_NETWORK_NONE;
+}
+
+void stand_wifi_address(StandWifi *w, bool addressed, int64_t local) {
+  if (w->addressed && !addressed)
+    w->since = local;
+  w->addressed = addressed;
+}
+
+StandNetwork stand_wifi_check(StandWifi *w, int64_t local) {
+  if (w->target == STAND_NETWORK_40C3 && !w->addressed && w->has_test &&
+      local - w->since >= WIFI_JOIN_US)
+    return join(w, STAND_NETWORK_TEST, local);
+  return STAND_NETWORK_NONE;
 }

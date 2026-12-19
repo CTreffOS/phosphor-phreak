@@ -24,11 +24,17 @@ enum {
   /* The offline animation: a PP01 show of one place and 24 cues. */
   STAND_OFFLINE_CUES = 24,
   STAND_OFFLINE_SHOW = 14 + 8 + 13 * STAND_OFFLINE_CUES,
+  /* The identity record: "PPID", version, stand number, key, CRC32. */
+  STAND_IDENTITY_RECORD = 4 + 1 + 1 + 32 + 4,
 };
 
 /* The network a stand is on: none (not joined, or no address), or an address
  * on 40C3 or on the test network. */
 typedef enum { STAND_NETWORK_NONE, STAND_NETWORK_40C3, STAND_NETWORK_TEST } StandNetwork;
+
+/* Where the stand's DNS servers came from: DHCP (IPv4), a router
+ * advertisement (RDNSS) or DHCPv6. */
+typedef enum { STAND_DNS_NONE, STAND_DNS_DHCP, STAND_DNS_RA, STAND_DNS_DHCPV6 } StandDns;
 
 /* How the stand's last poll went, for the status pixel. */
 typedef enum {
@@ -101,9 +107,12 @@ typedef struct {
   int64_t change_at, stepped_at;
   bool seek_fade;
   uint8_t level; /* percent */
-  /* Whether the identity record holds a key; the network; the last poll. */
+  /* Whether the identity record holds a key; the network, its address
+   * families and DNS source; the last poll. */
   bool has_key;
   StandNetwork network;
+  bool ipv4, ipv6_global;
+  StandDns dns;
   StandPoll poll;
   /* The offline animation, built at stand_init. */
   uint8_t offline[STAND_OFFLINE_SHOW];
@@ -116,7 +125,16 @@ typedef struct {
   int64_t clock_offset, clock_rtt;
   int32_t clock_ppb; /* how fast the stand's timer runs against the Manager's */
   uint16_t stand_number; /* 0 without one */
+  StandNetwork network;
+  bool ipv4, ipv6_global; /* an IPv4 address; a global IPv6 address */
+  StandDns dns;
 } StandPollFields;
+
+/* Check an identity record as read from the start of the identity partition
+ * (firmware/provision.py writes it): on true, `number` and `key` hold the
+ * provisioned stand number and the stand's key. */
+bool stand_identity(const uint8_t *record, size_t n, uint16_t *number,
+                    uint8_t key[32]);
 
 size_t stand_size(void);
 void stand_init(Stand *s, const uint8_t mac[6]);
@@ -159,8 +177,11 @@ void stand_boot_identity(Stand *s, uint16_t provisioned, bool has_key,
                          uint16_t stored, int64_t local);
 
 /* The network changed: polls start over on it, though a refusal stands until
- * the Manager answers. */
+ * the Manager answers. Without a network, the addresses go too. */
 void stand_network(Stand *s, StandNetwork network);
+
+/* The addresses on the network and where its DNS servers came from. */
+void stand_addresses(Stand *s, bool ipv4, bool ipv6_global, StandDns dns);
 
 /* A poll failed: the Manager couldn't be reached, or `refused` the stand. */
 void stand_poll_failed(Stand *s, bool refused);
@@ -181,3 +202,26 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]);
 
 /* The poll fields at local time `local`. */
 void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out);
+
+/* Which network to join: 40C3 when a scan sees it, otherwise the stored test
+ * network. The shell scans when asked, joins what these calls return, and
+ * reports whether it has an address (IPv4 or global IPv6). */
+typedef struct {
+  StandNetwork target; /* the network joined or being joined */
+  bool has_test, addressed;
+  /* Local times: when the stand began to join `target` or lost its address
+   * there, and the next scan. */
+  int64_t since, scan_at;
+} StandWifi;
+
+size_t stand_wifi_size(void);
+/* `has_test`: whether a test network is stored. */
+void stand_wifi_init(StandWifi *w, bool has_test, int64_t local);
+/* Whether to start a scan of all channels now. */
+bool stand_wifi_scan_due(const StandWifi *w, int64_t local);
+/* A scan finished: the network to join now, or STAND_NETWORK_NONE to stay. */
+StandNetwork stand_wifi_scanned(StandWifi *w, bool sees_40c3, int64_t local);
+/* Whether the stand has an address on the network it joined. */
+void stand_wifi_address(StandWifi *w, bool addressed, int64_t local);
+/* The network to switch to now, or STAND_NETWORK_NONE to stay. */
+StandNetwork stand_wifi_check(StandWifi *w, int64_t local);
