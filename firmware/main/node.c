@@ -60,10 +60,6 @@ extern const char manager_roots_start[] asm("_binary_manager_roots_pem_start");
 /* After a disconnect, wait this long before joining again; give one attempt
  * this long before starting another. */
 enum { REJOIN_US = 2000000, ATTEMPT_US = 15000000 };
-/* A firmware image on trial that isn't confirmed this long after boot rolls
- * back. */
-enum { TRIAL_US = 120000000 };
-
 typedef struct {
   uint16_t n;
   uint8_t b[STAND_MAX_SHOW];
@@ -252,7 +248,7 @@ static void network_task(void *arg) {
   StandButton boot_button = {0};
   for (;;) {
     int64_t t = now_us();
-    if (pending_firmware && t > TRIAL_US)
+    if (pending_firmware && stand_trial_expired(t))
       esp_ota_mark_app_invalid_rollback_and_reboot();
     /* The BOOT gesture reboots into the setup hotspot, except without a
      * key (nobody could know its password) or while a firmware image is on
@@ -873,7 +869,7 @@ void app_main(void) {
   stand_boot_identity(&stand, provisioned, has_key, number, now_us());
   char device_name[32];
   wifi_device_name(mac, device_name);
-  /* The rollback check (TRIAL_US). Nothing installs an image on trial in
+  /* The rollback check. Nothing installs an image on trial in
    * stage 1. */
   esp_ota_img_states_t state;
   if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) ==

@@ -8,6 +8,8 @@
 
 #include "engine.h"
 
+bool stand_trial_expired(int64_t local) { return local >= 120000000; }
+
 bool stand_verify_firmware(const uint8_t *image, size_t size,
                            bool (*verify)(const uint8_t *, size_t)) {
   enum { SECTOR = 4096, SLOT = 0x1e0000, APP_DESC = 24 + 8 };

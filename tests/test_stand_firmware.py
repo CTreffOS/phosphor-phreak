@@ -15,6 +15,14 @@ from test_manager_firmware import application, sign
 
 
 class StandFirmware(unittest.TestCase):
+    def test_trial_expiry_is_at_120_seconds_from_boot(self):
+        expired = library().stand_trial_expired
+        expired.argtypes = [c.c_int64]
+        expired.restype = c.c_bool
+        self.assertFalse(expired(119_999_999))
+        self.assertTrue(expired(120_000_000))
+        self.assertTrue(expired(120_000_001))
+
     def test_download_requires_the_entire_offered_hash_and_trusted_signature(self):
         key = rsa.generate_private_key(65537, 3072)
         pem = key.public_key().public_bytes(serialization.Encoding.PEM,

@@ -19,6 +19,9 @@ bool stand_verify_download(const uint8_t *image, size_t size, const char *expect
                            bool (*sha256)(const uint8_t *, size_t, uint8_t[32]),
                            bool (*verify)(const uint8_t *, size_t));
 
+/* A pending trial must no longer be confirmed at 120 seconds from boot. */
+bool stand_trial_expired(int64_t local);
+
 enum {
   STAND_PIXELS = 12,
   STAND_FRAME_US = 25000,
