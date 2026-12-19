@@ -101,6 +101,20 @@ class ClockFilter(unittest.TestCase):
         # The exact sample has aged out; the best of the slower ones reads 8 ms late.
         self.assertEqual(self.stand.manager_time(t4) - (t4 + OFFSET), 8 * MS)
 
+    def test_outliers_cannot_replace_the_clock_reference(self):
+        exchange(self.stand, SECOND, up=5 * MS, down=5 * MS)
+        for i in range(8):
+            t4 = exchange(self.stand, (6 + 5 * i) * SECOND, up=21 * MS, down=0)
+        self.assertInStep(t4)
+
+    def test_a_persistently_slower_network_can_establish_a_new_minimum(self):
+        exchange(self.stand, SECOND, up=2 * MS, down=2 * MS)
+        for i in range(8):
+            exchange(self.stand, (6 + 5 * i) * SECOND, up=20 * MS, down=0)
+        t4 = exchange(self.stand, 46 * SECOND, up=10 * MS, down=10 * MS,
+                      offset=OFFSET + MS)
+        self.assertEqual(self.stand.manager_time(t4), t4 + OFFSET + MS)
+
     def test_a_round_trip_over_200_ms_is_dropped(self):
         exchange(self.stand, 1 * SECOND, up=5 * MS, down=5 * MS)
         # After 8 of them, a slow sample would be the best left; none enters the window.
@@ -140,6 +154,7 @@ class Crystal:
         t2 = START + true + up
         t4 = self.local(true + up + MS + down)
         self.stand.time_sample(self.local(true), t2, t2 + MS, t4, new_connection)
+        return t4
 
     def error(self, true):
         """How far the stand's Manager time is off at true time `true`, µs."""
@@ -154,6 +169,23 @@ class FrequencyFit(unittest.TestCase):
         for true in range(0, minutes * MINUTE + 1, 5 * SECOND):
             crystal.poll(true)
         return minutes * MINUTE
+
+    def test_first_usable_poll_after_an_outage_replaces_a_faster_old_poll(self):
+        crystal = Crystal(100)
+        crystal.poll(0, 2 * MS, 2 * MS)
+        resumed = 30 * MINUTE
+        crystal.poll(resumed, new_connection=True)
+        self.assertGreater(crystal.error(resumed + SECOND), 170 * MS)
+        crystal.poll(resumed + 5 * SECOND, 3 * MS, 3 * MS)
+        self.assertLess(abs(crystal.error(resumed + 6 * SECOND)), MS)
+
+    def test_new_fit_does_not_extrapolate_from_before_an_outage(self):
+        crystal = Crystal(-60)
+        # Seed 5 reduced to one pre-outage reference and five fresh polls.
+        for sent, up, down in [(1175295, 3, 2), (3015829, 5, 4), (3025627, 4, 6),
+                               (3040072, 5, 3), (3075175, 2, 7), (3140523, 8, 2)]:
+            crystal.poll(sent * MS, up * MS, down * MS)
+        self.assertLess(abs(crystal.error(3141250 * MS)), 10 * MS)
 
     def test_the_crystal_error_is_fitted_and_reported(self):
         crystal = Crystal(ppm=40)
@@ -196,8 +228,11 @@ class Correction(unittest.TestCase):
         self.full = [(0, 0xFF, 0, 0x40)] * 12
 
     def poll(self, true, **delays):
-        self.crystal.poll(true, **delays)
-        return self.crystal.local(true + 2 * delays.get("up", 5 * MS) + MS)
+        return self.crystal.poll(true, **delays)
+
+    def test_poll_returns_receipt_time_for_asymmetric_delays(self):
+        received = self.poll(SECOND, up=2 * MS, down=9 * MS)
+        self.assertEqual(received, self.crystal.local(SECOND + 12 * MS))
 
     def test_an_error_under_125_ms_is_slewed_at_1_6_percent(self):
         # 190 ms all on the way up reads 95 ms late; the next, exact poll finds it.
@@ -210,6 +245,26 @@ class Correction(unittest.TestCase):
         self.assertEqual(self.crystal.error(6 * SECOND + 11 * MS + 5937500), 0)
         self.assertEqual(self.crystal.error(6 * SECOND + 11 * MS + 7 * SECOND), 0)
         self.assertEqual(self.stand.frame(t4 + SECOND), self.full)
+
+    def test_slow_slew_reaches_the_grid_before_rendering(self):
+        self.poll(SECOND, up=190 * MS, down=0)
+        t4 = self.poll(6 * SECOND + 15063)
+        # 3937 Manager µs to go. At 4000 local µs the slew has taken 64.
+        at = self.stand.next_frame(t4)
+        self.assertEqual(at, t4 + 4001)
+        self.assertEqual(self.stand.manager_time(at) % (25 * MS), 0)
+        self.assertGreater(self.stand.next_frame(at) - at, 25 * MS)
+
+    def test_next_frame_uses_the_new_grid_across_a_clock_step(self):
+        for step, expected_ms in [(-203, 178), (203, 172)]:
+            with self.subTest(step=step):
+                stand = Stand(MAC)
+                exchange(stand, SECOND, 5 * MS, 5 * MS)
+                self.assertTrue(stand.release(release(), START, 0))
+                t4 = exchange(stand, 6 * SECOND, 2 * MS, 2 * MS, OFFSET + step * MS)
+                # Switch at 6.155 s, after the old grid's 6.150 s frame.
+                at = stand.next_frame(t4 + 145 * MS)
+                self.assertEqual(at, 6 * SECOND + expected_ms * MS)
 
     def test_a_larger_error_steps_with_the_seek_fade(self):
         self.poll(1 * SECOND)
@@ -259,22 +314,56 @@ class FrameGrid(unittest.TestCase):
         self.assertLessEqual(min(manager % (25 * MS), -manager % (25 * MS)), 1)
 
 
+def frame_spread(crystals, true):
+    """Compare display times for the same Manager frame on every stand."""
+    def frame_number(crystal, at):
+        return round((crystal.stand.manager_time(at) - START) / (25 * MS))
+
+    deadlines = [(c, c.stand.next_frame(c.local(true))) for c in crystals]
+    target = max(frame_number(c, at) for c, at in deadlines)
+    shown = []
+    for c, at in deadlines:
+        if target - frame_number(c, at) > 1:
+            raise AssertionError("Stands are more than one frame apart")
+        if frame_number(c, at) < target:
+            at = c.stand.next_frame(at)
+        if frame_number(c, at) != target:
+            raise AssertionError(f"Skipped Manager frame {target}")
+        shown.append((at - c.boot) / (1 + c.ppm / 1e6))
+    return max(shown) - min(shown)
+
+
 class Room(unittest.TestCase):
     """Several stands polling over a jittery network keep in step with each other."""
 
+    def test_a_stand_one_frame_late_counts_as_25_ms_apart(self):
+        first, late = Crystal(0), Crystal(0)
+        first.poll(SECOND)
+        # 50 ms on the way back biases the clock by a full frame.
+        late.poll(SECOND, up=0, down=50 * MS)
+        self.assertEqual(frame_spread([first, late], 2 * SECOND), 25 * MS)
+
     def test_frames_agree_within_10_ms_through_jitter_and_an_outage(self):
-        rng = random.Random(40)
+        for seed in range(100):
+            with self.subTest(seed=seed):
+                self.check_room(seed)
+
+    def check_room(self, seed):
+        rng = random.Random(seed)
         crystals = [
             Crystal(ppm=ppm, boot=boot, mac=f"b81f3f2d95{i:02x}")
             for i, (ppm, boot) in enumerate(
                 [(-60, 2 * SECOND), (-10, 41 * SECOND), (35, 7_654_321), (90, 600 * SECOND)]
             )
         ]
+        places = [{"id": i + 1, "x": i / 3, "y": 0, "active": True,
+                   "device": f"b81f3f2d95{i:02x}"} for i in range(len(crystals))]
+        show = image(places, [cue("Solid", 6, "ff000040")], 1)
         for crystal in crystals:
-            crystal.stand.release(release(), START, 0)
+            self.assertTrue(crystal.stand.release(show, START, 0))
 
         def delay():
-            # Mostly 4-20 ms each way; one in ten waits up to 150 ms in a queue.
+            # Mostly 2-10 ms each way; one in ten waits up to 150 ms in a queue.
             return rng.randint(2, 10) * MS + (rng.randint(0, 150) * MS if rng.random() < 0.1 else 0)
 
         spread = []
@@ -286,13 +375,8 @@ class Room(unittest.TestCase):
                                  new_connection=true in (0, 50 * MINUTE))
             if true < MINUTE:
                 continue  # stepping into place
-            # When each stand shows its next frame, in true time.
-            shown = [
-                (c.stand.next_frame(c.local(true)) - c.boot) / (1 + c.ppm / 1e6) for c in crystals
-            ]
-            # Frames come every 25 ms: compare each with the first, to the nearest frame.
-            apart = [(t - shown[0] + 12.5 * MS) % (25 * MS) - 12.5 * MS for t in shown]
-            spread.append(max(apart) - min(apart))
+            # Measure after all responses for this round have arrived.
+            spread.append(frame_spread(crystals, true + 1250 * MS))
         self.assertLess(max(spread), 10 * MS)
 
 

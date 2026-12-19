@@ -19,8 +19,8 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Firmware: clock; Testing 
 **2026-12-19, implementation notes.**
 
 - **Core (`stand.c`/`stand.h`):**
-  - `stand_time_sample(t1, t2, t3, t4, new_connection)` takes one exchange. A sample is dropped if it's the first over a new connection, or if its round trip is negative or over 200 ms. The others enter a window of the last 8, and the one with the smallest round trip gives the offset.
-  - **Frequency fit:** least squares of offset against local time over samples from the last 10 min, using only those within 2× the window minimum. It starts once the samples span 2 min and is capped at ±100 ppm. `stand_poll_fields` reports it as `clock_ppb`, positive when the stand's timer runs fast. Polls carry ppm; ticket 15 converts.
+  - `stand_time_sample(t1, t2, t3, t4, new_connection)` takes one exchange. A sample is dropped if it's the first over a new connection, or if its round trip is negative or over 200 ms. Above twice the window minimum, only the RTT ages through the eight-poll window. Rejected offsets never enter selection or fitting. The shortest usable exchange in that window supplies the offset, with a 40 s age limit.
+  - **Frequency fit:** each accepted exchange bounds the offset by half its RTT on either side of the midpoint estimate. Project the last 10 min of bounds to the latest poll and choose the middle of the drift range that maximizes their overlap. The fit starts once samples span 30 s and is capped at ±100 ppm. `stand_poll_fields` reports it as `clock_ppb`, positive when the stand's timer runs fast. Polls carry ppm; ticket 15 converts.
   - **Played clock:** an anchor plus drift and an optional slew, kept as a `before` and an `after` segment around a switch time, so frames stay a pure function of local time.
     - An error under 125 ms while a show plays is slewed at 1.6 %. There's no jump, and it ends when the error is gone.
     - Otherwise, while a show plays, the old clock fades out over 150 ms, steps, then fades in over 300 ms, as the ESP-NOW seek did.
@@ -34,8 +34,25 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md) (Firmware: clock; Testing 
   - Fit: crystal error reported; 1 h without samples stays under 5 ms at −65 ppm; the cap both ways; slow samples kept out of the fit (fails without the 2× rule).
   - Correction: slew at 1.6 % without a jump; step with the fade levels; a stand playing on its own clock fades into place; a stand playing nothing steps at once.
   - Grid: the next frame lands on a 25 ms step at 80 ppm.
-  - Room: 4 stands (−60 to +90 ppm, different boot offsets), 2–10 ms each way with one poll in ten queued up to 150 ms, a reconnect and a 30 min outage. Frames agree within 10 ms over 54 min (worst 7.8 ms; 24.7 ms with the fit disabled).
+  - Room: 4 stands (−60 to +90 ppm, different boot offsets), 2–10 ms each way with one poll in ten queued up to 150 ms, a reconnect and a 30 min outage. Frames agree within 10 ms over 54 min (worst 9.464 ms across seeds 0–99, comparing the same Manager frame).
 - **Not done:**
   - Neither ESP-IDF nor `rustc` is on this machine now. `node.c` wasn't compiled, and the suite ran against the existing `libphosphor.so` (the engine is unchanged).
   - `stand.c` compiles cleanly with `-Wall -Wextra -Werror -Wshadow` on the host, but a 32-bit build wasn't tried.
   - Build the firmware with `idf.py -C firmware build` and check the frame timing on a stand (ticket 09 of the map: 240 fps film) before relying on it.
+
+**2026-12-19, first review follow-up (filter superseded below).**
+
+- Reproduced a 10.5 ms offset from eight outliers. Both buffers now share one insertion helper and receive only accepted samples. To recover after a sustained latency increase, eight consecutive relative outliers clear the selection window. Their minimum RTT screens fresh polls at the same 2× threshold. The played clock holds its estimate and no rejected offset is reused.
+- Reproduced wrong frame deadlines across ±203 ms steps. Solve on the old clock only until the switch, then use the first grid point on or after the switch on the new clock.
+- The room test used to report zero spread for a stand one frame late. It now matches Manager frame numbers after replies arrive and measures 25 ms in that regression. The seeded four-stand run peaked at 9.927 ms, close to the 10 ms limit.
+- An asymmetric poll exposed a 7 ms receipt-time error in the test helper. It now returns the actual t4. Corrected the drift comment to ns per second.
+- All 173 host tests passed using the existing native engine. The stand core passed the strict C warning check including -Wshadow. The engine rebuild still needs rustc. ESP-IDF build and physical timing checks remain outstanding.
+
+**2026-12-19, second review follow-up.**
+
+- The original simulation failed 55 of 100 seeds. Six polls from seed 5 reproduced a 38.212 ms error. Removing the old reference reduced it to 2.939 ms. Balancing the delays reduced it to 14 µs. Rejected polls kept an old reference alive while asymmetric delays biased the fitted rate, magnifying the error over the outage.
+- The eight-poll filter now ages on relative outliers and expires old offsets independently of RTT screening. After a long gap the stand keeps its learned frequency until enough new samples arrive. The first usable poll replaces the stale reference. The outage regression previously measured 180.6 ms error after that poll.
+- The bounded frequency fit above uses both directions of the exchange to reduce queue bias. Starting after 30 s reduces startup drift. The 10 min horizon and ±100 ppm cap remain unchanged.
+- Under a negative slew, the old grid solver could stop 1 µs early and schedule another frame 1 µs later. It now checks the first local tick reaching the requested Manager grid point.
+- The room test now assigns all four stands to the release and runs seeds 0–99. All passed, worst 9.464 ms (seed 65). Replaying the original assignment fixture also passed all 100, worst 9.465 ms. These are simulated results.
+- All 176 host tests passed with the existing native engine. The stand core passed the strict C warning check including -Wshadow. Missing rustc prevented rebuilding the native engine. ESP-IDF build, fit runtime on the C3 and physical timing remain unverified.

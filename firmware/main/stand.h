@@ -42,13 +42,18 @@ typedef struct {
   uint32_t length_ms;
   int64_t start_time;
   int64_t faded_in_at, identify_until; /* local µs */
-  /* The last usable samples, oldest overwritten first. */
+  /* The last eight exchanges under 200 ms, oldest overwritten first. One
+   * over 2x the window's minimum keeps only its round trip, so a lasting rise
+   * in latency becomes the new minimum; `usable` marks the others. */
   StandSample window[STAND_CLOCK_WINDOW];
   uint8_t window_count, window_next;
+  bool usable[STAND_CLOCK_WINDOW];
+  /* 2x the window's minimum round trip: the slowest exchange accepted next. */
+  int64_t rtt_limit;
   /* Samples for the frequency fit: those within 2x the window's minimum. */
   StandSample fit[STAND_FIT_SAMPLES];
   uint8_t fit_count, fit_next;
-  /* How fast the offset changes, in ns per ms of local time (ppb). */
+  /* How fast the offset changes, in ns per second of local time (ppb). */
   int32_t drift_ppb;
   /* The window's best sample. */
   StandSample best;
