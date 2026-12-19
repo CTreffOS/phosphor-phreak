@@ -396,6 +396,23 @@ def create_app(database=None, fleet_key_file=None, clock=None):
         return await get_download(request)
 
     @operator_change
+    async def isolate_download(request, body):
+        try:
+            if not isinstance(body, dict) or not is_count(body.get("id")):
+                raise ValueError("Choose an attempt.")
+            with transaction(db):
+                attempt = download.latest(db)
+                linked = db.execute("SELECT 1 FROM firmware_rollout_target WHERE attempt = ?", (body["id"],)).fetchone()
+                if not attempt or attempt["id"] != body["id"] or linked:
+                    raise stands.Refused("Choose the unresolved first stand attempt.")
+                rollout.isolate(db, polls, attempt, body, manager_now())
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except stands.Refused as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+        return await get_download(request)
+
+    @operator_change
     async def visual_firmware(request, body):
         try:
             with transaction(db):
@@ -481,6 +498,7 @@ def create_app(database=None, fleet_key_file=None, clock=None):
             Route("/api/firmware/download", get_download, methods=["GET"]),
             Route("/api/firmware/download", post_download, methods=["POST"]),
             Route("/api/firmware/download/cancel", cancel_download, methods=["POST"]),
+            Route("/api/firmware/download/isolate", isolate_download, methods=["POST"]),
             Route("/api/firmware/visual", visual_firmware, methods=["POST"]),
             Route("/api/firmware/rollout/start", start_rollout, methods=["POST"]),
             Route("/api/firmware/rollout/control", control_rollout, methods=["POST"]),

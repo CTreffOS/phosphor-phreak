@@ -148,6 +148,14 @@
         <button type="button" id="download-cancel" hidden>Withdraw download</button>
       </form>
       <p id="download-status" role="status"></p>
+      <form id="firmware-isolation" hidden>
+        <p id="isolation-help">An unknown outcome blocks other updates. Verify the stand is powered off or isolated before withdrawing its attempt.</p>
+        <label>Verification <select id="isolation-kind" required>
+          <option value="">Choose verification</option><option value="powered_off">Powered off</option><option value="isolated">Isolated</option>
+        </select></label>
+        <label>How was this verified? <input id="isolation-note" maxlength="500" required></label>
+        <button type="submit">Record verification and withdraw</button>
+      </form>
       <div id="firmware-visual" hidden>
         <p>Does this stand display the correct colors? Approval applies only to this image and rollout.</p>
         <button type="button" class="primary" id="firmware-approve">Approve lights</button>
@@ -171,6 +179,7 @@
       <details id="rollout-history">
         <summary>Firmware rollout history</summary>
         <div id="rollout-history-list"></div>
+        <div id="isolation-history"></div>
       </details>
       <ul id="download-exclusions"></ul>
     </details>

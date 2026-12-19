@@ -68,8 +68,13 @@ def exclusions(db, polls, row, image, now):
 def status(db, polls, now, image=None, deadline_now=None, clock_epoch=""):
     expire(db, now if deadline_now is None else deadline_now, clock_epoch)
     attempt = latest(db)
+    isolation = db.execute("SELECT verification, note, recorded_at FROM firmware_isolation WHERE attempt = ?",
+                           (attempt["id"],)).fetchone() if attempt else None
     return {
-        "attempt": dict(attempt) | {"name": friendly_name(attempt["mac"])} if attempt else None,
+        "attempt": dict(attempt) | {"name": friendly_name(attempt["mac"])} | (dict(isolation) if isolation else {}) if attempt else None,
+        "isolation_history": [dict(record) for record in db.execute(
+            "SELECT i.*, d.mac, d.sha256, s.number FROM firmware_isolation i"
+            " JOIN firmware_download d ON d.id = i.attempt JOIN stands s ON s.mac = d.mac ORDER BY i.attempt DESC")],
         "targets": [{"mac": row["mac"], "number": row["number"], "name": friendly_name(row["mac"]),
                      "trial_capable": polls.get(row["mac"], {}).get("updater") == 2,
                      "reasons": exclusions(db, polls, row, image, now)}

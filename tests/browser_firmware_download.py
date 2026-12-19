@@ -170,9 +170,61 @@ def main():
                     assert "Stand 2" in page.locator("#rollout-queue").inner_text()
                     page.click("#rollout-pause")
                     page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('paused')")
+                    peer_poll(2, playing=release["revision"], stored_revision=release["revision"],
+                              download_id=second["firmware_download"]["id"], download_offset=4096,
+                              download_state="failed", download_error="write failed")
+                    page.get_by_role("button", name="Retry Stand 2").wait_for()
+                    server.terminate()
+                    server.wait(timeout=10)
+                    server = subprocess.Popen([os.environ.get("MANAGER_PYTHON", str(ROOT / ".venv/bin/python")),
+                        "-m", "uvicorn", "--factory", "manager.app:create_app", "--workers", "1",
+                        "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env,
+                        stdout=log, stderr=subprocess.STDOUT)
+                    for _ in range(100):
+                        try:
+                            request("/api/draft")
+                            break
+                        except OSError:
+                            if server.poll() is not None:
+                                log.seek(0)
+                                raise RuntimeError(log.read())
+                            time.sleep(.1)
+                    else:
+                        raise RuntimeError("Manager failed to restart")
+                    page.reload()
+                    page.locator("#firmware-library > summary").click()
+                    page.get_by_role("button", name="Retry Stand 2").wait_for()
+                    peer_poll(2, playing=release["revision"], stored_revision=release["revision"])
+                    peer_poll(3, playing=release["revision"], stored_revision=release["revision"])
+                    page.get_by_role("button", name="Retry Stand 2").click()
+                    page.wait_for_function("document.querySelector('#rollout-queue').textContent.includes('queued')")
+                    page.click("#rollout-resume")
+                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('running')")
+                    retry = peer_poll(2, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
+                    assert retry["id"] != second["firmware_download"]["id"]
+                    peer_poll(2, playing=release["revision"], stored_revision=release["revision"],
+                              download_id=retry["id"], download_offset=4096, download_state="failed")
+                    page.get_by_role("button", name="Skip Stand 2").click()
+                    page.wait_for_function("document.querySelector('#rollout-queue').textContent.includes('skipped')")
+                    page.click("#rollout-resume")
+                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('running')")
+                    third_offer = peer_poll(3, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
+                    assert "firmware_switch" in peer_poll(3, playing=release["revision"], stored_revision=release["revision"],
+                              download_id=third_offer["id"], download_offset=8192, download_state="verified")
+                    # Synthetic timeout: keep the trial record, but simulate an unknown outcome without waiting 75 seconds.
+                    with sqlite3.connect(folder / "manager.sqlite3") as db:
+                        db.execute("UPDATE firmware_download SET state = 'unknown' WHERE id = ?", (third_offer["id"],))
+                    page.wait_for_function("!document.querySelector('#firmware-isolation').hidden")
+                    assert "unknown" in page.locator("#rollout-queue").inner_text()
+                    assert page.get_by_role("button", name="Skip Stand 3").count() == 0
+                    page.select_option("#isolation-kind", "powered_off")
+                    page.fill("#isolation-note", "Unplugged Stand 3")
+                    page.get_by_role("button", name="Record verification and withdraw").click()
+                    page.get_by_role("button", name="Skip Stand 3").click()
+                    page.wait_for_function("document.querySelector('#rollout-queue').textContent.includes('Stand 3') && document.querySelector('#rollout-queue').textContent.includes('skipped')")
                     page.click("#rollout-stop")
                     page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('stopped')")
-                    assert "sha256" not in peer_poll(2, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
+                    assert "sha256" not in peer_poll(3, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
                     browser.close()
                 print("Synthetic phone-sized firmware rollout, sequential offers, pause and stop browser check passed")
             finally:

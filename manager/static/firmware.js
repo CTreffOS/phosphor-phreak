@@ -15,7 +15,8 @@ const visual = document.getElementById("firmware-visual");
 let activeDownload = null;
 let activeRollout = null;
 let selectionId = null;
-const targetState = target => target.attempt_state === "approved" ? "confirmed" : target.attempt_state || target.state;
+const targetState = target => target.state === "skipped" ? "skipped (incomplete)" : target.attempt_state === "approved" ? "confirmed" : target.attempt_state || target.state;
+let isolationTarget = null;
 
 library.addEventListener("toggle", refreshImages);
 
@@ -62,6 +63,9 @@ export async function refreshDownload() {
     cancel.hidden = !a?.file || !["offered", "downloading", "verified"].includes(a.state);
     visual.hidden = a?.state !== "awaiting_visual";
     const r = activeRollout;
+    const unresolved = r?.targets.find(target => target.attempt_state === "unknown" && target.attempt === a?.id);
+    isolationTarget = a?.state === "unknown" ? { attempt: a.id, rollout: unresolved ? r.id : null } : null;
+    document.getElementById("firmware-isolation").hidden = !isolationTarget;
     const busy = ["choosing", "running", "paused"].includes(r?.state);
     document.getElementById("download-start").disabled = busy || !!a?.file || !standChoice.value || standChoice.selectedOptions[0]?.disabled || !imageChoice.value;
     if (busy && imageChoice.value !== r.sha256) {
@@ -72,8 +76,13 @@ export async function refreshDownload() {
     renderRollout(r, status.targets);
     document.getElementById("rollout-history-list").replaceChildren(...status.history.map(entry => {
       const item = document.createElement("p");
-      const outcomes = entry.targets.map(target => `Stand ${target.number}: ${targetState(target)}${target.attempts.length ? ` [${target.attempts.map(attempt => `attempt ${attempt.id}: ${attempt.state === "approved" ? "confirmed" : attempt.state}${attempt.error ? ` (${attempt.error})` : ""}`).join(", ")}]` : ""}`).join(" · ");
+      const outcomes = entry.targets.map(target => `Stand ${target.number}: ${targetState(target)}${target.attempts.length ? ` [${target.attempts.map(attempt => `attempt ${attempt.id}: ${attempt.state === "approved" ? "confirmed" : attempt.state}${attempt.error ? ` (${attempt.error})` : ""}${attempt.verification ? ` · ${attempt.verification.replace("_", " ")}: ${attempt.note}` : ""}`).join(", ")}]` : ""}`).join(" · ");
       item.textContent = `Rollout ${entry.id} · ${entry.first.version} · SHA-256 ${entry.sha256} · first Stand ${entry.first.number}: ${entry.first.state} · ${entry.state}${outcomes ? ` · ${outcomes}` : ""}`;
+      return item;
+    }));
+    document.getElementById("isolation-history").replaceChildren(...status.isolation_history.map(record => {
+      const item = document.createElement("p");
+      item.textContent = `Stand ${record.number} · attempt ${record.attempt} · SHA-256 ${record.sha256} · ${record.verification.replace("_", " ")} · ${record.note}`;
       return item;
     }));
   } catch (error) {
@@ -110,9 +119,38 @@ function renderRollout(r, targets) {
     const li = document.createElement("li");
     const progress = target.offset == null ? "" : ` · ${target.offset} / ${target.size} bytes`;
     li.textContent = `Stand ${target.number} · ${target.name} · ${targetState(target)}${progress}${target.error ? ` · ${target.error}` : ""}`;
+    const accounted = target.state === "failed" && ["failed", "ineligible", "rebooted", "rolled_back", "cancelled", "withdrawn"].includes(target.attempt_state);
+    const firstQueued = target.state === "queued" && !r.targets.some(t => ["active", "failed"].includes(t.state)) && r.targets.find(t => t.state === "queued") === target;
+    if (r.state === "paused" && (accounted || firstQueued)) {
+      for (const action of accounted ? ["retry", "skip"] : ["skip"]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = `${action === "retry" ? "Retry" : "Skip"} Stand ${target.number}`;
+        button.addEventListener("click", async () => {
+          if (!confirm(`${action === "retry" ? "Retry" : "Skip"} Stand ${target.number}? Resume separately to continue.`)) return;
+          try { await post(`${path}/rollout/control`, { id: r.id, action, position: target.position, attempt: target.attempt }); await refreshDownload(); }
+          catch (error) { document.getElementById("rollout-status").textContent = `Recovery failed: ${error.message}`; }
+        });
+        li.append(" ", button);
+      }
+    }
     return li;
   }));
 }
+
+document.getElementById("firmware-isolation").addEventListener("submit", async event => {
+  event.preventDefault();
+  const target = isolationTarget;
+  if (!target || !confirm("Have you personally verified this stand is powered off or isolated? Its unresolved attempt will be withdrawn.")) return;
+  const verification = document.getElementById("isolation-kind").value;
+  const note = document.getElementById("isolation-note").value;
+  try {
+    if (target.rollout) await post(`${path}/rollout/control`, { id: target.rollout, action: "isolate", attempt: target.attempt, verification, note });
+    else await post(`${path}/download/isolate`, { id: target.attempt, verification, note });
+    event.target.reset();
+    await refreshDownload();
+  } catch (error) { downloadStatus.textContent = `Verification not recorded: ${error.message}`; }
+});
 
 document.getElementById("rollout-select-all").addEventListener("click", () => {
   document.querySelectorAll("#rollout-choices input:not(:disabled)").forEach(input => { input.checked = true; });

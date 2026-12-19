@@ -155,6 +155,51 @@ class Confirmation(OperatorTest):
         self.assertEqual(answer["firmware_outcome_ack"]["id"], attempt["id"])
         self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "rolled_back")
 
+    def test_unknown_first_stand_requires_isolation_and_never_grants_visual_approval(self):
+        attempt, _ = self.start_trial()
+        self.now += 75 * SECOND
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "unknown")
+        path = "/api/firmware/download/isolate"
+        record = {"id": attempt["id"], "verification": "powered_off", "note": "Unplugged"}
+        self.assertEqual(self.client.post(path, headers=OPERATOR, json=record | {"note": ""}).status_code, 400)
+        response = self.client.post(path, headers=OPERATOR, json=record)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["attempt"]["state"], "withdrawn")
+        self.assertEqual(response.json()["attempt"]["verification"], "powered_off")
+        self.target.boot_id, self.target.counter = "late", 0
+        outcome = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
+                   "trial_sha256": self.image_id, "trial_revision": self.revision,
+                   "trial_state": "rollback", "firmware_sha256": "1" * 64}
+        self.assertNotIn("firmware_outcome_ack", self.report(**outcome).json())
+        self.assertEqual(self.client.post("/api/firmware/visual", headers=OPERATOR,
+            json={"id": attempt["id"], "sha256": self.image_id, "approved": True}).status_code, 409)
+        self.assertEqual(self.client.post(f"/api/firmware/{self.image_id}/delete", headers=OPERATOR, json={}).status_code, 200)
+        self.client = self.start()
+        records = self.client.get("/api/firmware/download").json()["isolation_history"]
+        self.assertEqual(records[0]["attempt"], attempt["id"])
+        self.assertEqual(records[0]["verification"], "powered_off")
+        self.assertEqual(records[0]["note"], "Unplugged")
+        self.assertEqual(records[0]["sha256"], self.image_id)
+
+    def test_restart_while_awaiting_visual_decision_preserves_but_does_not_grant_it(self):
+        attempt, _ = self.start_trial()
+        self.target.boot_id, self.target.counter = "visual-boot", 0
+        proof = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
+                 "trial_sha256": self.image_id, "trial_revision": self.revision,
+                 "trial_state": "proof", "firmware_sha256": self.image_id, "firmware": "0.4.0"}
+        self.assertIn("firmware_confirm", self.report(**proof).json())
+        self.report(**(proof | {"trial_state": "confirmed", "trial_boot": self.target.boot_id}))
+        self.client = self.start()
+        self.target.client = self.client
+        status = self.client.get("/api/firmware/download").json()
+        self.assertEqual(status["attempt"]["state"], "awaiting_visual")
+        self.assertIsNone(status["rollout"])
+        self.assertEqual(self.client.post("/api/firmware/rollout/start", headers=OPERATOR,
+            json={"id": attempt["id"], "targets": []}).status_code, 409)
+        self.assertEqual(self.client.post("/api/firmware/visual", headers=OPERATOR,
+            json={"id": attempt["id"], "sha256": self.image_id, "approved": True}).status_code, 200)
+        self.assertEqual(self.client.get("/api/firmware/download").json()["rollout"]["state"], "choosing")
+
     def test_lost_final_report_is_unknown_until_a_matching_report_arrives(self):
         attempt, _ = self.start_trial()
         self.target.boot_id, self.target.counter = "boot-2", 0
