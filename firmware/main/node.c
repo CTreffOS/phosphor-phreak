@@ -607,7 +607,7 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
   xSemaphoreTake(download_mutex, portMAX_DELAY);
   if (n && n < sizeof(body)) {
     int extra = snprintf(body + n - 1, sizeof(body) - n + 1,
-        ",\"updater\":4,\"firmware_sha256\":\"%s\",\"fallback\":%s,"
+        ",\"updater\":4,\"restore_rescue\":1,\"firmware_sha256\":\"%s\",\"fallback\":%s,"
         "\"download_id\":%" PRIu32 ",\"download_offset\":%" PRIu32 ","
         "\"download_state\":\"%s\",\"download_error\":\"%s\"}", running_hash,
         running_verified && download_available && !pending_firmware && !trial_record.phase && active_slot_recorded() && esp_ota_get_next_update_partition(NULL) ? "true" : "false",
@@ -895,12 +895,20 @@ static void retry_prepared(void) {
   if (trial_storage_fault || (trial_record.phase != TRIAL_PREPARED && trial_record.phase != TRIAL_RESTORING)) return;
   const esp_partition_t *running = esp_ota_get_running_partition();
   bool previous = running && running_verified && !strcmp(running_hash, trial_record.previous_hash);
+  bool target = running && running_verified && !strcmp(running_hash, trial_record.trial.sha256);
+  const esp_partition_t *other = target ? esp_ota_get_next_update_partition(NULL) : NULL;
+  char other_hash[65] = {0};
+  bool other_verified = other && verify_application(other, 0, other_hash, NULL) &&
+                        !strcmp(other_hash, trial_record.previous_hash);
   if (trial_record.phase == TRIAL_PREPARED) restoration_marked = false;
   xSemaphoreTake(mutex, portMAX_DELAY);
   for (int step = 0; step < 3; step++) {
     const esp_partition_t *selected = esp_ota_get_boot_partition();
-    bool selected_running = selected && running && selected->address == running->address;
-    int action = stand_trial_restore_step(&trial_record, boot_id, previous, selected_running,
+    esp_ota_img_states_t state;
+    bool registered = running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+                      (state == ESP_OTA_IMG_NEW || state == ESP_OTA_IMG_PENDING_VERIFY || state == ESP_OTA_IMG_VALID);
+    bool selected_running = selected && running && selected->address == running->address && registered;
+    int action = stand_trial_restore_step(&trial_record, boot_id, previous, target, other_verified, selected_running,
                                           restoration_marked, persist_trial, NULL);
     if (action == TRIAL_RESTORE_SELECT) {
       if (esp_ota_set_boot_partition(running) != ESP_OK) break;
@@ -911,6 +919,12 @@ static void retry_prepared(void) {
     } else if (action == TRIAL_RESTORE_CLEAR) {
       erase_trial();
       if (!trial_record.phase) restoration_marked = false;
+      break;
+    } else if (action == TRIAL_RESTORE_RESCUE_PREVIOUS) {
+      if (esp_ota_set_boot_partition(other) == ESP_OK) {
+        selected = esp_ota_get_boot_partition();
+        if (selected && selected->address == other->address) esp_restart();
+      }
       break;
     } else break;
   }
@@ -1060,6 +1074,7 @@ static void download_task(void *arg) {
 
 void app_main(void) {
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+  ESP_LOGI("firmware", "PP-USB-RECOVERY-PROTOCOL-4");
   running_verified = verify_application(esp_ota_get_running_partition(), 0, running_hash, NULL);
   if (running_verified)
     ESP_LOGI("firmware", "Running application signature verified");

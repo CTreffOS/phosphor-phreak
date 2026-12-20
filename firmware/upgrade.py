@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from firmware.provision import run_esptool
-from manager.firmware import public_key, validate
+from manager.firmware import USB_RECOVERY_MARKER, image_has_marker, public_key, validate
 
 
 def main(argv=None, *, esptool=run_esptool):
@@ -29,6 +29,8 @@ def main(argv=None, *, esptool=run_esptool):
             parser.error("Build with sdkconfig.defaults and sdkconfig.signed.")
         image = (args.build / "signed.bin").read_bytes()
         version = validate(image, pem)
+        if not image_has_marker(image, USB_RECOVERY_MARKER):
+            parser.error("The signed image cannot consume the PPR4 USB recovery marker.")
         if image[:-4096] != (args.build / "phosphor_phreak.bin").read_bytes():
             parser.error("signed.bin does not match this build.")
     except (OSError, ValueError) as error:

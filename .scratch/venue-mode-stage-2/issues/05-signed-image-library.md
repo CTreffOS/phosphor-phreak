@@ -12,6 +12,8 @@ Spec: [Stage 2](../spec.md), stories 22–25, 38. ADR 0003.
 - [x] Protect uploads and deletions as operator actions. Validate application format, chip, project, signature and signed size against the 1,966,080-byte slot. Deduplicate using full SHA-256.
 - [x] Show validation results, version and image hash in Stands. Persist images across restarts. Permit deletion of unused images only, retaining historical identity for rollout records. Upload alone never offers an update.
 - [x] Test with disposable keys and valid signed images, wrong signer, modified bytes, wrong project or chip, size boundary, duplicate upload and restart.
+- [x] Apply the approved recovery-capable-only OTA policy to older versions as well: require the signed target image marker `PP-RECOVERY-PROTOCOL-4` in an application segment on upload and when rechecking stored images. The marker is distinct from the running stand's updater-4 / `restore_rescue: 1` capability; it is an assertion by the trusted build author, not proof.
+- [x] The supported USB upgrader also requires the separate `PP-USB-RECOVERY-PROTOCOL-4` image marker. Do not claim that it can flash older incompatible images or preserve their data using an unimplemented alternative.
 - [ ] Exercise upload, inspection and deletion in the browser.
 
 Verification: built native and WebAssembly engines. ESP-IDF 5.5.6 built the
@@ -25,3 +27,7 @@ Integration: ticket 07 should reference `firmware_files(sha256)` from active
 work (foreign keys enabled; deletion returns 409 on conflict). Historical
 records can reference `firmware_images(sha256)` after the bytes are deleted.
 There are no active rollouts to exercise in ticket 05.
+
+## Comments
+
+- 2026-12-20: The operator approved recovery-capable-only OTA downgrades. Manager tests reject marker-3 and unmarked images on upload and when already stored, including markers outside application segments; marker-4 targets are accepted. The USB installer separately rejects images lacking its PPR4-support marker before any USB call. The native/Manager suite passed 451 tests, including IDF-source-backed selector checks; signed and unsigned ESP-IDF 5.5.6 builds, a disposable-key signature check, a fake-esptool installer run and the synthetic firmware browser check passed. No device was flashed or deployment performed.

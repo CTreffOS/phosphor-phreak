@@ -169,7 +169,7 @@ class TrialRecovery(unittest.TestCase):
         retry = self.lib.stand_trial_restore_step
         save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
         retry.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool, c.c_bool,
-                          save_type, c.c_void_p]
+                          c.c_bool, c.c_bool, save_type, c.c_void_p]
         retry.restype = c.c_int
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
         record = TrialRecord(1, 1, trial, b"b" * 64)
@@ -177,26 +177,41 @@ class TrialRecovery(unittest.TestCase):
         @save_type
         def save(_, candidate):
             return allowed[0]
-        self.assertEqual(retry(c.byref(record), b"old", True, False, False, save, None), 0)
+        self.assertEqual(retry(c.byref(record), b"old", True, False, False, False, False, save, None), 0)
         self.assertEqual(record.phase, 1)
         allowed[0] = True
-        self.assertEqual(retry(c.byref(record), b"old", True, False, False, save, None), 1)
+        self.assertEqual(retry(c.byref(record), b"old", True, False, False, False, False, save, None), 1)
         self.assertEqual(record.phase, 7)
         # A failed selector write or a missing selector keeps requesting restoration, never reboot.
-        self.assertEqual(retry(c.byref(record), b"old", True, False, False, save, None), 1)
-        self.assertEqual(retry(c.byref(record), b"old", True, True, False, save, None), 2)
-        self.assertEqual(retry(c.byref(record), b"old", True, True, True, save, None), 3)
-        self.assertEqual(retry(c.byref(record), b"old", False, False, False, save, None), 0)
+        self.assertEqual(retry(c.byref(record), b"old", True, False, False, False, False, save, None), 1)
+        self.assertEqual(retry(c.byref(record), b"old", True, False, False, True, False, save, None), 2)
+        self.assertEqual(retry(c.byref(record), b"old", True, False, False, True, True, save, None), 3)
+        self.assertEqual(retry(c.byref(record), b"old", False, False, False, False, False, save, None), 0)
         # A reset after selecting the previous slot must mark it valid again;
         # it reports rollback rather than starting the abandoned target.
         record.phase = 7
-        self.assertEqual(retry(c.byref(record), b"new", True, True, False, save, None), 2)
+        self.assertEqual(retry(c.byref(record), b"new", True, False, False, True, False, save, None), 2)
         allowed[0] = False
-        self.assertEqual(retry(c.byref(record), b"new", True, True, True, save, None), 0)
+        self.assertEqual(retry(c.byref(record), b"new", True, False, False, True, True, save, None), 0)
         self.assertEqual(record.phase, 7)
         allowed[0] = True
-        self.assertEqual(retry(c.byref(record), b"new", True, True, True, save, None), 0)
+        self.assertEqual(retry(c.byref(record), b"new", True, False, False, True, True, save, None), 0)
         self.assertEqual(record.phase, 5)
+
+    def test_trial_booted_without_a_fallback_selector_repairs_the_previous_slot(self):
+        retry = self.lib.stand_trial_restore_step
+        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
+        retry.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool, c.c_bool,
+                          c.c_bool, c.c_bool, save_type, c.c_void_p]
+        retry.restype = c.c_int
+        @save_type
+        def save(_, candidate):
+            return True
+        trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
+        record = TrialRecord(1, 7, trial, b"b" * 64)
+        self.assertEqual(retry(c.byref(record), b"trial-boot", False, True, True, False, False, save, None), 4)
+        self.assertEqual(retry(c.byref(record), b"trial-boot", False, True, False, False, False, save, None), 0)
+        self.assertEqual(record.phase, 7)
 
     def test_switch_authorization_charges_transit_and_expires_locally(self):
         valid = self.lib.stand_trial_authorization_valid

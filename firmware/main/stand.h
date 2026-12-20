@@ -305,8 +305,10 @@ int stand_trial_finish_confirmation(StandTrialRecord *record, bool marked, int64
 enum { TRIAL_NOT_PREPARED, TRIAL_PREPARE_UNSAVED, TRIAL_PREPARE_SAVED };
 int stand_trial_prepare(StandTrialRecord *record, const StandTrial *offer, const char *previous_hash,
                         bool eligible, bool (*save)(void *, const StandTrialRecord *), void *context);
-enum { TRIAL_RESTORE_WAIT, TRIAL_RESTORE_SELECT, TRIAL_RESTORE_MARK, TRIAL_RESTORE_CLEAR };
+enum { TRIAL_RESTORE_WAIT, TRIAL_RESTORE_SELECT, TRIAL_RESTORE_MARK, TRIAL_RESTORE_CLEAR,
+       TRIAL_RESTORE_RESCUE_PREVIOUS };
 int stand_trial_restore_step(StandTrialRecord *record, const char *boot, bool running_previous_verified,
+                             bool running_target_verified, bool previous_slot_verified,
                              bool selected_running, bool marked_this_boot,
                              bool (*save)(void *, const StandTrialRecord *), void *context);
 bool stand_trial_authorization_valid(int64_t ttl, int64_t request_start, int64_t local);

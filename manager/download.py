@@ -47,8 +47,9 @@ def exclusions(db, polls, row, image, now):
     problems = []
     if not stands.seen(row["last_seen"], now):
         problems.append("Stand is not online.")
-    if type(poll.get("updater")) is not int or poll.get("updater") != 4:
-        problems.append("USB bootstrap to firmware with bounded switch authorization is required.")
+    if (type(poll.get("updater")) is not int or poll.get("updater") != 4 or
+            type(poll.get("restore_rescue")) is not int or poll.get("restore_rescue") != 1):
+        problems.append("USB bootstrap to firmware with selector recovery is required.")
     if (not isinstance(poll.get("firmware_sha256"), str)
             or len(poll["firmware_sha256"]) != 64
             or any(ch not in "0123456789abcdef" for ch in poll["firmware_sha256"])
@@ -84,7 +85,10 @@ def status(db, polls, now, image=None, deadline_now=None, clock_epoch=""):
             "SELECT i.*, d.mac, d.sha256, s.number FROM firmware_isolation i"
             " JOIN firmware_download d ON d.id = i.attempt JOIN stands s ON s.mac = d.mac ORDER BY i.attempt DESC")],
         "targets": [{"mac": row["mac"], "number": row["number"], "name": friendly_name(row["mac"]),
-                     "trial_capable": polls.get(row["mac"], {}).get("updater") == 4,
+                     "trial_capable": (type(polls.get(row["mac"], {}).get("updater")) is int
+                                       and polls[row["mac"]].get("updater") == 4
+                                       and type(polls[row["mac"]].get("restore_rescue")) is int
+                                       and polls[row["mac"]].get("restore_rescue") == 1),
                      "reasons": exclusions(db, polls, row, image, now)}
                     for row in db.execute("SELECT * FROM stands WHERE number IS NOT NULL ORDER BY number")],
     }
@@ -98,8 +102,8 @@ def issue(db, polls, body, now):
     if not image or not row:
         raise ValueError("Choose a known stand and stored image.")
     image_bytes = db.execute("SELECT image FROM firmware_files WHERE sha256 = ?", (image["sha256"],)).fetchone()[0]
-    if firmware.RECOVERY_MARKER not in image_bytes[:-4096]:
-        raise stands.Refused("Firmware lacks recovery protocol 3; use a recovery-capable image.")
+    if not firmware.image_has_marker(image_bytes, firmware.RECOVERY_MARKER):
+        raise stands.Refused("Firmware lacks recovery protocol 4; use a recovery-capable image.")
     attempt = latest(db)
     if attempt and attempt["file"]:
         raise stands.Refused("Withdraw the current download first.")
@@ -228,6 +232,8 @@ def trial_report(db, attempt, body, now):
                                          "previous_boot": attempt["boot"], "revision": attempt["revision"],
                                          "boot_id": boot, "state": "confirmed"}}
     if (body.get("trial_state") != "proof" or boot == attempt["boot"] or not boot
+            or type(body.get("updater")) is not int or body.get("updater") != 4
+            or type(body.get("restore_rescue")) is not int or body.get("restore_rescue") != 1
             or body.get("firmware_sha256") != attempt["sha256"] or body.get("firmware") != attempt["version"]
             or not is_count(body.get("playing")) or body.get("playing") != attempt["revision"]
             or body.get("display") != "show"):

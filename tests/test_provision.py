@@ -164,7 +164,7 @@ class Upgrade(ProvisionTest):
         self.public.write_bytes(self.key.public_key().public_bytes(
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
         self.app = self.build / "phosphor_phreak.bin"
-        self.app.write_bytes(application())
+        self.app.write_bytes(application(usb4=True))
         self.signed = self.build / "signed.bin"
         self.signed.write_bytes(sign(self.app.read_bytes(), self.key))
         self.config = self.build / "config/sdkconfig.json"
@@ -230,6 +230,15 @@ class Upgrade(ProvisionTest):
         code, _ = self.run_script()
         self.assertNotEqual(code, 0)
         self.assertEqual(self.manager.requests, [])
+        self.assertEqual(self.esptool.runs, [])
+
+    def test_usb_installer_refuses_a_recovery3_image_that_cannot_consume_ppr4(self):
+        from test_manager_firmware import application, sign
+        for image in (application(recovery_version=3), application(usb4=False)):
+            self.app.write_bytes(image)
+            self.signed.write_bytes(sign(image, self.key))
+            with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                self.upgrade()
         self.assertEqual(self.esptool.runs, [])
 
 

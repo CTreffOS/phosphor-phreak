@@ -34,7 +34,7 @@ bool stand_verify_download(const uint8_t *image, size_t size, const char *expect
   uint8_t digest[32];
   if (!expected || strlen(expected) != 64 || !sha256 ||
       !stand_verify_firmware(image, size, verify)) return false;
-  static const char recovery[] = "PP-RECOVERY-PROTOCOL-3";
+  static const char recovery[] = "PP-RECOVERY-PROTOCOL-4";
   bool capable = false;
   for (size_t i = 0; i + sizeof(recovery) - 1 <= size - 4096; i++)
     if (!memcmp(image + i, recovery, sizeof(recovery) - 1)) { capable = true; break; }
@@ -247,9 +247,13 @@ bool stand_trial_restart_authorized(bool switched, bool target_selected, int64_t
 }
 
 int stand_trial_restore_step(StandTrialRecord *record, const char *boot, bool running_previous_verified,
+                             bool running_target_verified, bool previous_slot_verified,
                              bool selected_running, bool marked_this_boot,
                              bool (*save)(void *, const StandTrialRecord *), void *context) {
-  if (!record || !boot || !*boot || !running_previous_verified || !save) return TRIAL_RESTORE_WAIT;
+  if (!record || !boot || !*boot || !save) return TRIAL_RESTORE_WAIT;
+  if (record->phase == TRIAL_RESTORING && running_target_verified && previous_slot_verified)
+    return TRIAL_RESTORE_RESCUE_PREVIOUS;
+  if (!running_previous_verified) return TRIAL_RESTORE_WAIT;
   if (record->phase == TRIAL_PREPARED) {
     if (strcmp(boot, record->trial.previous_boot)) return TRIAL_RESTORE_WAIT;
     StandTrialRecord candidate = *record;

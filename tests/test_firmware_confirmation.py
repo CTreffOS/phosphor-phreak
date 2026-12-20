@@ -42,7 +42,7 @@ class Confirmation(OperatorTest):
         self.report()
 
     def report(self, **fields):
-        values = dict(playing=self.revision, stored_revision=self.revision, updater=4,
+        values = dict(playing=self.revision, stored_revision=self.revision, updater=4, restore_rescue=1,
                       firmware_sha256="1" * 64, fallback=True, display="show",
                       identify_seen=0, test_seen=0, test_remaining=0)
         return self.target.poll(**(values | fields))
@@ -75,13 +75,45 @@ class Confirmation(OperatorTest):
                                             json={"mac": self.target.mac, "sha256": self.image_id})
                 self.assertEqual(response.status_code, 409)
                 self.assertIn("USB", response.json()["error"])
+        for missing in (None, 0, True):
+            self.report(updater=4, restore_rescue=missing)
+            response = self.client.post("/api/firmware/download", headers=OPERATOR,
+                                        json={"mac": self.target.mac, "sha256": self.image_id})
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("USB", response.json()["error"])
+
+    def test_target_must_report_the_restoration_capability_before_confirmation(self):
+        attempt, _ = self.start_trial()
+        self.target.boot_id, self.target.counter = "target-boot", 0
+        outcome = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
+                   "trial_sha256": self.image_id, "trial_revision": self.revision,
+                   "trial_state": "proof", "firmware_sha256": self.image_id,
+                   "firmware": "0.4.0"}
+        for bad in ({"updater": 3}, {"restore_rescue": 0}, {"restore_rescue": None}):
+            self.assertNotIn("firmware_confirm", self.report(**(outcome | bad)).json())
+        self.assertIn("firmware_confirm", self.report(**outcome).json())
 
     def test_existing_legacy_image_cannot_be_used_for_a_downgrade(self):
-        legacy = sign(application(recovery=False), self.key)
-        digest = hashlib.sha256(legacy).hexdigest()
+        for binary in (application(recovery=False), application(recovery_version=3)):
+            legacy = sign(binary, self.key)
+            digest = hashlib.sha256(legacy).hexdigest()
+            with sqlite3.connect(self.database) as db:
+                db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", (digest, "legacy", len(legacy)))
+                db.execute("INSERT INTO firmware_files VALUES (?, ?)", (digest, legacy))
+            self.report()
+            response = self.client.post("/api/firmware/download", headers=OPERATOR,
+                                        json={"mac": self.target.mac, "sha256": digest})
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("recovery", response.json()["error"].lower())
+
+    def test_existing_image_with_marker_outside_its_segments_is_not_recovery_capable(self):
+        legacy = application(recovery=False)
+        marker = b"PP-RECOVERY-PROTOCOL-4"
+        image = sign(legacy[:-len(marker)] + marker, self.key)
+        digest = hashlib.sha256(image).hexdigest()
         with sqlite3.connect(self.database) as db:
-            db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", (digest, "legacy", len(legacy)))
-            db.execute("INSERT INTO firmware_files VALUES (?, ?)", (digest, legacy))
+            db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", (digest, "legacy", len(image)))
+            db.execute("INSERT INTO firmware_files VALUES (?, ?)", (digest, image))
         self.report()
         response = self.client.post("/api/firmware/download", headers=OPERATOR,
                                     json={"mac": self.target.mac, "sha256": digest})
@@ -323,7 +355,7 @@ class Confirmation(OperatorTest):
         self.put_draft([place(1, stand=1), place(2, stand=2)])
         release = self.approve().json()
         self.now, self.revision = release["start_time"] + SECOND, release["revision"]
-        peer.poll(playing=self.revision, stored_revision=self.revision, updater=4,
+        peer.poll(playing=self.revision, stored_revision=self.revision, updater=4, restore_rescue=1,
                   firmware_sha256=self.image_id, fallback=True, display="show",
                   identify_seen=0, test_seen=0, test_remaining=0)
         self.report()
