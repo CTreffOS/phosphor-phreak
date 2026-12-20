@@ -6,6 +6,8 @@ stages:
 # rootless). Merge requests only build; the default branch and tags push.
 manager-image:
   stage: build
+  # The ESP-IDF image unpacks and snapshots far faster on an SSD runner.
+  tags: [ssd]
   image:
     name: martizih/kaniko:v1.28.6-debug
     entrypoint: [""]

@@ -562,7 +562,7 @@ function drawStrip() {
   const drawn = plan.fit(ui.strip);
   if (!drawn) return;
   const { ctx, width, height } = drawn;
-  ctx.fillStyle = color("--paper");
+  ctx.fillStyle = color("--workspace");
   ctx.fillRect(0, 0, width, height);
   const all = preset?.cues ?? cues();
   const show = preset ? preset.show : draftShow;
@@ -636,4 +636,5 @@ ui.strip.addEventListener("keydown", (event) => {
 new ResizeObserver(() => running && draw()).observe(ui.plan);
 ui.plan.closest("details").addEventListener("toggle", () => running && draw());
 new ResizeObserver(() => running && drawStrip()).observe(ui.strip);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => running && drawStrip());
 document.fonts?.ready.then(() => running && draw());
