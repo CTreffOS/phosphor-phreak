@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -120,7 +121,7 @@ function App() {
           const name = label.toLowerCase();
           return (
             <TabsContent key={name} value={name} keepMounted>
-              <section id={name} className={name === "release" ? "max-w-[960px]" : undefined}>
+              <section id={name} className={cn(name === "release" && "max-w-[960px]")}>
                 <h2 className="section">{label}</h2>
                 {name === "room" && tab === "room" && room}
                 {name === "stands" && (

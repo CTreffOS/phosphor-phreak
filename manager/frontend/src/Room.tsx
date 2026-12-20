@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import * as draft from "./draft";
@@ -83,7 +84,7 @@ export function Room({ stands, selected, select, compact }: Props) {
   return (
     <div
       id="room-editor"
-      className={`grid items-start gap-4 ${compact ? "" : "min-[761px]:grid-cols-[1fr_300px]"}`}
+      className={cn("grid items-start gap-4", !compact && "min-[761px]:grid-cols-[1fr_300px]")}
     >
       <canvas
         id="room-plan"

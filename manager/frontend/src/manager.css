@@ -128,7 +128,6 @@ html {scroll-padding-top:110px}
 .stand .number .noun { font: 12px/1 Hack, monospace; color: var(--readout); }
 .stand .where { font-weight: bold; overflow-wrap: anywhere; }
 .stand .plays { color: var(--readout); }
-.stand .identify { grid-row: span 2; }
 .stand .facts {
   grid-column: 1 / -1;
   margin: 4px 0 0;

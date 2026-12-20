@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { get, notify, message, clearNotice, usePoll } from "./api";
@@ -182,7 +183,7 @@ export function Timeline({ active }: { active: boolean }) {
     };
   }, [active, draft, places, cues, index, show, position, playing, preset, additions, audition, live, feed]);
   return (
-    <div className={`grid items-start gap-4 ${editable ? "min-[761px]:grid-cols-[1fr_300px]" : ""}`}>
+    <div className={cn("grid items-start gap-4", editable && "min-[761px]:grid-cols-[1fr_300px]")}>
       <div className="grid gap-2">
         <div className="toolbar">
           <div className="switch" role="group" aria-label="Preview">

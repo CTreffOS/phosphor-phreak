@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Fragment, useState, useRef, useEffect } from "react";
 import { get, post, usePoll, notify, message, clearNotice } from "./api";
@@ -127,7 +128,7 @@ function Restore({
       </ul>
       <ol className="review-list" id="restore-places">
         {places.map((p, i) => (
-          <li key={p.number} className={p.active && !p.stand ? "unassigned" : ""}>
+          <li key={p.number} className={cn(p.active && !p.stand && "unassigned")}>
             <span className="where">{placeLabel(p)}</span>
             {p.active ? (
               <select
@@ -193,7 +194,7 @@ function History({
   return (
     <li className="release">
       <div className="where">
-        Release {r.revision} {tag && <span className={r.replaced ? "badge" : "badge ok"}>{tag}</span>}
+        Release {r.revision} {tag && <span className={cn("badge", !r.replaced && "ok")}>{tag}</span>}
       </div>
       <dl className="facts">
         <dt>Approved</dt>

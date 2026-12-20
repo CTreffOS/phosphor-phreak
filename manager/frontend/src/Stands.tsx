@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Fragment, useState, useRef, useEffect, type ReactNode } from "react";
 import { post, notify, message } from "./api";
@@ -107,7 +108,7 @@ function Card({ stand: s, now, refresh }: Refresh & { stand: Stand; now: number 
     "Hotspot password": s.hotspot.password,
   };
   return (
-    <li className={s.problem ? "stand problem" : "stand"}>
+    <li className={cn("stand", s.problem && "problem")}>
       <span className="number">
         <span className="noun">Stand</span>
         {s.number ?? "–"}
@@ -122,7 +123,7 @@ function Card({ stand: s, now, refresh }: Refresh & { stand: Stand; now: number 
       </div>
       <Button
         variant="default"
-        className="identify"
+        className="row-span-2"
         disabled={busy}
         aria-label={`Identify ${standName(s)}`}
         onClick={identify}
