@@ -3,7 +3,9 @@
 !manager/
 !editor/show.py
 !editor/plan.py
+!editor/presets.py
 !editor/stand_name.py
+!editor/phosphor-phreak.svg
 !editor/fonts/
 !editor/build-engine.sh
 !firmware/engine.rs

@@ -15,6 +15,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 import show
+from presets import PRESETS
 from show import MAC
 
 from . import device_test, download, firmware, rollout, shows, stands
@@ -23,6 +24,7 @@ from .checks import is_count, is_int
 STATIC = Path(__file__).parent / "static"
 # The editor's bundled fonts, next to the show module it shares.
 FONTS = Path(show.__file__).parent / "fonts"
+ICON = FONTS.parent / "phosphor-phreak.svg"
 
 
 def now_us():
@@ -270,6 +272,9 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
         db.execute("UPDATE device_test SET ending = 1 WHERE id = ?", (body["id"],))
         return await get_test(request)
 
+    async def get_presets(request):
+        return JSONResponse(PRESETS)
+
     async def get_draft(request):
         return JSONResponse(shows.read_draft(db))
 
@@ -508,9 +513,13 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
     async def page(request):
         return FileResponse(STATIC / "index.html")
 
+    async def favicon(request):
+        return FileResponse(ICON, media_type="image/svg+xml")
+
     app = Starlette(
         routes=[
             Route("/", page, methods=["GET"]),
+            Route("/favicon.svg", favicon, methods=["GET"]),
             Mount("/static", StaticFiles(directory=STATIC), name="static"),
             Mount("/fonts", StaticFiles(directory=FONTS), name="fonts"),
             Route("/stand/v1/poll", poll, methods=["POST"]),
@@ -521,6 +530,7 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             Route("/api/draft", get_draft, methods=["GET"]),
             Route("/api/draft", put_draft, methods=["PUT"]),
             Route("/api/draft/reset", post_reset, methods=["POST"]),
+            Route("/api/presets", get_presets, methods=["GET"]),
             Route("/api/preview", post_preview, methods=["POST"]),
             Route("/api/release/review", get_review, methods=["GET"]),
             Route("/api/release/restore/review", post_restore_review, methods=["POST"]),

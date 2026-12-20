@@ -20,8 +20,8 @@ WORKDIR /app
 COPY manager/requirements.txt manager/
 RUN pip install --no-cache-dir -r manager/requirements.txt
 
-# The Manager reuses the editor's show encoding, stand names and fonts; nothing else.
-COPY editor/show.py editor/plan.py editor/stand_name.py editor/
+# Shared show data, stand names, branding and fonts.
+COPY editor/show.py editor/plan.py editor/presets.py editor/stand_name.py editor/phosphor-phreak.svg editor/
 COPY editor/fonts editor/fonts
 COPY manager/*.py manager/
 COPY manager/static manager/static

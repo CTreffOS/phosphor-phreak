@@ -2,6 +2,7 @@
 import { clearNotice, get, notify, post } from "./api.js";
 import { placeLabel } from "./labels.js";
 import { refreshImages, refreshDownload } from "./firmware.js";
+import { setStands } from "./room.js";
 
 const REFRESH_MS = 2000;
 // How long an Identify button says "Sent": about one poll and a margin.
@@ -66,6 +67,7 @@ async function refresh() {
   try {
     const answer = await get("/api/stands");
     if (mine !== loop) return;
+    setStands(answer.stands);
     const busy = "[data-dragging], [data-saving]";
     if (!slider.matches(busy)) {
       slider.value = answer.brightness;

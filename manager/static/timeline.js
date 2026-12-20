@@ -25,8 +25,15 @@ const ui = {
   play: $("play"),
   status: $("preview-status"),
   plan: $("preview-plan"),
+  presets: $("presets"),
+  presetSelect: $("preset-select"),
+  presetAppend: $("preset-append"),
+  presetReplace: $("preset-replace"),
+  presetEnd: $("preset-end"),
+  presetLimit: $("preset-limit"),
   scrub: $("scrub"),
   strip: $("cue-strip"),
+  editor: $("cue-editor"),
   add: $("cue-add"),
   remove: $("cue-remove"),
   earlier: $("cue-earlier"),
@@ -51,6 +58,8 @@ let startedAt = 0;
 let draftShow = null; // engine.Show of the draft the page holds
 let previewAsked = 0; // raised per request, so an older answer is dropped
 let previewTimer = null;
+let presets = null;
+let preset = null; // temporary preview, separate from the draft and its playback position
 
 // Live: { offset (Manager µs minus page µs), playing, next }, each release with its show.
 let live = null;
@@ -60,6 +69,7 @@ let frame = null;
 
 export async function start() {
   running = true;
+  if (!presets) loadPresets();
   // Room edits may still be waiting for autosave, in which case load keeps them.
   if (draft.current()) testPlaces(draft.current());
   await Promise.all([
@@ -75,14 +85,17 @@ export async function start() {
 
 export function stop() {
   running = false;
+  endPreset();
   cancelAnimationFrame(frame);
   clearTimeout(previewTimer);
+  previewAsked += 1;
   clearTimeout(liveTimer);
   liveAsked += 1;
 }
 
 draft.onLoad(() => {
   if (!running) return;
+  endPreset();
   fillFields();
   refreshPreview();
 });
@@ -118,7 +131,8 @@ function colorControl(fieldset, key) {
     const percent = Math.round((parseInt(rgbw.slice(6), 16) * 100) / 255);
     white.value = String(percent);
     whiteValue.textContent = `${percent} %`;
-    hex.textContent = `RGBW ${rgbw}`;
+    hex.value = rgbw;
+    hex.removeAttribute("aria-invalid");
   }
 
   // The picker sets red, green and blue; the white LED's byte stays as it is.
@@ -135,6 +149,19 @@ function colorControl(fieldset, key) {
       show(cue[key]);
     }),
   );
+  hex.addEventListener("input", () => {
+    const value = hex.value.toLowerCase();
+    const valid = /^[0-9a-f]{8}$/.test(value);
+    hex.setAttribute("aria-invalid", String(!valid));
+    if (valid) edit((cue) => {
+      cue[key] = value;
+      show(value);
+    });
+  });
+  hex.addEventListener("blur", () => {
+    const cue = cues()[selected];
+    if (cue && hex.getAttribute("aria-invalid") === "true") show(cue[key]);
+  });
 
   return {
     show,
@@ -142,6 +169,7 @@ function colorControl(fieldset, key) {
       legend.textContent = name;
       picker.setAttribute("aria-label", `${name}: RGB`);
       white.setAttribute("aria-label", `${name}: white LED`);
+      hex.setAttribute("aria-label", `${name}: RGBW hex`);
     },
     fieldset,
   };
@@ -254,6 +282,69 @@ for (const [button, step] of [[ui.earlier, -1], [ui.later, 1]]) {
   });
 }
 
+// ---- Presets are previewed without changing the draft. ----
+
+async function loadPresets() {
+  try {
+    presets = await get("/api/presets");
+    ui.presetSelect.replaceChildren(
+      new Option("Choose a preset", ""),
+      ...Object.keys(presets).map((name) => new Option(name, name)),
+    );
+    clearNotice("presets");
+    if (running) draw();
+  } catch (error) {
+    if (running) notify(`Can't load timeline presets: ${error.message}`, "presets");
+  }
+}
+
+function endPreset() {
+  if (!preset) return;
+  preset = null;
+  ui.presetSelect.value = "";
+  clearNotice("preset");
+  animate();
+}
+
+ui.presetSelect.addEventListener("change", async () => {
+  const name = ui.presetSelect.value;
+  if (!name) return endPreset();
+  const audition = { name, cues: presets[name], show: null, startedAt: 0 };
+  preset = audition;
+  ui.plan.closest("details").open = true;
+  clearNotice("preset");
+  animate();
+  try {
+    const show = await fetchShow(draft.current().places, audition.cues);
+    if (preset !== audition) return;
+    audition.show = show;
+    audition.startedAt = performance.now();
+    animate();
+  } catch (error) {
+    if (preset !== audition) return;
+    endPreset();
+    notify(`Can't preview ${name}: ${error.message}`, "preset");
+  }
+});
+
+function applyPreset(replace) {
+  if (!preset || !draft.current()) return;
+  const count = cues().length;
+  if (!replace && count + preset.cues.length > MAX_CUES) return;
+  if (replace && !confirm(`Replace the draft timeline with ${preset.name}?`)) return;
+  const additions = preset.cues.map((cue) => ({ ...cue }));
+  endPreset();
+  rearrange((list) => {
+    if (replace) list.length = 0;
+    list.push(...additions);
+  }, replace ? 0 : count);
+  if (replace) seek(0);
+}
+
+ui.presetAppend.addEventListener("click", () => applyPreset(false));
+ui.presetReplace.addEventListener("click", () => applyPreset(true));
+ui.presetEnd.addEventListener("click", endPreset);
+
 // ---- The draft preview. ----
 
 function schedulePreview() {
@@ -262,28 +353,34 @@ function schedulePreview() {
 }
 
 // Ask the Manager for PP01 of the draft as the page holds it, saved or not.
+async function fetchShow(places, cues) {
+  const response = await fetch("/api/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Manager": "1" },
+    body: JSON.stringify({ places, cues }),
+  });
+  if (!response.ok) {
+    const answer = await response.json().catch(() => ({}));
+    throw new Error(answer.error || `error ${response.status}`);
+  }
+  const pp01 = new Uint8Array(await response.arrayBuffer());
+  await engine.load();
+  return new engine.Show(pp01);
+}
+
 async function refreshPreview() {
   clearTimeout(previewTimer);
   const current = draft.current();
   if (!running || !current) return;
   const asked = ++previewAsked;
   try {
-    const response = await fetch("/api/preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Manager": "1" },
-      body: JSON.stringify({ places: current.places, cues: current.cues }),
-    });
-    if (!response.ok) {
-      const answer = await response.json().catch(() => ({}));
-      throw new Error(answer.error || `error ${response.status}`);
-    }
-    const pp01 = new Uint8Array(await response.arrayBuffer());
-    await engine.load();
+    const show = await fetchShow(current.places, current.cues);
     if (asked !== previewAsked) return;
-    draftShow = new engine.Show(pp01);
+    draftShow = show;
     clearNotice("preview");
   } catch (error) {
-    if (asked === previewAsked) notify(`No preview: ${error.message}`, "preview");
+    if (asked !== previewAsked) return;
+    notify(`No preview: ${error.message}`, "preview");
   }
   draw();
 }
@@ -301,7 +398,7 @@ function seek(ms) {
 }
 
 ui.play.addEventListener("click", () => {
-  if (view !== "draft") return;
+  if (view !== "draft" || preset) return;
   if (playing) {
     position = draftMs();
     playing = false;
@@ -354,6 +451,7 @@ function liveRelease(now) {
 
 function setView(next) {
   view = next;
+  if (view === "live") endPreset();
   ui.draft.setAttribute("aria-pressed", String(view === "draft"));
   ui.live.setAttribute("aria-pressed", String(view === "live"));
   if (view === "live") {
@@ -374,10 +472,11 @@ function animate() {
   cancelAnimationFrame(frame);
   if (!running) return;
   draw();
-  if (view === "live" || playing) frame = requestAnimationFrame(animate);
+  if (view === "live" || playing || preset?.show) frame = requestAnimationFrame(animate);
 }
 
 const clock = (ms) => (ms / 1000).toFixed(1);
+const presetMs = () => preset?.show ? (performance.now() - preset.startedAt) % preset.show.length : 0;
 
 function countdown(us) {
   const seconds = Math.ceil(us / 1_000_000);
@@ -387,7 +486,10 @@ function countdown(us) {
 function draw() {
   let scene; // { show, ms, places, mac(place) }
   let status;
-  if (view === "draft") {
+  if (preset) {
+    scene = { show: preset.show, ms: presetMs(), places: draft.current().places, mac: (p) => engine.previewMac(p.number) };
+    status = preset.show ? `Preset · ${preset.name}` : `Preset · loading ${preset.name}…`;
+  } else if (view === "draft") {
     const ms = draftMs();
     scene = { show: draftShow, ms, places: draft.current()?.places ?? [], mac: (p) => engine.previewMac(p.number) };
     status = draftShow ? `Draft · ${clock(ms)} of ${clock(draftShow.length)} s` : "Draft · no preview yet";
@@ -411,10 +513,17 @@ function draw() {
       status += ` · release ${live.next.revision} starts in ${countdown(live.next.start_time - now)}`;
     }
   }
-  const editable = view === "draft" && Boolean(draftShow);
+  const editable = view === "draft" && !preset && Boolean(draftShow);
   ui.play.disabled = !editable;
   ui.scrub.disabled = !editable;
-  ui.play.textContent = playing && view === "draft" ? "Pause" : "Play";
+  ui.play.textContent = playing && editable ? "Pause" : "Play";
+  ui.editor.hidden = view === "live" || Boolean(preset);
+  ui.strip.hidden = ui.presets.hidden = view === "live";
+  ui.presetSelect.disabled = !presets || !draft.current();
+  ui.presetAppend.hidden = ui.presetReplace.hidden = ui.presetEnd.hidden = !preset;
+  const fits = !preset || cues().length + preset.cues.length <= MAX_CUES;
+  ui.presetAppend.disabled = !fits;
+  ui.presetLimit.hidden = fits;
   if (ui.status.textContent !== status) ui.status.textContent = status;
   drawPreview(scene);
   drawStrip();
@@ -435,12 +544,14 @@ function drawPreview(scene) {
 // The cues side by side, each as long as it lasts, with the colours a stand at the
 // centre of the room shows during it, and the playhead.
 function drawStrip() {
+  if (view === "live") return;
   const drawn = plan.fit(ui.strip);
   if (!drawn) return;
   const { ctx, width, height } = drawn;
   ctx.fillStyle = color("--paper");
   ctx.fillRect(0, 0, width, height);
-  const all = cues();
+  const all = preset?.cues ?? cues();
+  const show = preset ? preset.show : draftShow;
   const total = loopMs(all);
   if (!total) return;
   let x = 0;
@@ -448,7 +559,7 @@ function drawStrip() {
   all.forEach((cue, i) => {
     const cueLength = cueMs(cue);
     const span = (width * cueLength) / total;
-    ctx.fillStyle = i === selected ? color("--lilac") : color("--leaf");
+    ctx.fillStyle = !preset && i === selected ? color("--lilac") : color("--leaf");
     ctx.fillRect(x, 3, Math.max(1, span - 2), height - 12);
     ctx.save();
     ctx.beginPath();
@@ -457,11 +568,11 @@ function drawStrip() {
     ctx.fillStyle = color("--ink");
     ctx.font = "12px Hack, monospace";
     ctx.fillText(`${String(i + 1).padStart(2, "0")}  ${cue.effect}`, x + 8, height / 2);
-    if (draftShow) {
+    if (show) {
       const samples = Math.max(1, Math.min(STRIP_SAMPLES, Math.floor(span)));
       for (let step = 0; step < samples; step++) {
         const ms = startMs + (cueLength * (step + 0.5)) / samples;
-        ctx.fillStyle = engine.css(draftShow.rgbw(128, 128, ms));
+        ctx.fillStyle = engine.css(show.rgbw(128, 128, ms));
         ctx.fillRect(x + (span * step) / samples, height - 8, span / samples + 1, 5);
       }
     }
@@ -469,8 +580,8 @@ function drawStrip() {
     x += span;
     startMs += cueLength;
   });
-  if (view === "draft" && draftShow) {
-    const at = Math.round((width * draftMs()) / draftShow.length) + 0.5;
+  if (show) {
+    const at = Math.round((width * (preset ? presetMs() : draftMs())) / show.length) + 0.5;
     ctx.strokeStyle = color("--ink");
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -482,6 +593,7 @@ function drawStrip() {
 
 // Clicking a cue selects it and moves the draft preview to that moment.
 ui.strip.addEventListener("pointerdown", (event) => {
+  if (view !== "draft" || preset) return;
   const all = cues();
   const total = loopMs(all);
   if (!total) return;
@@ -499,6 +611,7 @@ ui.strip.addEventListener("pointerdown", (event) => {
 });
 
 ui.strip.addEventListener("keydown", (event) => {
+  if (view !== "draft" || preset) return;
   const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
   const next = selected + (step ?? 0);
   if (!step || next < 0 || next >= cues().length) return;
@@ -507,5 +620,6 @@ ui.strip.addEventListener("keydown", (event) => {
 });
 
 new ResizeObserver(() => running && draw()).observe(ui.plan);
+ui.plan.closest("details").addEventListener("toggle", () => running && draw());
 new ResizeObserver(() => running && drawStrip()).observe(ui.strip);
 document.fonts?.ready.then(() => running && draw());

@@ -26,7 +26,10 @@ export function current() {
 // Fetch the draft, unless there are edits not saved yet.
 export async function load() {
   if (unsaved || saving) return draft;
-  replace(await get("/api/draft"));
+  const loaded = generation;
+  const version = draft?.version;
+  const next = await get("/api/draft");
+  if (!unsaved && !saving && generation === loaded && draft?.version === version) replace(next);
   return draft;
 }
 

@@ -12,6 +12,9 @@ const NUDGE = 0.01;
 const canvas = document.getElementById("room-plan");
 const panel = {
   add: document.getElementById("place-add"),
+  size: document.getElementById("plan-size"),
+  grow: document.getElementById("plan-grow"),
+  growSubmit: document.getElementById("plan-grow-submit"),
   select: document.getElementById("place-select"),
   fields: document.getElementById("place-fields"),
   name: document.getElementById("place-name"),
@@ -26,10 +29,10 @@ let selected = 0; // index into the draft's places
 let stands = []; // from /api/stands
 let drag = null;
 
-export async function start() {
+export async function start(loadInventory = true) {
   await Promise.all([
     draft.load().catch((error) => notify(`Can't load the draft: ${error.message}`)),
-    loadStands().catch((error) => notify(`Can't load the stands: ${error.message}`)),
+    loadInventory && loadStands().catch((error) => notify(`Can't load the stands: ${error.message}`)),
   ]);
 }
 
@@ -43,8 +46,15 @@ draft.onLoad(() => {
 });
 
 async function loadStands() {
-  stands = (await get("/api/stands")).stands.filter((stand) => stand.number != null);
-  stands.sort((a, b) => a.number - b.number);
+  setStands((await get("/api/stands")).stands);
+}
+
+export function setStands(inventory) {
+  const numbered = inventory.filter((stand) => stand.number != null).sort((a, b) => a.number - b.number);
+  if (numbered.length === stands.length && numbered.every((stand, i) =>
+    stand.number === stands[i].number && stand.mac === stands[i].mac && stand.name === stands[i].name
+  )) return;
+  stands = numbered;
   fillStands();
 }
 
@@ -107,6 +117,7 @@ function draw() {
 }
 
 new ResizeObserver(draw).observe(canvas);
+document.getElementById("stands-map").addEventListener("toggle", draw);
 document.fonts?.ready.then(draw);
 
 function pointer(event) {
@@ -168,6 +179,10 @@ function fillPanel() {
   const all = places();
   panel.count.textContent = `${all.filter((p) => p.active).length} included / ${all.length} places`;
   panel.add.disabled = all.length >= MAX_PLACES;
+  panel.size.disabled = panel.growSubmit.disabled = panel.add.disabled;
+  panel.size.min = String(all.length);
+  panel.size.max = String(MAX_PLACES);
+  panel.size.value = String(all.length);
   panel.select.replaceChildren(
     ...all.map((place, i) => new Option(placeLabel(place), String(i), false, i === selected)),
   );
@@ -222,13 +237,21 @@ function defaultSpot(i) {
   return { x: (col + 0.5 + dx) / 7, y: (((row + col * 2) % 5) + 0.5 + dy) / 5 };
 }
 
-panel.add.addEventListener("click", () => {
+function grow(total) {
   const index = places().length;
-  if (!draft.current() || index >= MAX_PLACES) return;
+  if (!draft.current() || !Number.isInteger(total) || total <= index || total > MAX_PLACES) return;
   draft.change((d) => {
-    d.places.push({ number: index + 1, ...defaultSpot(index), active: true, name: "", stand: null });
+    for (let i = index; i < total; i++) {
+      d.places.push({ number: i + 1, ...defaultSpot(i), active: true, name: "", stand: null });
+    }
   });
   select(index);
+}
+
+panel.add.addEventListener("click", () => grow(places().length + 1));
+panel.grow.addEventListener("submit", (event) => {
+  event.preventDefault();
+  grow(panel.size.valueAsNumber);
 });
 
 panel.select.addEventListener("change", () => select(Number(panel.select.value)));

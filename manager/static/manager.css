@@ -78,7 +78,7 @@ nav [role="tab"][aria-selected="true"] { background: var(--paper); color: var(--
 .notice button { background: transparent; border-color: var(--ink); min-height: 32px; }
 
 main { padding: 12px 16px 32px; max-width: 960px; }
-main:has(#room:not([hidden]), #timeline:not([hidden])) { max-width: 1280px; }
+main:has(#room:not([hidden]), #timeline:not([hidden]), #stands:not([hidden])) { max-width: 1280px; }
 .summary { color: var(--rule); font-weight: bold; margin: 0 0 12px; }
 
 /* Stands: one card per stand, designed for a phone first. */
@@ -177,6 +177,19 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
 #place-fields { display: grid; gap: 12px; }
 #place-fields[hidden] { display: none; }
 #draft-reset { margin-top: 12px; }
+#plan-grow { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+#plan-size { width: 9ch; }
+.stands-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+#stands-map .room { grid-template-columns: minmax(0, 1fr); }
+#stands-map #room-plan { height: clamp(240px, 42vh, 500px); }
+.collapsible-map > summary { cursor: pointer; font-weight: bold; padding: 8px 0; }
+@media (min-width: 761px) { .collapsible-map > summary { display: none; } }
+@media (max-width: 760px) { .stands-workspace { grid-template-columns: minmax(0, 1fr); } }
 
 /* Timeline: the preview plan and cue strip beside the cue editor. */
 .stage { display: grid; gap: 8px; min-width: 0; }
@@ -209,6 +222,7 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
 .side-panel .row.wrap { flex-wrap: wrap; gap: 8px; }
 .side-panel .fields { display: grid; gap: 12px; }
 .side-panel [hidden] { display: none; }
+#cue-editor[hidden], #cue-strip[hidden], #presets[hidden] { display: none; }
 .cue-color {
   border: 1px solid var(--rule);
   border-radius: 3px;
@@ -221,7 +235,6 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
 .cue-color input[type="color"] { padding: 2px; height: 40px; }
 .cue-color input[type="range"] { padding: 0; accent-color: var(--leaf); }
 .cue-color .white-value { font-weight: normal; color: var(--rule); }
-.cue-color .hex { color: var(--rule); }
 input[aria-invalid="true"] { border: 2px solid var(--lilac); }
 
 /* Release: what plays now, the review with Approve, then the history. */

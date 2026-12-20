@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Phosphor Phreak Manager</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/static/manager.css">
 <script type="module" src="/static/app.js"></script>
 </head>
@@ -28,13 +29,17 @@
 <main>
   <section role="tabpanel" id="room" aria-labelledby="tab-room" hidden>
     <h2 class="section">Room</h2>
-    <div class="room">
+    <div class="room" id="room-editor">
       <canvas id="room-plan" tabindex="0" aria-label="Room plan. Drag a place to move it; arrow keys move the selected place."></canvas>
       <aside class="side-panel" aria-label="Place">
         <div class="row">
-          <button type="button" id="place-add">Add place</button>
+          <button type="button" id="place-add" disabled>Add place</button>
           <span class="summary" id="place-count"></span>
         </div>
+        <form id="plan-grow">
+          <label>Total places <input id="plan-size" type="number" step="1" required disabled></label>
+          <button type="submit" id="plan-grow-submit" disabled>Set plan size</button>
+        </form>
         <label>Place
           <select id="place-select"></select>
         </label>
@@ -71,11 +76,23 @@
           <button type="button" class="primary" id="play">Play</button>
           <span class="summary" id="preview-status"></span>
         </div>
-        <canvas id="preview-plan" aria-label="Preview of the show on the room plan"></canvas>
+        <div class="toolbar" id="presets">
+          <label>Timeline presets
+            <select id="preset-select" disabled><option value="">Choose a preset</option></select>
+          </label>
+          <button type="button" id="preset-append" hidden>Append</button>
+          <button type="button" id="preset-replace" hidden>Replace timeline</button>
+          <button type="button" id="preset-end" hidden>End preview</button>
+          <span class="summary" id="preset-limit" hidden>A timeline can hold 32 cues.</span>
+        </div>
+        <details class="collapsible-map" open>
+          <summary>Show preview on the room map</summary>
+          <canvas id="preview-plan" aria-label="Preview of the show on the room plan"></canvas>
+        </details>
         <input type="range" id="scrub" min="0" max="0" step="100" value="0" aria-label="Position in the loop">
         <canvas id="cue-strip" tabindex="0" aria-label="Cue sequence. Click a cue to edit it and move the preview there; arrow keys pick the previous or next cue."></canvas>
       </div>
-      <aside class="side-panel" aria-label="Cue">
+      <aside class="side-panel" id="cue-editor" aria-label="Cue">
         <div class="row wrap">
           <button type="button" id="cue-add">Add cue</button>
           <button type="button" id="cue-remove">Remove</button>
@@ -115,7 +132,7 @@
           <label>White LED <span class="white-value"></span>
             <input type="range" class="white" min="0" max="100" step="1">
           </label>
-          <span class="hex"></span>
+          <label>RGBW hex <input class="hex" type="text" maxlength="8" spellcheck="false" autocomplete="off"></label>
         </fieldset>
         <fieldset class="cue-color" id="cue-accent">
           <legend>Pulse color</legend>
@@ -123,13 +140,19 @@
           <label>White LED <span class="white-value"></span>
             <input type="range" class="white" min="0" max="100" step="1">
           </label>
-          <span class="hex"></span>
+          <label>RGBW hex <input class="hex" type="text" maxlength="8" spellcheck="false" autocomplete="off"></label>
         </fieldset>
       </aside>
     </div>
   </section>
   <section role="tabpanel" id="stands" aria-labelledby="tab-stands" hidden>
     <h2 class="section">Stands</h2>
+    <div class="stands-workspace">
+      <details class="collapsible-map" id="stands-map" open>
+        <summary>Draft room map and assignments</summary>
+        <h3 class="section">Draft room map</h3>
+      </details>
+      <div>
     <details id="firmware-library">
       <summary>Firmware images</summary>
       <p>Upload a signed ESP32-C3 application (up to 1,966,080 bytes). Uploading never starts an update.</p>
@@ -193,6 +216,8 @@
       the status pixel, stand number, Identify and setup displays stay visible.</p>
     <p class="summary" id="stands-summary">Loading…</p>
     <ol class="stand-list" id="stand-list"></ol>
+      </div>
+    </div>
   </section>
   <section role="tabpanel" id="release" aria-labelledby="tab-release" hidden>
     <h2 class="section">Release</h2>
