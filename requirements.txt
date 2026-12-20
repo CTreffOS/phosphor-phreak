@@ -1,5 +1,5 @@
 # Manager (Starlette app, httpx for its test client) and USB provisioning.
 httpx==0.29.0
 # The deploy tests read compose.yaml.
-PyYAML==6.0.3
+PyYAML==6.0.5
 -r manager/requirements.txt
