@@ -34,9 +34,6 @@ enum {
   STAND_MAX_CUES = 32,
   STAND_MAX_SHOW = 14 + 8 * STAND_MAX_PLACES + 13 * STAND_MAX_CUES,
   STAND_MAX_TEST = 14 + 8 + 13 * STAND_MAX_CUES,
-  /* The offline animation: a PP01 show of one place and 24 cues. */
-  STAND_OFFLINE_CUES = 24,
-  STAND_OFFLINE_SHOW = 14 + 8 + 13 * STAND_OFFLINE_CUES,
   /* The identity record: "PPID", version, stand number, key, CRC32. */
   STAND_IDENTITY_RECORD = 4 + 1 + 1 + 32 + 4,
   STAND_USB_WIFI_OFFSET = 64,
@@ -143,8 +140,6 @@ typedef struct {
   StandPoll poll;
   /* Polls in a row the Manager couldn't be reached for, on this network. */
   uint8_t unreachable;
-  /* The offline animation, built at stand_init. */
-  uint8_t offline[STAND_OFFLINE_SHOW];
 } Stand;
 
 /* Fields of the next poll's body that the core decides. */

@@ -1,21 +1,18 @@
 // The stands' engine (firmware/engine.rs) compiled to WebAssembly. It renders the
 // PP01 images the Manager builds; the page never encodes a show itself.
 
-import { MAX_CUES, MAX_PLACES } from "./model";
 import type { Point } from "./plan";
 
 type RGBW = [number, number, number, number];
 
 const PAGE = 65536;
-const HEADER_BYTES = 14;
-const PLACE_BYTES = 8;
-const CUE_BYTES = 13;
-const MAX_IMAGE = HEADER_BYTES + MAX_PLACES * PLACE_BYTES + MAX_CUES * CUE_BYTES;
 const OUT = 0; // the 4 RGBW bytes pp_color writes, then the image
 const IMAGE = 16;
 
 type Engine = WebAssembly.Exports & {
   memory: WebAssembly.Memory;
+  pp_max_image: () => number;
+  pp_assignment: (address: number, size: number, index: number) => number;
   pp_length: (address: number, size: number) => number;
   pp_color: (address: number, size: number, x: number, y: number, ms: number, out: number) => void;
 };
@@ -30,7 +27,7 @@ export function load() {
     const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
     const exports = instance.exports as Engine;
     // The engine allocates nothing, so pages grown here are the page's own.
-    const pages = Math.ceil((IMAGE + MAX_IMAGE) / PAGE);
+    const pages = Math.ceil((IMAGE + exports.pp_max_image()) / PAGE);
     engine = { exports, base: exports.memory.grow(pages) * PAGE, holding: null };
   })().catch((error) => {
     loading = null;
@@ -45,16 +42,19 @@ export class Show {
   length: number;
   spots = new Map<string, Point>();
   constructor(pp01: Uint8Array) {
-    if (pp01.length > MAX_IMAGE) throw new Error("The show image is too large.");
+    const { exports } = engine;
+    if (pp01.length > exports.pp_max_image()) throw new Error("The show image is too large.");
     this.pp01 = pp01;
-    this.length = engine.exports.pp_length(this.hold(), pp01.length);
+    const address = this.hold();
+    this.length = exports.pp_length(address, pp01.length);
     if (!this.length) throw new Error("The engine can't play this show.");
-    // Each place's spot in the image, by its stand's MAC (12 hex digits), read the
-    // way a stand finds itself: firmware/engine.rs's layout, written by show.image().
-    for (let i = 0; i < pp01[12]; i++) {
-      const at = HEADER_BYTES + i * PLACE_BYTES;
-      const mac = [...pp01.subarray(at, at + 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
-      this.spots.set(mac, [pp01[at + 6], pp01[at + 7]]);
+    for (let i = 0; ; i++) {
+      const at = exports.pp_assignment(address, pp01.length, i);
+      if (!at) break;
+      const mac = [...new Uint8Array(exports.memory.buffer, at, 6)]
+        .map((b) => b.toString(16).padStart(2, "0")).join("");
+      const [x, y] = new Uint8Array(exports.memory.buffer, at + 6, 2);
+      this.spots.set(mac, [x, y]);
     }
   }
 
