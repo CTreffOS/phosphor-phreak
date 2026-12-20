@@ -14,7 +14,7 @@ Spec: [Stage 2](../spec.md), stories 26–28, 33, 37. ADRs 0002 and 0003.
 - [x] Verify full hash and signature independently on the stand. Cancel unswitched work on withdrawal or show approval. Leave the boot selection untouched in this slice.
 - [x] Exercise browser selection and progress. Test signed range access, stale requests, invalid images, interrupted transfers around five minutes, cancellation, reboot and continued playback through the Manager and native harness. Build the firmware.
 
-## Verification
+## Comments
 
 - Native engine and WebAssembly preview rebuilt; Manager and native-stand tests cover signed ranges, rejected stale or unauthorized requests, image validation, playback and peer continuity, timeout boundaries, withdrawal, approval and reboot. The browser check uses a synthetic local fixture, including a phone-sized viewport.
 - At `1f84d09`, `tests/browser_firmware_download.py` passed again, exercising download selection, progress and cancellation, firmware trial, visual approval, sequencing and interrupted rollout recovery across tickets 07–10.

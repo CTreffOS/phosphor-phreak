@@ -12,6 +12,8 @@ Spec: [Stage 2](../spec.md), stories 21–22, 41. ADRs 0002 and 0003.
 - [x] Demonstrate on the stand side that the trusted signed application passes verification and a changed or untrusted image fails. Never advertise installation support before the full update path is available.
 - [x] Document upgrade and recovery steps for hardware testing. Verify the ESP-IDF build and use existing fake flashing and Manager tests to check build selection, preservation of persistent data and absence of private credentials in output. Actual flash and boot require ticket 11 evidence.
 
+## Comments
+
 Verification after merging `9b47924`: rebuilt the native engine, 315 tests
 passed. ESP-IDF 5.5.6 built the default and signed ESP32-C3 profiles with
 hardware Secure Boot and flash encryption off. espsecure 5.6.0 signed and

@@ -14,6 +14,8 @@ Spec: [Stage 2](../spec.md), stories 16, 18–20. ADRs 0001 and 0002.
 - [x] Explain that 0% leaves offline animation, status, number, Identify and setup displays unchanged.
 - [x] Exercise the slider in the browser. Drive multiple native stands against the Manager, including old poll bodies, missed polls, restarts, a white-only cue and zero output. Verify changes never create a release or restart playback.
 
+## Comments
+
 Verification on `s2-01`: rebuilt the native engine; all 288 tests passed.
 `FleetBrightness` covers signed polls from two native stands, legacy reports,
 missed polls, Manager restart, simulated offline boot, RGBW, white-only and

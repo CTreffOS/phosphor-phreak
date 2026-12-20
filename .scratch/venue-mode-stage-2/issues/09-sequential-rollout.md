@@ -14,8 +14,12 @@ Spec: [Stage 2](../spec.md), stories 25–27, 31–34, 37–39.
 - [x] Normal show approval pauses firmware work without delaying the release. Cancel unswitched downloads; allow an authorized reboot to prove the same release or roll back. Recheck before resuming.
 - [x] Exercise browser controls and signed polls from several stands. Verify no overlapping updates, no automatic arrivals, no reused approval between rollouts and correct behavior during show changes at download and reboot.
 
-## Verification
+## Comments
 
 - Rebuilt the native preview engine and ran the Python suite with `/workspace/.venv/bin/python` (383 tests passed). Signed Manager poll tests cover three stands, confirmation gating, frozen selection, visual approval across restart, image protection and retained history, pause/stop, failure, missing confirmation, target rechecks, and show approval during transfer and reboot.
 - A synthetic 390 × 844 browser fixture exercised individual selection, Select all eligible, progress, visual rejection and separate approval, sequential offers, pause and stop. No deployment, hardware flash or real credentials were used. Firmware sources were unchanged.
 - Recovery of failed or unknown attempts, including retry, skip and recorded isolation, remains ticket 10; this slice keeps those cases paused and will not resume past them.
+- Stage 2 review follow-up: the phone-sized Chromium regression checks that
+  Stands exposes a pending visual decision and a running rollout on reload
+  with Firmware images still closed. Pause messages identify the affected
+  stand by number.

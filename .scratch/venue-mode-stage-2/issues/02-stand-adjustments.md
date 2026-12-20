@@ -12,6 +12,8 @@ Spec: [Stage 2](../spec.md), stories 17–20.
 - [x] Recompute on either change, confirm the effective level through polls and preserve it on offline reboot. Reassignment never transfers a correction to replacement hardware.
 - [x] Check phone-sized controls and test two stands through the Manager: independent levels, changing the fleet slider, zero, persistence, reassignment, a new release and delayed confirmation. Preserve the dedicated white channel and fixed indicator levels.
 
+## Comments
+
 Verification on `s2-02`: `FleetBrightness` passed with two native stands,
 signed polls, swapped places, Manager restart and simulated offline boot.
 The existing integer level uses nearest-percent rounding (halves up).
@@ -24,3 +26,7 @@ was flashed or tested.
 
 After merging `c36a735`, rebuilt native and WebAssembly engines, reran the
 phone check and passed all 311 Python tests and the `stands.js` syntax check.
+
+Stage 2 review follow-up: new databases declare the adjustment default and
+range in the stand schema. The same migration still adds the column to
+existing databases that lack it.
