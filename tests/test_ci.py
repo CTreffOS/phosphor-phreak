@@ -3,7 +3,9 @@
 import os
 import subprocess
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import yaml
@@ -75,6 +77,75 @@ class CI(unittest.TestCase):
                         "df -h /",
                     ],
                 )
+
+    def test_watchtower_only_runs_after_upstream_main_image_publication(self):
+        job = self.ci["jobs"]["watchtower-update"]
+        self.assertEqual(job["needs"], "manager-image")
+        self.assertEqual(
+            " ".join(job["if"].split()),
+            "github.repository == 'CTreffOS/phosphor-phreak' && "
+            "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        )
+        self.assertEqual(job["permissions"], {})
+        self.assertEqual(len(job["steps"]), 1)
+        self.assertEqual(
+            job["steps"][0]["env"],
+            {"WATCHTOWER_TOKEN": "${{ secrets.WATCHTOWER_TOKEN }}"},
+        )
+
+    def test_watchtower_request_authenticates_and_reports_failures(self):
+        requests = []
+
+        class Watchtower(BaseHTTPRequestHandler):
+            status = 200
+
+            def do_POST(self):
+                requests.append((self.path, self.headers.get("Authorization")))
+                self.send_response(self.status)
+                self.end_headers()
+                self.wfile.write(b"watchtower response")
+
+            def log_message(self, *_):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Watchtower)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        script = self.ci["jobs"]["watchtower-update"]["steps"][0]["run"]
+        host = "https://watchtower-wasp.sxda.io"
+        self.assertIn(host, script)
+        script = script.replace(host, f"http://127.0.0.1:{server.server_port}")
+        for token, status, success in [
+            ("test-token", 200, True),
+            ("test-token", 503, False),
+            ("", 200, False),
+        ]:
+            with self.subTest(token_set=bool(token), status=status):
+                requests.clear()
+                Watchtower.status = status
+                result = subprocess.run(
+                    ["bash", "-e", "-c", script], capture_output=True, text=True,
+                    env=os.environ | {
+                        "WATCHTOWER_TOKEN": token,
+                        "NO_PROXY": "127.0.0.1",
+                        "no_proxy": "127.0.0.1",
+                    },
+                    timeout=5,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertEqual(
+                    requests,
+                    [("/v1/update?image=ghcr.io/ctreffos/phosphor-phreak",
+                      f"Bearer {token}")] if token else [],
+                )
+                if token:
+                    self.assertIn("watchtower response", result.stdout)
+                    self.assertNotIn(token, result.stdout + result.stderr)
 
     def test_actions_are_pinned_and_jobs_use_ephemeral_hosted_runners(self):
         for flow in (self.ci, self.firmware):

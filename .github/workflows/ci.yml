@@ -115,3 +115,21 @@ jobs:
           build-args: FIRMWARE_VERSION=${{ steps.image.outputs.version }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           github-token: ''
+
+  watchtower-update:
+    if: >-
+      github.repository == 'CTreffOS/phosphor-phreak' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: manager-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Trigger Manager update on wasp
+        env:
+          WATCHTOWER_TOKEN: ${{ secrets.WATCHTOWER_TOKEN }}
+        run: |
+          : "${WATCHTOWER_TOKEN:?Set the WATCHTOWER_TOKEN Actions secret.}"
+          curl --fail-with-body -sS --connect-timeout 10 --max-time 60 -X POST \
+            -H "Authorization: Bearer $WATCHTOWER_TOKEN" \
+            "https://watchtower-wasp.sxda.io/v1/update?image=ghcr.io/ctreffos/phosphor-phreak"
