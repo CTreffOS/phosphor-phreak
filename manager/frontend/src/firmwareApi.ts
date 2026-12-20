@@ -82,8 +82,6 @@ export const targetLabel = (target: QueueItem) =>
     ? stateLabel("skipped")
     : queueAttemptLabel(target.attempt_state || target.state);
 
-// Add a signed image file to the library, where the Manager validates it.
-// Resolves to { sha256, version, size }; also used by the USB setup panel.
 export async function uploadImage(file: File) {
   if (file.size > 1966080) throw new Error("Signed image exceeds the 1,966,080-byte slot.");
   const image = await new Promise<string>((resolve, reject) => {

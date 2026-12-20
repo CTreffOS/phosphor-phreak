@@ -128,8 +128,6 @@ export function Timeline({ active }: { active: boolean }) {
     choose("");
     requestAnimationFrame(() => cueSelect.current?.focus());
   }
-  // Keep the frame clock off React's render path. Redraw paused frames
-  // on resize, font load, and changes of the effective color scheme.
   useLayoutEffect(() => {
     if (!active) return;
     let frame = 0;

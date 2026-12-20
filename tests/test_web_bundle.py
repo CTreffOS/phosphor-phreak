@@ -101,7 +101,6 @@ KEY = bytes(range(32))
 
 
 def browser_identity_record(number, key, wifi=None):
-    """identityRecord from the Manager's usb-stand.ts, run under Node."""
     script = (
         f"import {{ identityRecord, testNetwork }} from {json.dumps((ROOT / 'manager/frontend/src/usb-stand.ts').as_uri())};"
         "const [number, key, ssid, password] = JSON.parse(process.argv[1]);"
@@ -134,7 +133,6 @@ class IdentityRecord(unittest.TestCase):
 
 
 def browser_stand_choice(number_text, replace):
-    """standChoice from usb-stand.ts: the provisioning body, or the error shown."""
     reply = usb_stand("standChoice", number_text, replace)
     return reply["value"] if "value" in reply else reply
 
@@ -167,7 +165,6 @@ def as_json(value):
 
 
 def usb_stand(call, *args):
-    """Call an export of usb-stand.ts under Node. Bytes travel as hex both ways."""
     script = (
         f"import * as usb from {json.dumps((ROOT / 'manager/frontend/src/usb-stand.ts').as_uri())};"
         "const hex = (b) => Buffer.from(b).toString('hex');"

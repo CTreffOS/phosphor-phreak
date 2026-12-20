@@ -2,8 +2,10 @@ import * as plan from "./plan";
 import { color, RING } from "./plan";
 import * as engine from "./engine";
 import { cueMs, loopMs, type Cue, type Place } from "./model";
+
 const STRIP_SAMPLES = 64;
-// Ask the Manager for PP01 of the draft as the page holds it, saved or not.
+const ROOM_CENTER = [128, 128] as const;
+
 export async function fetchShow(places: Place[], cues: Cue[]) {
   const response = await fetch("/api/preview", {
     method: "POST",
@@ -19,7 +21,6 @@ export async function fetchShow(places: Place[], cues: Cue[]) {
   return new engine.Show(pp01);
 }
 
-// The plan with each place lit as its stand would be; places not in the show stay dark.
 export function drawPreview(
   canvas: HTMLCanvasElement,
   reference: string,
@@ -42,8 +43,6 @@ export function drawPreview(
   }
 }
 
-// The cues side by side, each as long as it lasts, with the colours a stand at the
-// centre of the room shows during it, and the playhead.
 export function drawStrip(
   canvas: HTMLCanvasElement,
   all: Cue[],
@@ -77,7 +76,7 @@ export function drawStrip(
       const samples = Math.max(1, Math.min(STRIP_SAMPLES, Math.floor(span)));
       for (let step = 0; step < samples; step++) {
         const ms = startMs + (cueLength * (step + 0.5)) / samples;
-        ctx.fillStyle = engine.css(show.rgbw(128, 128, ms));
+        ctx.fillStyle = engine.css(show.rgbw(...ROOM_CENTER, ms));
         ctx.fillRect(x + (span * step) / samples, height - 8, span / samples + 1, 5);
       }
     }

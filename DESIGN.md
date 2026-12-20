@@ -50,46 +50,51 @@ components:
 
 ## Overview
 
-The Manager follows the [40C3 visual identity](https://events.ccc.de/congress/2026/infos/styleguide/).
-Use the [style guide](https://events.ccc.de/congress/2026/infos/styleguide/latest/Styleguide.pdf),
-pages 2 and 3, for type and screen colors. The operator needs to read a stand
-number, check a cue and find the next action at a glance.
+The Manager uses [40C3 fonts and colors](https://events.ccc.de/congress/2026/infos/styleguide/).
+See pages 2 and 3 of the [style guide](https://events.ccc.de/congress/2026/infos/styleguide/latest/Styleguide.pdf).
+Keep stand numbers and cue names visible beside their controls.
 
 ## Colors
 
-Use ink (B) on paper (A) for the light workspace. Reserve leaf (0) for
-primary actions and selection marks. Use rule (9) for borders and secondary
-text, and lilac (3) for notices and focus on the dark header. Pair each
-status color with a label or symbol.
+| 40C3 color | Manager name | Use |
+| --- | --- | --- |
+| B | Ink | Light theme text and the header background |
+| A | Paper | Light workspace, dark theme text and header text |
+| 0 | Leaf | Primary actions and selection marks |
+| 9 | Rule | Light theme borders and secondary text |
+| 3 | Lilac | Notices and keyboard focus in the header |
 
-The four dark tokens are local shades for the Manager. Use paper for
-dark-mode text. Keep the header and primary button colors in both themes.
-Follow the system by default and respect the Manager's saved override.
-Keep the room grid legible in both modes. Cue swatches and simulated LEDs
-represent show data and must retain the operator's colors.
+The Manager adds four dark shades for the workspace, controls, readouts
+and outlines. Keep the header and primary button colors the same in both
+themes. Follow the system theme unless the operator saved an override.
+
+Pair each status color with a label or symbol. Keep the room grid legible
+in both themes. Theme changes must preserve cue swatches and simulated LED colors.
 
 ## Typography
 
-Use bundled Jersey 10 for the wordmark and section headings. Use bundled
-Hack for labels, readings, controls and body copy (14px).
-Use bold Hack for emphasis. Keep numbers aligned and allow long names to wrap.
+Use the bundled fonts. Set the wordmark and section headings in Jersey 10.
+Use 14px Hack for labels, readings, controls and body text. Use bold Hack for
+emphasis. Align numbers and let long names wrap.
 
 ## Layout and components
 
 Keep controls close to the map or preview they affect. Stack the inspector
 below the canvas on phones. Use thin borders, compact spacing and a visible
-keyboard focus outline. Give standard buttons and tabs at least 40px height.
+keyboard focus outline. Make standard buttons and tabs at least 40px tall.
 
-In the Manager, use shadcn/ui with Base UI. Keep colors in
+Use shadcn/ui with Base UI. Define colors in
 [manager.css](manager/frontend/src/manager.css) and use semantic utilities
 such as `bg-primary` and `text-primary-foreground`. Add variants to shared
-components; use `className` for placement and `cn` for conditional classes.
+components. Use `className` for placement and `cn` for conditional classes.
 
 ## Verification
 
-When the Congress guide changes, compare its sRGB values and fonts with
-these tokens and the Manager stylesheet before updating them together. Run
-`pnpm run build` in `manager/frontend` for shadcn lint and type checking.
-The Python suite checks these tokens against the Manager stylesheet.
-Inspect light and dark views at phone and desktop widths, including focus,
-disabled controls and errors.
+When the Congress guide changes, update the sRGB colors and fonts here
+and in the Manager stylesheet together. The Python tests compare the
+stylesheet's color values and font families with this file.
+
+In `manager/frontend`, run `pnpm run lint:design` to validate this file.
+Run `pnpm run build` to check component styles and TypeScript before bundling.
+Check keyboard focus, disabled controls and errors in both themes at phone
+and desktop widths.

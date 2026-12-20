@@ -1,10 +1,13 @@
 // The stands' engine (firmware/engine.rs) compiled to WebAssembly. It renders the
 // PP01 images the Manager builds; the page never encodes a show itself.
 
+import { MAX_CUES, MAX_PLACES } from "./model";
+
 const PAGE = 65536;
-// Room for the largest PP01: 14 + 255 places × 8 + 32 cues × 13 bytes
-// (the wire layout in firmware/engine.rs).
-const MAX_IMAGE = 14 + 255 * 8 + 32 * 13;
+const HEADER_BYTES = 14;
+const PLACE_BYTES = 8;
+const CUE_BYTES = 13;
+const MAX_IMAGE = HEADER_BYTES + MAX_PLACES * PLACE_BYTES + MAX_CUES * CUE_BYTES;
 const OUT = 0; // the 4 RGBW bytes pp_color writes, then the image
 const IMAGE = 16;
 
@@ -46,7 +49,7 @@ export class Show {
     // Each place's spot in the image, by its stand's MAC (12 hex digits), read the
     // way a stand finds itself: firmware/engine.rs's layout, written by show.image().
     for (let i = 0; i < pp01[12]; i++) {
-      const at = 14 + i * 8;
+      const at = HEADER_BYTES + i * PLACE_BYTES;
       const mac = [...pp01.subarray(at, at + 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
       this.spots.set(mac, [pp01[at + 6], pp01[at + 7]]);
     }

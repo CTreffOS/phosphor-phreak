@@ -1,5 +1,3 @@
-// The Manager's operator API. Changes go as JSON with X-Manager: 1.
-
 import { useCallback, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
 export async function get<T>(path: string): Promise<T> {
@@ -44,18 +42,14 @@ export function store<T>(initial: T) {
 }
 export const notice = store<{ text: string; source: string } | null>(null);
 
-// A line under the tabs. `source` names who may clear it again.
 export function notify(text: string, source = "page") {
   notice.set({ text, source });
 }
 
-// Hide the notice if `source` showed it, so one part never clears another's.
 export function clearNotice(source: string) {
   if (notice.get()?.source === source) notice.set(null);
 }
 
-// Restart on a new resource or explicit refresh. Late responses from a
-// previous loop must never overwrite a newer operator decision.
 export function usePoll<T>(
   key: string | null,
   delay: number,

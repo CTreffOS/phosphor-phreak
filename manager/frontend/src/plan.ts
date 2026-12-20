@@ -1,4 +1,3 @@
-// The room plan's geometry and grid, shared by Room and Timeline.
 type Size = { width: number; height: number };
 
 let css: CSSStyleDeclaration | undefined;
@@ -14,7 +13,6 @@ export function size(canvas: HTMLCanvasElement) {
   return { width: canvas.clientWidth, height: canvas.clientHeight };
 }
 
-// Keep the first place on ties.
 export function pick(places: { x: number; y: number }[], x: number, y: number, bounds: Size) {
   let best = -1,
     distance = Infinity;

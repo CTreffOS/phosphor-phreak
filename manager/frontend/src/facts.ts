@@ -29,9 +29,9 @@ export function addressText(address: string | null, state: string) {
 
 export function clockText(clock: Stand["clock"]) {
   if (!clock || clock.offset == null) return null;
-  // Manager time = the stand's time + offset (µs).
-  const ms = Math.abs(clock.offset) / 1000;
-  const sign = clock.offset >= 0 ? "+" : "−";
+  const managerMinusStandUs = clock.offset;
+  const ms = Math.abs(managerMinusStandUs) / 1000;
+  const sign = managerMinusStandUs >= 0 ? "+" : "−";
   const size = ms < 1000 ? `${ms.toFixed(1)} ms` : `${(ms / 1000).toFixed(1)} s`;
   const ppm = clock.ppm == null ? "" : ` · ${clock.ppm.toFixed(1)} ppm`;
   return `clock ${sign}${size}${ppm}`;
