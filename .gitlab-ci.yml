@@ -2,24 +2,26 @@ stages:
   - build
   - sign
 
+# Kaniko: no Docker daemon, no dind, no privileged mode (the runners are
+# rootless). Merge requests only build; the default branch and tags push.
 manager-image:
   stage: build
   image:
-    name: moby/buildkit:rootless
+    name: martizih/kaniko:v1.28.6-debug
     entrypoint: [""]
-  variables:
-    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_TAG || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
     - |
       set -eu
-      output=type=cacheonly
-      if [ "$CI_PIPELINE_SOURCE" != merge_request_event ]; then
-        mkdir -p "$HOME/.docker"
+      version=
+      if [ "$CI_PIPELINE_SOURCE" = merge_request_event ]; then
+        set -- --no-push
+      else
+        mkdir -p /kaniko/.docker
         auth=$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')
-        printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CI_REGISTRY" "$auth" > "$HOME/.docker/config.json"
+        printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CI_REGISTRY" "$auth" > /kaniko/.docker/config.json
         if [ -n "${CI_COMMIT_TAG:-}" ]; then
           tag="git-$CI_COMMIT_REF_SLUG"
           case "$CI_COMMIT_TAG" in
@@ -28,12 +30,14 @@ manager-image:
         else
           tag=latest
         fi
-        output="type=image,\"name=$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA,$CI_REGISTRY_IMAGE:$tag\",push=true"
+        set -- --destination "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA" \
+          --destination "$CI_REGISTRY_IMAGE:$tag"
       fi
-      buildctl-daemonless.sh build --frontend dockerfile.v0 \
-        --local context=. --local dockerfile=. --opt filename=manager/Dockerfile \
-        --opt "build-arg:FIRMWARE_VERSION=${version:-}" \
-        --output "$output"
+      /kaniko/executor \
+        --context "$CI_PROJECT_DIR" \
+        --dockerfile "$CI_PROJECT_DIR/manager/Dockerfile" \
+        --build-arg "FIRMWARE_VERSION=$version" \
+        "$@"
 
 .firmware-release:
   image:

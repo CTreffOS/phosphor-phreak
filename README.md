@@ -106,7 +106,8 @@ USB-Setup) für Merge Requests nur zur Probe. Der Default-Branch
 veröffentlicht `latest` und den vollen Commit-SHA; Git-Tags veröffentlichen
 `git-<tag-slug>` und den Commit-SHA. Bei Tags wie `v0.4.0` trägt die
 Standard-Firmware im Image die Version `0.4.0`. Die Registry muss für das
-Projekt aktiviert sein und der Runner Rootless BuildKit unterstützen. Der
+Projekt aktiviert sein. Der Image-Job baut mit Kaniko, ohne Docker-Daemon
+und ohne privilegierten Modus, also auch auf rootless Runnern. Der
 Image-Build benötigt keine Flotten- oder Signaturschlüssel.
 
 Einmal auf dem VPS im GitLab-Projekt einen Deploy-Token nur mit
