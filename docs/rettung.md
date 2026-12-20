@@ -52,7 +52,7 @@ Pfad `out` an das entpackte Build-Verzeichnis an.
 ```sh
 keys="$HOME/.config/phosphor-phreak"
 out="$PWD/firmware/build/signed"
-.venv/bin/python -m firmware.upgrade --build "$out" \
+uv run --locked python -m firmware.upgrade --build "$out" \
   --public-key "$keys/firmware_public.pem" --port /dev/ttyACM0
 ```
 

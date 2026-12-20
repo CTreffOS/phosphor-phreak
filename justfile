@@ -1,9 +1,7 @@
 # Common commands for Phosphor Phreak. Run `just --list` to see recipes.
 # Override variables on the command line, for example `just version=0.4.1 firmware`.
 
-# Use the activated Python environment, or fall back to the project's .venv.
-venv := env_var_or_default("VIRTUAL_ENV", justfile_directory() / ".venv")
-python := venv / "bin/python"
+python := "uv run --locked python"
 version := "0.4.0"
 # ESP-IDF command; override with `just idf=/path/to/idf.sh ...` or set IDF.
 idf := env_var_or_default("IDF", env_var("HOME") / "code/esp/scripts/v5.5.7/idf.sh")

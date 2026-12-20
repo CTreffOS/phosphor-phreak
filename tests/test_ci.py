@@ -34,7 +34,7 @@ class CI(unittest.TestCase):
         tests = self.ci["jobs"]["tests"]
         commands = step(tests, "Build preview engine and run tests")["run"]
         self.assertIn("sh firmware/build-engine.sh", commands)
-        self.assertIn(".venv/bin/python -m unittest discover -s tests", commands)
+        self.assertIn("uv run --locked python -m unittest discover -s tests", commands)
         image = self.ci["jobs"]["manager-image-check"]
         self.assertEqual(image["needs"], "tests")
         self.assertEqual(image["if"], "github.event_name == 'pull_request'")

@@ -1,5 +1,7 @@
 # Only what manager/Dockerfile copies; keeps keys, builds and venvs out of the context.
 *
+!pyproject.toml
+!uv.lock
 !manager/
 !firmware/build-engine.sh
 !firmware/CMakeLists.txt

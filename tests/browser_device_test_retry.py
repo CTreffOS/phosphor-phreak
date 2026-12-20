@@ -9,6 +9,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -50,7 +51,7 @@ def main():
         (folder / "fleet-key").write_text(KEY.hex() + "\n")
         env = os.environ | {"MANAGER_DATABASE": str(folder / "manager.sqlite3"),
                             "MANAGER_FLEET_KEY": str(folder / "fleet-key")}
-        python = os.environ.get("MANAGER_PYTHON", str(ROOT / ".venv/bin/python"))
+        python = os.environ.get("MANAGER_PYTHON", sys.executable)
         with (folder / "server.log").open("w+") as log:
             server = subprocess.Popen([python, "-m", "uvicorn", "--factory", "manager.app:create_app",
                                        "--workers", "1", "--host", "127.0.0.1", "--port", str(port)],

@@ -68,7 +68,7 @@ den [USB-Upgrader](rettung.md).
    `idf.py -C firmware -DPROJECT_VER=0.4.0 build`. Ein Build passt für alle
    Stände und enthält kein Geheimnis.
 2. Stand per USB anschließen und
-   `.venv/bin/python firmware/provision.py` starten. Das Skript liest die MAC,
+   `uv run --locked python firmware/provision.py` starten. Das Skript liest die MAC,
    meldet den Stand beim **Manager** an (Basicauth-Benutzer `operator`,
    Passwort aus `MANAGER_PASSWORD` oder einmalig abgefragt und nie
    gespeichert), erhält **Standnummer** und Standschlüssel und schreibt
@@ -92,7 +92,7 @@ und wählst **Take this number from the stand that has it**. Prüfe, dass
 **USB setup** angezeigt wird. Für die Standard-Firmware geht das auch so:
 
 ```sh
-.venv/bin/python firmware/provision.py --number 7 --replace
+uv run --locked python firmware/provision.py --number 7 --replace
 ```
 
 Die Zuordnung im Raumplan gilt für die Standnummer. Sobald der Ersatzstand
@@ -105,7 +105,7 @@ umnummerieren musst, beachte die [Abnahme für signierte Images](#abnahme-für-s
 
 ## Testnetz per USB einstellen
 
-Mit `.venv/bin/python firmware/provision.py --wifi` fragt das Skript einmal
+Mit `uv run --locked python firmware/provision.py --wifi` fragt das Skript einmal
 nach SSID (1–32 UTF-8-Bytes) und verdeckt nach dem WPA2-Passwort (8–63
 UTF-8-Bytes). Mit `--loop` gelten beide Angaben für alle Stände des Laufs.
 Die Zugangsdaten gehen nur per USB an den Stand. Beim ersten Start ersetzt

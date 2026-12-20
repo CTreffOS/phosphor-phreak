@@ -1,0 +1,29 @@
+[project]
+name = "phosphor-phreak"
+version = "0.0.0"
+requires-python = ">=3.13"
+dependencies = [
+    "cryptography==50.0.2",
+    "esptool==5.6.0",
+    "starlette==1.11.1",
+    "uvicorn==0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx==0.29.0",
+    "pyyaml==6.0.3",
+    "ruff==0.17.8",
+]
+browser = ["playwright==1.66.1"]
+
+[tool.ruff]
+extend-exclude = [".scratch"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# These tests add the repository root to sys.path before importing the Manager.
+"tests/test_manager.py" = ["E402"]
+"tests/test_manager_deploy.py" = ["E402"]

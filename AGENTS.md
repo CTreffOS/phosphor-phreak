@@ -25,18 +25,18 @@
 
 ## Verification
 
-From the repository root, rebuild the native preview engine and run the suite
-with the project's virtual environment (`.venv`, from `requirements.txt`; the
-Manager tests need Starlette and PyYAML):
+From the repository root, rebuild the preview engines and run the Python checks
+with uv:
 
 ```sh
 sh firmware/build-engine.sh
 sh manager/build-wasm.sh
-.venv/bin/python -m unittest discover -s tests
+uv run --locked ruff check
+uv run --locked python -m unittest discover -s tests
 ```
 
 Run the Manager from the repository root with one worker:
-`.venv/bin/uvicorn --factory manager.app:create_app --workers 1`,
+`uv run --locked uvicorn --factory manager.app:create_app --workers 1`,
 with `MANAGER_DATABASE` and `MANAGER_FLEET_KEY` (a hex key file) set. Its
 Timeline preview needs `sh manager/build-wasm.sh` (the engine as WebAssembly,
 kept out of Git; the Docker image builds its own). Its **USB setup** panel
