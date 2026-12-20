@@ -7,7 +7,8 @@
   Keep assignments editable and use friendly names for display.
 - Use `firmware/engine.rs` for effect rendering in both the editor and the
   ESP32-C3 firmware. When changing a cue, check encoding in `editor/show.py`
-  and decoding in the engine together. RGBW's fourth byte drives a separate
+  and decoding in the engine together, and the offline animation's encoding
+  in `build_offline` (`firmware/main/stand.c`). RGBW's fourth byte drives a separate
   white LED; preserve it when changing RGB.
 - Keep the GTK editor usable offline, with English UI text. Follow the
   [40C3 style guide](https://events.ccc.de/congress/2026/infos/styleguide/)
@@ -15,12 +16,33 @@
 
 ## Verification
 
-From the repository root, rebuild the native preview engine and run the suite:
+From the repository root, rebuild the native preview engine and run the suite
+with the project's virtual environment (`.venv`, from `requirements.txt`; the
+Manager tests need Starlette and PyYAML):
 
 ```sh
 sh editor/build-engine.sh
-python3 -m unittest discover -s tests
+.venv/bin/python -m unittest discover -s tests
 ```
+
+The Manager (`manager/`) runs with the editor modules on the path and one worker:
+`PYTHONPATH=editor .venv/bin/uvicorn --factory manager.app:create_app --workers 1`,
+with `MANAGER_DATABASE` and `MANAGER_FLEET_KEY` (a hex key file) set. Its
+Timeline preview needs `sh manager/build-wasm.sh` (the engine as WebAssembly,
+kept out of Git; the Docker image builds its own). Its **USB setup** panel
+needs `manager/static/usb/` (the standard firmware exported by
+`firmware/web_bundle.py`, plus esptool-js), which only the Docker image
+builds; without it the panel says the files are unavailable. The VPS pulls
+that image from GitLab CI instead of building it.
+
+The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
+`tests/test_stand.py` (the clock), `tests/test_stand_playback.py`
+(releases, start times, boot) and `tests/test_stand_display.py` (offline
+animation, status pixel, stand number, Identify) and `tests/test_stand_poll.py`
+(poll bodies and replies against the Manager, backoff) and
+`tests/test_stand_hotspot.py` (the BOOT gesture, the strip and channel of the
+setup hotspot) compile it with the native engine (`tests/stand_harness.py`)
+and drive it through `stand.h`. `node.c` is only the ESP-IDF shell.
 
 For editor changes, exercise the affected controls in the GTK app.
 **Fleet → Simulate 3 stands** tests assignment and show release without hardware.

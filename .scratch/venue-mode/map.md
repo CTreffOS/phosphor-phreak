@@ -39,6 +39,11 @@ A spec for venue mode, ready for implementation, in two stages.
 - [Manager web app design](issues/07-manager-web-app-design.md): vanilla JS modules and canvas with no build step; `engine.rs` compiled to wasm in a two-stage Docker build; the server encodes previews with `show.image`. Four tabs: Room (plan, place names, assignment, Identify, Draft/Live), Timeline, Stands (live status, phone-friendly), Release (review, start-time countdown, history). Autosave with a version check; JSON plus a custom header against CSRF; no forget stand.
 - [Per-stand USB provisioning script](issues/08-usb-provisioning-script.md): rewritten `provision.py` reads the MAC with esptool, gets number + key from `POST /api/provision`, flashes the one build and a raw 4 KB `identity` partition at 0x11000 (NVS untouched). `--number`/`--replace`/`--loop`. Fleet key generated once on the VPS and backed up with the database; `provision.h`, `setup_*.py` and the laptop's `fleet.key` go.
 
+- [Firmware updates through the Manager](issues/10-firmware-updates-through-manager.md): one USB update enables independently signed application updates ([ADR 0004](../../docs/adr/0004-sign-firmware-in-a-protected-gitlab-job.md)). Check one playing stand visually, then update a fixed selection one at a time with playback confirmation and local rollback. Show approvals take priority.
+- [Test on device, Restore previous and brightness](issues/11-test-restore-brightness.md): test a draft snapshot on one stand for two minutes; restore any release with current live assignments under a new revision while preserving the draft; adjust fleet brightness and dim individual stands independently of releases.
+
+- [Retiring the GTK app, enroll.py and hotspot enrollment](issues/12-retire-gtk-app.md): after recorded Stage 2 hardware sign-off, move shared modules and fonts to the Manager and the engine build script to firmware. Retire GTK, old enrollment and ESPHome fleet rollout. Keep BOOT setup and the hardware reference. Rewrite the German operator checklist and English verification instructions.
+
 ## Not yet specified
 
 _Empty: every remaining question is a ticket._
@@ -49,5 +54,5 @@ _Empty: every remaining question is a ticket._
 - The 3-stand simulation: live stands polling the server replace it.
 - ESP-NOW and any other direct stand-to-stand radio: see ADR 0001.
 - A hotspot that opens automatically when a stand can't connect.
-- The ESPHome hardware reference.
+- The ESPHome hardware reference stays. The narrow exception is retiring its fleet rollout script and inventory example and making ESPHome optional, as agreed in [Retiring the GTK app, enroll.py and hotspot enrollment](issues/12-retire-gtk-app.md).
 - Moving projects and releases from the GTK app into the **Manager**: the GTK app wasn't in use yet, so there is nothing to move (ruled out in [Manager web app design](issues/07-manager-web-app-design.md)).

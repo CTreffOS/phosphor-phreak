@@ -3,10 +3,17 @@
 secrets.yaml
 flotte.txt
 fleet.key
+firmware-signing.pem
+secure_boot_signing_key.pem
 firmware/main/provision.h
 firmware/build/
 firmware/sdkconfig
 firmware/sdkconfig.old
 __pycache__/
+.DS_Store
 editor/libphosphor.so
+manager/static/engine.wasm
+manager/static/usb/
 /.idea/
+.env
+manager-*.tar

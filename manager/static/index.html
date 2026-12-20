@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phosphor Phreak Manager</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/static/manager.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header class="mast">
+  <h1 class="display">Phosphor Phreak</h1>
+  <nav role="tablist" aria-label="Sections">
+    <button role="tab" id="tab-room" aria-controls="room" aria-selected="false">Room</button>
+    <button role="tab" id="tab-timeline" aria-controls="timeline" aria-selected="false">Timeline</button>
+    <button role="tab" id="tab-stands" aria-controls="stands" aria-selected="false">Stands</button>
+    <button role="tab" id="tab-release" aria-controls="release" aria-selected="false">Release</button>
+  </nav>
+</header>
+<div class="notice" id="test-banner" hidden>
+  <span id="test-status"></span>
+  <button type="button" id="test-end">End test</button>
+</div>
+<div class="notice" id="notice" hidden>
+  <span id="notice-text" role="status"></span>
+  <button type="button" id="notice-dismiss">Dismiss</button>
+</div>
+<main>
+  <section role="tabpanel" id="room" aria-labelledby="tab-room" hidden>
+    <h2 class="section">Room</h2>
+    <div class="room" id="room-editor">
+      <canvas id="room-plan" tabindex="0" aria-label="Room plan. Drag a place to move it; arrow keys move the selected place."></canvas>
+      <aside class="side-panel" aria-label="Place">
+        <div class="row">
+          <button type="button" id="place-add" disabled>Add place</button>
+          <span class="summary" id="place-count"></span>
+        </div>
+        <form id="plan-grow">
+          <label>Total places <input id="plan-size" type="number" step="1" required disabled></label>
+          <button type="submit" id="plan-grow-submit" disabled>Set plan size</button>
+        </form>
+        <label>Place
+          <select id="place-select"></select>
+        </label>
+        <div id="place-fields" hidden>
+          <label>Place name
+            <input id="place-name" maxlength="40" autocomplete="off" placeholder="Optional, such as the group sitting there">
+          </label>
+          <label class="check"><input type="checkbox" id="place-active"> Included in the show</label>
+          <label>Stand
+            <select id="place-stand"></select>
+          </label>
+          <button type="button" class="primary" id="place-identify">Identify this stand</button>
+        </div>
+        <button type="button" id="draft-reset">Reset draft to current release</button>
+      </aside>
+    </div>
+  </section>
+  <section role="tabpanel" id="timeline" aria-labelledby="tab-timeline" hidden>
+    <h2 class="section">Timeline</h2>
+    <fieldset class="toolbar" id="device-test">
+      <legend>Test on device · Draft</legend>
+      <label>Place <select id="test-place"></select></label>
+      <label>Stand <select id="test-stand"></select></label>
+      <button type="button" id="test-start" disabled>Test</button>
+      <span class="summary" id="test-hint"></span>
+    </fieldset>
+    <div class="room">
+      <div class="stage">
+        <div class="toolbar">
+          <div class="switch" role="group" aria-label="Preview">
+            <button type="button" id="view-draft" aria-pressed="true">Draft</button>
+            <button type="button" id="view-live" aria-pressed="false">Live</button>
+          </div>
+          <button type="button" class="primary" id="play">Play</button>
+          <span class="summary" id="preview-status"></span>
+        </div>
+        <div class="toolbar" id="presets">
+          <label>Timeline presets
+            <select id="preset-select" disabled><option value="">Choose a preset</option></select>
+          </label>
+          <button type="button" id="preset-append" hidden>Append</button>
+          <button type="button" id="preset-replace" hidden>Replace timeline</button>
+          <button type="button" id="preset-end" hidden>End preview</button>
+          <span class="summary" id="preset-limit" hidden>A timeline can hold 32 cues.</span>
+        </div>
+        <details class="collapsible-map" open>
+          <summary>Show preview on the room map</summary>
+          <canvas id="preview-plan" aria-label="Preview of the show on the room plan"></canvas>
+        </details>
+        <input type="range" id="scrub" min="0" max="0" step="100" value="0" aria-label="Position in the loop">
+        <canvas id="cue-strip" tabindex="0" aria-label="Cue sequence. Click a cue to edit it and move the preview there; arrow keys pick the previous or next cue."></canvas>
+      </div>
+      <aside class="side-panel" id="cue-editor" aria-label="Cue">
+        <div class="row wrap">
+          <button type="button" id="cue-add">Add cue</button>
+          <button type="button" id="cue-remove">Remove</button>
+          <button type="button" id="cue-earlier">Earlier</button>
+          <button type="button" id="cue-later">Later</button>
+        </div>
+        <span class="summary" id="cue-count"></span>
+        <label>Cue
+          <select id="cue-select"></select>
+        </label>
+        <label>Effect
+          <select id="cue-effect">
+            <option>Solid</option>
+            <option>Fade</option>
+            <option>Pulse</option>
+          </select>
+        </label>
+        <label>Duration (s)
+          <input type="number" id="cue-seconds" min="0.1" max="3600" step="0.1" inputmode="decimal">
+        </label>
+        <div id="cue-motion" class="fields">
+          <label>Travel
+            <select id="cue-direction">
+              <option>Left to right</option>
+              <option>Right to left</option>
+              <option>Top to bottom</option>
+              <option>Bottom to top</option>
+            </select>
+          </label>
+          <label>Pulse width (%)
+            <input type="number" id="cue-width" min="1" max="100" step="1" inputmode="numeric">
+          </label>
+        </div>
+        <fieldset class="cue-color" id="cue-base">
+          <legend>Color</legend>
+          <label>RGB <input type="color" class="rgb"></label>
+          <label>White LED <span class="white-value"></span>
+            <input type="range" class="white" min="0" max="100" step="1">
+          </label>
+          <label>RGBW hex <input class="hex" type="text" maxlength="8" spellcheck="false" autocomplete="off"></label>
+        </fieldset>
+        <fieldset class="cue-color" id="cue-accent">
+          <legend>Pulse color</legend>
+          <label>RGB <input type="color" class="rgb"></label>
+          <label>White LED <span class="white-value"></span>
+            <input type="range" class="white" min="0" max="100" step="1">
+          </label>
+          <label>RGBW hex <input class="hex" type="text" maxlength="8" spellcheck="false" autocomplete="off"></label>
+        </fieldset>
+      </aside>
+    </div>
+  </section>
+  <section role="tabpanel" id="stands" aria-labelledby="tab-stands" hidden>
+    <h2 class="section">Stands</h2>
+    <div class="stands-workspace">
+      <details class="collapsible-map" id="stands-map" open>
+        <summary>Draft room map and assignments</summary>
+        <h3 class="section">Draft room map</h3>
+      </details>
+      <div>
+    <details id="usb-setup">
+      <summary>USB setup</summary>
+      <p>Install firmware on one ESP32-C3 stand over USB. A set-up stand that gets a signed image keeps its stand number, test network and stored release (USB upgrade); otherwise the stand is set up and registered (USB setup). The mode is shown before anything is written.</p>
+      <p>The browser writes the image the Manager supplies. To check a signed image against your own public key instead, use the USB upgrader (<code>python -m firmware.upgrade</code>).</p>
+      <form id="usb-setup-form" autocomplete="off">
+        <fieldset id="usb-setup-fields" disabled>
+          <fieldset>
+            <legend>Firmware</legend>
+            <label>Image <select id="usb-image"></select></label>
+            <label>Or add a signed image to the library <input id="usb-upload" type="file" accept=".bin"></label>
+            <p>Only signed images with USB recovery can be installed. A stand with signed firmware never gets the unsigned standard firmware.</p>
+          </fieldset>
+          <fieldset>
+            <legend>Stand number</legend>
+            <label>Number <input id="usb-number" type="text" inputmode="numeric" maxlength="2" size="3"></label>
+            <label><input id="usb-replace" type="checkbox"> Take this number from the stand that has it</label>
+            <p>Leave the number blank: a set-up stand keeps its number, a new one gets the lowest free number. Entering a number always means a USB setup. To replace a broken stand, enter its number and tick the box.</p>
+          </fieldset>
+          <fieldset>
+            <legend>Optional WPA2 test network (USB setup only)</legend>
+            <label>SSID <input id="usb-ssid" type="text"></label>
+            <label>Password <input id="usb-password" type="password" autocomplete="new-password"></label>
+            <p>Leave both fields blank to keep the saved test network. A USB upgrade always keeps it; change it with a USB setup or the stand's setup hotspot.</p>
+          </fieldset>
+          <button type="submit" class="primary">Choose USB port and write</button>
+        </fieldset>
+      </form>
+      <p id="usb-setup-status" role="status"></p>
+    </details>
+    <details id="firmware-library">
+      <summary>Firmware images</summary>
+      <p>Upload a signed ESP32-C3 application (up to 1,966,080 bytes). Uploading never starts an update.</p>
+      <form id="firmware-upload">
+        <input aria-label="Signed firmware image" type="file" accept=".bin" required>
+        <button class="primary">Validate and upload</button>
+      </form>
+      <p id="firmware-result" role="status"></p>
+      <ul id="firmware-images"></ul>
+    </details>
+    <section id="firmware-updates" aria-label="Firmware updates">
+      <h3>Update one playing stand</h3>
+      <p>Playback continues during download. The stand reboots after verification; watch its lights and approve or reject the exact image below. Older signed builds use the same checks.</p>
+      <form id="firmware-download">
+        <label>Image <select id="download-image" required></select></label>
+        <label>Stand <select id="download-stand" required></select></label>
+        <button class="primary" id="download-start" disabled>Start update</button>
+        <button type="button" id="download-cancel" hidden>Withdraw download</button>
+      </form>
+      <p id="download-status" role="status"></p>
+      <form id="firmware-isolation" hidden>
+        <p id="isolation-help">An unknown outcome blocks other updates. Verify the stand is powered off or isolated before withdrawing its attempt.</p>
+        <label>Verification <select id="isolation-kind" required>
+          <option value="">Choose verification</option><option value="powered_off">Powered off</option><option value="isolated">Isolated</option>
+        </select></label>
+        <label>How was this verified? <input id="isolation-note" maxlength="500" required></label>
+        <button type="submit">Record verification and withdraw</button>
+      </form>
+      <div id="firmware-visual" hidden>
+        <p>Does this stand display the correct colors? Approval applies only to this image and rollout.</p>
+        <button type="button" class="primary" id="firmware-approve">Approve lights</button>
+        <button type="button" id="firmware-reject">Reject lights</button>
+      </div>
+      <section id="firmware-rollout" hidden aria-label="Firmware rollout">
+        <h3>Firmware rollout</h3>
+        <p id="rollout-status" role="status"></p>
+        <div id="rollout-selection" hidden>
+          <p>Choose the remaining stands for this rollout. The selection is fixed when started; later arrivals are not added.</p>
+          <button type="button" id="rollout-select-all">Select all eligible</button>
+          <div id="rollout-choices"></div>
+          <button type="button" id="rollout-start" class="primary">Start selected stands</button>
+          <button type="button" id="rollout-finish">Finish with first stand only</button>
+        </div>
+        <ol id="rollout-queue"></ol>
+        <button type="button" id="rollout-pause" hidden>Pause</button>
+        <button type="button" id="rollout-resume" hidden>Resume</button>
+        <button type="button" id="rollout-stop" hidden>Stop</button>
+      </section>
+      <details id="rollout-history">
+        <summary>Firmware rollout history</summary>
+        <div id="rollout-history-list"></div>
+        <div id="isolation-history"></div>
+      </details>
+      <ul id="download-exclusions"></ul>
+    </section>
+    <label for="fleet-brightness">Fleet brightness</label>
+    <output id="fleet-level" for="fleet-brightness"></output>
+    <input id="fleet-brightness" type="range" min="0" max="100" value="25" disabled
+           aria-describedby="brightness-help">
+    <p id="brightness-help">Release to save. At 0% the show is dark. Offline animation,
+      the status pixel, stand number, Identify and setup displays stay visible.</p>
+    <p class="summary" id="stands-summary">Loading…</p>
+    <ol class="stand-list" id="stand-list"></ol>
+      </div>
+    </div>
+  </section>
+  <section role="tabpanel" id="release" aria-labelledby="tab-release" hidden>
+    <h2 class="section">Release</h2>
+    <div class="release-status" id="release-status" role="status">
+      <p class="headline" id="release-headline">Loading…</p>
+      <p class="summary" id="release-pickup"></p>
+    </div>
+    <h3 class="section">Review the draft</h3>
+    <p class="summary" id="review-summary"></p>
+    <ol class="review-list" id="review-list"></ol>
+    <ul class="problems" id="review-problems"></ul>
+    <div class="row">
+      <button type="button" class="primary" id="approve" aria-describedby="review-problems" disabled>Approve release</button>
+    </div>
+    <h3 class="section">History</h3>
+    <p class="summary" id="history-summary"></p>
+    <ol class="history-list" id="history-list"></ol>
+    <dialog id="restore" aria-labelledby="restore-title">
+      <h2 class="section" id="restore-title"></h2>
+      <p id="restore-summary"></p>
+      <ul class="problems" id="restore-changes"></ul>
+      <ol class="review-list" id="restore-places"></ol>
+      <p id="restore-problem" role="alert"></p>
+      <div class="row">
+        <button type="button" class="primary" id="restore-approve">Approve restore</button>
+        <button type="button" id="restore-cancel">Cancel</button>
+      </div>
+    </dialog>
+  </section>
+</main>
+</body>
+</html>

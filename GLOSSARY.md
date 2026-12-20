@@ -33,6 +33,26 @@ its peers.
 The moment a **release** begins playing. It is the same for every **stand**; a **stand** that receives the **release** later joins at the matching position.
 _Avoid_: go-live, switch time
 
+**Firmware rollout**:
+An operator-controlled update of selected **stands** to one firmware image, starting with a visual check on the first updated **stand**. It is independent of show **releases**.
+
+**USB setup**:
+Installing firmware on a **stand** over USB and registering it with the **Manager**, which gives it a **stand number**. It is not a **firmware rollout**.
+_Avoid_: provisioning, flashing
+
+**USB upgrade**:
+Replacing the firmware of a set-up **stand** over USB with a signed image, keeping its **stand number**, **test network** and stored **release**. It is not a **firmware rollout**.
+_Avoid_: reflash, flashing
+
+**Device test**:
+Temporary playback on one **stand** of a single **place** from a snapshot of the **draft**. The chosen **stand** can be a spare.
+
+**Fleet brightness**:
+The shared brightness setting for show playback across all **stands**. It is independent of the **release**.
+
+**Stand adjustment**:
+The percentage of **fleet brightness** a physical **stand** uses. It stays with the **stand** when it changes **places**.
+
 **Test network**:
 A Wi-Fi network stored on a **stand** for use away from the venue, such as testing at home. A **stand** prefers the venue network whenever it can see it.
 _Avoid_: setup network, fallback Wi-Fi
@@ -42,5 +62,5 @@ The web app where operators prepare **drafts**, assign **stands** to **places**,
 _Avoid_: editor, app, server UI
 
 **Offline animation**:
-The built-in look a **stand** shows when it has no **release** to play. It is not part of any show and is never edited.
+The built-in look a **stand** shows when it has no **release** to play or is absent from the playing **release**. It is not part of any show and is never edited.
 _Avoid_: fallback show, default pulse, idle animation

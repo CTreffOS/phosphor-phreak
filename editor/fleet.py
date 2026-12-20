@@ -1,4 +1,5 @@
 import ctypes
+import ctypes.util
 import hashlib
 import hmac
 import http.client
@@ -311,7 +312,24 @@ def firmware_version(blob):
 
 def ota_cipher(key, token, data):
     """AES-256-CTR; each accepted challenge has an independent HMAC-derived key."""
-    c = ctypes.CDLL("libcrypto.so.3")
+    candidates = [ctypes.util.find_library("crypto")]
+    candidates += [
+        "libcrypto.so.3",
+        "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
+        "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib",
+        "libcrypto.3.dylib",
+    ]
+    c = None
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            c = ctypes.CDLL(candidate)
+            break
+        except OSError:
+            pass
+    if c is None:
+        raise OSError("Could not load OpenSSL libcrypto")
     ptr = ctypes.c_void_p
     c.EVP_CIPHER_CTX_new.restype = ptr
     c.EVP_aes_256_ctr.restype = ptr

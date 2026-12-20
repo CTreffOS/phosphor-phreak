@@ -5,69 +5,509 @@
 Phosphor Phreak unterstützt Raumpläne für 1 bis 255 Aufsteller. Shows mit mehr
 als 35 Plätzen benötigen auf allen Teilnehmern Firmware ab 0.3.2.
 Der Linux-Editor und die ESP32-C3-Firmware verwenden denselben Rust-Effektcode.
-Das Wartungs-WLAN wird für Aufbau und Updates benötigt. Im Spielbetrieb
-tauschen die Geräte Takt und freigegebene Shows direkt über ESP-NOW aus.
+Das Wartungs-WLAN wird für Aufbau und Updates benötigt. Die Geräte tauschen
+untereinander nichts mehr aus (kein ESP-NOW, siehe ADR 0001): Jeder Stand
+fragt alle 5 s per HTTPS beim **Manager** an (`manager.phosphor-phreak.de`,
+Zertifikat gegen ISRG Root X1 und Root YR geprüft) und erhält dort Zeit,
+**Standnummer**, Identify und die **Freigabe** mit ihrer **Startzeit**. Ist
+der Manager nicht erreichbar, wartet der Stand zwischen 5 s und 60 s bis zur
+nächsten Anfrage und spielt weiter.
 
 Flatpak bauen: `sh editor/build-bundle.sh PhosphorPhreak.flatpak` (Rust und
 `org.gnome.Platform//51` erforderlich). Auf dem Wartungslaptop:
 `flatpak install --user ./PhosphorPhreak.flatpak`, danach
-`flatpak run de.aufsteller.PhosphorPhreak`. Alternativ aus dem Checkout
-mit GTK 4, PyGObject, Pycairo und OpenSSL 3: `sh editor/build-engine.sh`,
-dann `/usr/bin/python3 editor/editor.py`.
+`flatpak run de.aufsteller.PhosphorPhreak`.
 
-Mit **Places → Set plan size** Plätze hinzufügen (1 bis 255). Nummerierte
-Plätze im Raumplan verschieben. Für aussortierte Geräte den Platz auswählen
-und **In this show** abwählen; Nummer und Position bleiben erhalten.
+Für den Start aus dem Checkout benötigt der Editor GTK ab 4.10,
+libadwaita ab 1.5, PyGObject, Pycairo und
+OpenSSL 3. Zuerst `sh editor/build-engine.sh` ausführen, dann
+`/usr/bin/python3 editor/editor.py`.
+
+Mit dem Plus neben **Room map** die Gesamtzahl der Plätze festlegen und
+mit **Set plan size** bestätigen. Der Raumplan lässt sich auf bis zu 255 Plätze
+erweitern. Die nummerierten Plätze lassen sich im Raumplan verschieben.
+Um einen Platz aus der Show zu nehmen, **In this show** abwählen.
+Nummer und Position bleiben erhalten.
 Im Reiter **Timeline** bis zu 32 Abschnitte mit **Solid**, **Fade** oder
 **Pulse** anlegen, Dauer, Laufrichtung, Breite und die zwei Farben ändern.
 Farben sind vier Hex-Bytes `RRGGBBWW`; `000000b8` verwendet nur den
 Weißkanal. **Apply cue** übernimmt eine Bearbeitung in den Entwurf.
-**Preview timeline** spielt den Entwurf lokal ab; **Save plan** speichert
-Raumplan, Gerätezuordnung und Timeline gemeinsam. Frühere Raumpläne lassen
-sich als Projekt mit dem lila Standardpuls öffnen.
+**Preview timeline** spielt den Entwurf lokal ab. Unter **Presets** lässt
+sich eine Vorlage im Raumplan ausprobieren. **Append** hängt die Vorlage
+an die Timeline an. **Replace timeline** ersetzt die bisherigen Abschnitte.
+**Save plan…** im Hauptmenü speichert Raumplan, Gerätezuordnung und Timeline
+gemeinsam. Frühere Raumpläne lassen sich als Projekt mit dem lila
+Standardpuls öffnen.
+
+## Kurzbefehle mit just
+
+Die häufigsten Abläufe stehen in `justfile` (setzt [just](https://just.systems/)
+voraus). `just --list` zeigt alle Rezepte:
+
+- `just engine` / `just wasm` baut den nativen Vorschau-Engine bzw. die
+  WebAssembly-Version; `just test` baut den nativen Engine und startet die
+  Python-Testsuite.
+- `just firmware` baut die ESP32-C3-Firmware, `just firmware-signed` baut,
+   signiert und prüft das signierte Image mit den Schlüsseln unter
+   `~/.config/phosphor-phreak` und gibt den SHA-256 aus.
+   Der Standardpfad `~/code/esp/scripts/v5.5.7/idf.sh` ist ein lokaler Wrapper.
+   Bei einem anderen Setup `just idf=idf.py firmware` im aktivierten
+   ESP-IDF-Environment verwenden oder `IDF` auf den eigenen Wrapper setzen.
+- `just flash` richtet einen Stand per USB ein und flasht ihn. `just flash-loop`
+  macht dasselbe nacheinander für mehrere Stände; `just flash-wifi` bzw.
+  `just flash-loop-wifi` ersetzen zusätzlich einmalig das gespeicherte
+  Testnetz. Zusätzliche Optionen wie `--port`, `--number` oder `--replace`
+  werden durchgereicht, z. B. `just flash-loop --port /dev/ttyACM0`.
+- `just upgrade /dev/ttyACM0` spielt den signierten Build per USB auf einen
+  bereits eingerichteten Stand.
+
+Variablen lassen sich beim Aufruf überschreiben:
+`just version=0.4.1 firmware`, `just idf=/pfad/zu/idf.sh firmware` oder
+`just keys=/pfad/zu/schluesseln firmware-signed`. Der IDF-Befehl ist
+standardmäßig `~/code/esp/scripts/v5.5.7/idf.sh` und kann alternativ über die
+Umgebungsvariable `IDF` gesetzt werden, z. B.
+`IDF=/pfad/zu/idf.sh just firmware`.
+
+## Manager auf dem VPS
+
+Der **Manager** läuft als Container hinter dem vorhandenen Traefik im
+externen Netz `proxy-net`, ohne eigene Host-Ports. Die Datenbank liegt im
+benannten Volume `manager-data`. Basicauth schützt jeden Pfad außer
+`/stand/`. Die Stände signieren ihre Abfragen selbst.
+
+Die Vorschau im Reiter **Timeline** rendert mit `firmware/engine.rs` als
+WebAssembly. Das Image baut `engine.wasm` selbst. Für den Manager aus dem
+Checkout einmal `rustup target add wasm32-unknown-unknown`, dann
+`sh manager/build-wasm.sh`; die Datei bleibt außerhalb von Git.
+
+Einmalig auf dem VPS:
+
+1. Flottenschlüssel erzeugen. Er liegt außerhalb des Repositorys, gehört dem
+   Container-Benutzer (UID 10001, auf dem VPS sonst unbenutzt) und wird nie
+   überschrieben:
+   `sudo install -d -m 0700 /etc/phosphor-phreak`, dann
+   `sudo sh -c 'umask 077; set -C; openssl rand -hex 32 > /etc/phosphor-phreak/fleet.key'`
+   und `sudo chown 10001:10001 /etc/phosphor-phreak/fleet.key`. Der Container
+   liest ihn als Docker-Secret `/run/secrets/fleet_key`, schreibgeschützt.
+   Ohne diesen Schlüssel können sich die vorhandenen Stände nicht mehr
+   anmelden. Deshalb in jede Sicherung aufnehmen (siehe unten).
+2. `.env.example` nach `.env` neben `compose.yaml` kopieren (nicht in Git).
+   Den TLS-Entrypoint und den Cert-Resolver aus den Traefik-Labels eines
+   funktionierenden Nachbardienstes übernehmen. Der Resolver muss
+   RSA-Zertifikate ausstellen (`keyType`, Standard `RSA4096`), damit die
+   Kette bei ISRG Root X1 endet. Die Passwortzeile mit
+   `htpasswd -nB operator` (Paket `apache2-utils`) erzeugen und in einfachen
+   Anführungszeichen als `MANAGER_HTPASSWD` eintragen.
+3. DNS: A- und AAAA-Eintrag für `manager.phosphor-phreak.de` auf den VPS.
+
+Der VPS baut nichts selbst, sondern zieht das Manager-Image aus der GitLab
+Container Registry. GitLab CI baut es (samt Standard-Firmware für das
+USB-Setup) für Merge Requests nur zur Probe. Der Default-Branch
+veröffentlicht `latest` und den vollen Commit-SHA; Git-Tags veröffentlichen
+`git-<tag-slug>` und den Commit-SHA. Bei Tags wie `v0.4.0` trägt die
+Standard-Firmware im Image die Version `0.4.0`. Die Registry muss für das
+Projekt aktiviert sein. Der Image-Job baut mit Kaniko, ohne Docker-Daemon
+und ohne privilegierten Modus, also auch auf rootless Runnern. Der
+Image-Build benötigt keine Flotten- oder Signaturschlüssel.
+
+Einmal auf dem VPS im GitLab-Projekt einen Deploy-Token nur mit
+`read_registry` anlegen und `docker login registry.gitlab.com` (bzw. die
+Registry der eigenen GitLab-Instanz) mit ihm ausführen. In `.env`
+`MANAGER_IMAGE` auf das Image setzen, für die Veranstaltung auf einen Tag
+oder Commit-SHA statt `latest`.
+
+Bereitstellen und aktualisieren, im Checkout auf dem VPS (gegebenenfalls
+vorher `MANAGER_IMAGE` anpassen):
+`git pull && docker compose pull && docker compose up -d`. Eine laufende
+Show auf den Ständen bemerkt einen Neustart des Managers nicht. Ein neues
+Image kann auch eine neue Standard-Firmware für das USB-Setup enthalten;
+sie vor weiteren Einrichtungen an einem Stand prüfen.
+
+Sichern auf den Laptop, vor und während der Veranstaltung (Datenbank und
+Flottenschlüssel in einem tar, auch bei laufendem Manager):
+
+```sh
+f=manager-$(date +%F-%H%M).tar; (umask 077; ssh vps 'cd phosphor-phreak && docker compose exec -T manager python -m manager.backup' > "$f") || rm -f "$f"
+```
+
+`vps` und den Pfad zum Checkout anpassen; der SSH-Benutzer braucht
+Docker-Rechte. Schlägt der Lauf fehl, bleibt keine Datei zurück. Die Datei
+enthält den Flottenschlüssel und gehört nicht in Git oder eine Cloud.
+
+Wiederherstellen auf einem neuen VPS (leeres Volume, vor dem ersten
+`docker compose up`; noch nicht mit Docker erprobt): Schritte 2 und 3 oben
+wie beschrieben, Schritt 1 ersetzen durch
+`tar xOf manager-….tar fleet_key | ssh vps "sudo sh -c 'umask 077; set -C; cat > /etc/phosphor-phreak/fleet.key' && sudo chown 10001:10001 /etc/phosphor-phreak/fleet.key"`
+(vorher `/etc/phosphor-phreak` wie in Schritt 1 anlegen), dann
+`tar xOf manager-….tar manager.sqlite3 | ssh vps 'cd phosphor-phreak && docker compose pull && docker compose run --rm -T manager sh -c "cat > /data/manager.sqlite3"'`
+und `git pull && docker compose pull && docker compose up -d` wie gewohnt
+(Registry-Login und `MANAGER_IMAGE` wie oben). Der Container
+schreibt die Datenbank als UID 10001, sodass der Manager sie öffnen kann.
+
+Bereitschaft prüfen, bevor Stände den Manager nutzen:
+
+- [ ] `dig +short A manager.phosphor-phreak.de` und `… AAAA …` zeigen beide
+      auf den VPS. Die Stände laufen im Veranstaltungsnetz oft nur mit IPv6.
+- [ ] RSA-Zertifikat mit Kette bis ISRG Root X1:
+      `openssl s_client -connect manager.phosphor-phreak.de:443 -servername manager.phosphor-phreak.de -showcerts </dev/null`
+      zeigt einen RSA-Schlüssel (`Server public key is 2048 bit` oder
+      `4096 bit`, kein `ECDSA`), und das letzte `i:` der Kette lautet
+      `ISRG Root X1`. Steht dort eine neuere Let's-Encrypt-Wurzel, prüfen, ob
+      die Firmware sie eingebettet hat (Root YR).
+- [ ] chrony läuft auf dem VPS und ist synchron (`chronyc tracking`,
+      `Leap status : Normal`). Die Uhr des Managers ist die Uhr der Show.
+- [ ] Basicauth überall außer `/stand/`:
+      `curl -s -o /dev/null -w '%{http_code}\n' https://manager.phosphor-phreak.de/api/draft`
+      ergibt `401`, und
+      `curl -s -X POST -d '{}' https://manager.phosphor-phreak.de/stand/v1/poll`
+      ergibt `{"error":"malformed poll"}` vom Manager, nicht `401`.
+- [ ] Ein Sicherungslauf wie oben, dann
+      `tar tvf manager-….tar` listet `manager.sqlite3` und `fleet_key`.
+
+## Signierte Firmware für die Bildbibliothek
+
+**Risiko:** Ein Stromausfall während eines Firmware-Updates kann den betroffenen
+Stand unbrauchbar machen; eine Rettung per USB kann nötig sein. Automatische
+Wiederherstellung nach Stromausfall ist nicht garantiert. Andere Stände spielen
+unabhängig weiter. Die Erhaltung von Identität, Netz und Showdaten bei einer
+USB-Rettung ist erst nach Hardwareprüfung belegt, nicht vorausgesetzt. Bei
+gewöhnlichen Fehlern bleibt der lokale Rollback nach 120 Sekunden vorgesehen,
+sofern er möglich ist.
+
+Falls noch kein Firmware-Signaturschlüssel existiert, einmal auf dem
+Build-Rechner im Projektverzeichnis (Python-Umgebung aus `requirements.txt`,
+esptool 5.6.0) einen eigenen RSA-3072-Schlüssel für ESP-IDF-Signaturen v2
+erzeugen. Der Flottenschlüssel bleibt ausschließlich für die Anmeldung der
+Stände zuständig.
+
+```sh
+umask 077
+keys="$HOME/.config/phosphor-phreak"
+mkdir -p "$keys"
+.venv/bin/python -m espsecure generate-signing-key --version 2 "$keys/firmware-signing.pem"
+.venv/bin/python -m espsecure extract-public-key --version 2 \
+  --keyfile "$keys/firmware-signing.pem" "$keys/firmware_public.pem"
+```
+
+`firmware-signing.pem` separat auf einem verschlüsselten Offline-Datenträger
+sichern und die Wiederherstellung prüfen. Den privaten Schlüssel nur lokal
+oder in der unten beschriebenen geschützten GitLab-Variable verwenden. Nie auf den
+VPS, ins Repository, in Build-Artefakte oder Logs kopieren. Verwenden die
+Stände schon signierte Firmware, den bestehenden Schlüssel übernehmen:
+Ein Wechsel erfordert eine erneute USB-Installation.
+
+Nur `firmware_public.pem` auf dem VPS unter
+`/etc/phosphor-phreak/firmware_public.pem` ablegen (für UID 10001 lesbar).
+In `.env` `COMPOSE_FILE=compose.yaml:compose.firmware.yaml` ergänzen und den
+Manager wie oben neu bereitstellen. Bei Wiederherstellung auch diesen
+öffentlichen Schlüssel erneut installieren. Ohne Docker den Dateipfad mit
+`MANAGER_FIRMWARE_PUBLIC_KEY` setzen. Fehlt der Schlüssel, bleiben Uploads
+gesperrt. Die Datenbank enthält die hochgeladenen Anwendungen.
+
+### GitLab für Firmware-Signaturen einrichten
+
+GitLab CE hat weder Secrets Manager noch geschützte Umgebungen. Der Schlüssel
+liegt deshalb in geschützten CI/CD-Variablen, und die Rechte auf geschützte
+Branches und Tags entscheiden, wer an ihn herankommt (ADR 0004).
+
+1. Im GitLab-Projekt `v*` als geschützte Tags einrichten. Nur die für
+   Firmware-Releases zuständigen Personen dürfen diese Tags erstellen; nur
+   sie dürfen damit auch den manuellen Signierjob starten.
+2. Den Default-Branch und alle anderen geschützten Branches schützen:
+   Pushen für niemanden, Mergen nur für Maintainer, Änderungen an
+   `.gitlab-ci.yml` über Reviews. Jede Pipeline auf einem geschützten Branch
+   oder Tag erhält die geschützten Variablen; wer dort eine geänderte
+   `.gitlab-ci.yml` laufen lassen kann, kann den Schlüssel auslesen. Die
+   Maintainer-Rolle deshalb nur an die für Firmware-Releases zuständigen
+   Personen vergeben.
+3. Einen projektspezifischen, geschützten Docker-Runner (GitLab Runner 18.4
+   oder neuer) mit dem Tag `firmware-signing` registrieren. Keine Jobs ohne
+   Tag, keine Merge Requests, keinen privilegierten Modus oder gemeinsam
+   genutzte Arbeitsverzeichnisse für diesen Runner erlauben. Auf ihm laufen
+   `firmware-build` und `firmware-sign`: Der Signierjob signiert die Ausgabe
+   des Build-Jobs unverändert, deshalb darf auch der Build nicht auf einem
+   gemeinsam genutzten Runner laufen.
+4. Unter **Settings → CI/CD → Variables** zwei Projektvariablen anlegen,
+   beide **Protected**:
+   - `FIRMWARE_SIGNING_KEY_B64`, Typ **Variable**, Sichtbarkeit
+     **Masked and hidden**: der private Schlüssel als eine Base64-Zeile,
+     erzeugt mit `base64 -w0 "$keys/firmware-signing.pem"` (unter macOS
+     `base64 -i …`). Hidden lässt sich nur beim Anlegen wählen und der Wert
+     danach in der Oberfläche nicht mehr anzeigen. Lehnt GitLab das Maskieren
+     ab, die Variable nur geschützt anlegen; dann ist sie für Maintainer in
+     den Einstellungen lesbar.
+   - `FIRMWARE_PUBLIC_KEY`, Typ **File**, sichtbar: Inhalt des bereits für
+     den Manager verwendeten `firmware_public.pem`.
+
+   Die Base64-Zeile nicht in der Shell-History oder Dateien liegen lassen
+   (zum Beispiel direkt in die Zwischenablage kopieren) und keine Debug-Traces
+   (`CI_DEBUG_TRACE`) für die Pipeline aktivieren. Kein Job außer
+   `firmware-sign` darf die Variable verwenden.
+
+Für einen Release einen geschützten Tag wie `v0.4.0` auf einem geprüften
+Commit des Default-Branches erstellen. `firmware-build` baut zuerst ohne
+Schlüssel; anschließend `firmware-sign` manuell starten. Die Firmware-Version
+entspricht dem Tag ohne `v`. `signed.bin` und `SHA256SUMS` aus dem Signierjob,
+für USB zusätzlich `phosphor_phreak.bin` und `config/sdkconfig.json` aus dem
+Build-Job **derselben Pipeline**, herunterladen und zusammen aufbewahren.
+Die CI-Artefakte haben eine Aufbewahrungsfrist von 30 Tagen.
+Nur `signed.bin` ist für den Upload bestimmt. Den SHA-256-Wert vor dem
+Upload prüfen (`sha256sum -c SHA256SUMS`). GitLab veröffentlicht keine
+Firmware auf den Ständen.
+
+### Alternativ lokal bauen und signieren
+
+Die zusätzliche Build-Konfiguration aktiviert die Signaturprüfung bei
+Updates ohne Hardware Secure Boot. ESP-IDF verwendet dafür den öffentlichen
+Schlüssel im Signaturblock der laufenden, ursprünglich per USB installierten
+Anwendung. ESP-IDF und Rust wie unten einrichten, ein frisches
+Build-Verzeichnis verwenden und die Versionsnummer anpassen.
+
+```sh
+keys="$HOME/.config/phosphor-phreak"
+out="$PWD/firmware/build/signed"
+idf.py -C firmware -B "$out" -DSDKCONFIG="$out/sdkconfig" \
+  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.signed" \
+  -DIDF_TARGET=esp32c3 -DPROJECT_VER=0.4.0 build
+.venv/bin/python -m espsecure sign-data --version 2 \
+  --keyfile "$keys/firmware-signing.pem" -o "$out/signed.bin" "$out/phosphor_phreak.bin"
+.venv/bin/python -m espsecure verify-signature --version 2 \
+  --keyfile "$keys/firmware_public.pem" "$out/signed.bin"
+sha256sum "$out/signed.bin"
+```
+
+Nur nach erfolgreicher Prüfung **Stands → Firmware images** öffnen,
+`signed.bin` wählen und **Validate and upload** drücken. Version und volle
+SHA-256 mit dem lokalen Ergebnis vergleichen. Die Grenze von 1.966.080 Bytes
+schließt den Signatursektor ein. Dieselbe Datei für alle Stände aufbewahren:
+erneutes Signieren ändert den Hash. Auch ein älteres signiertes Netzwerkziel
+muss die Wiederherstellungskennung `PP-RECOVERY-PROTOCOL-4` tragen; ohne sie
+lehnt der Manager den Upload beziehungsweise ein bereits gespeichertes Ziel ab.
+Der Manager prüft sie in einem Anwendungssegment, der Stand im signierten
+Image. Die Kennung ist eine Zusicherung des Build-Verantwortlichen, kein
+Beweis für korrektes Verhalten.
+Ein Upload startet kein Update. **Delete image** entfernt
+ungenutzte Dateien; die Identität bleibt für die Historie erhalten.
+Der Build allein rüstet vorhandene Stände nicht nach.
+
+### Jeden Stand vor Netzwerk-Updates per USB aufrüsten oder retten
+
+Nur für bereits eingerichtete ESP32-C3 mit der unveränderten
+Stage-1-Partitionstabelle (`firmware/partitions.csv`) und Rollback-Bootloader.
+**Auch ein bereits über USB installierter älterer Updater muss einmalig auf
+diesen recovery-fähigen Build aufgerüstet werden.** Die Wiederherstellung nach
+einem Rollback läuft in der bisherigen Firmware; alte Builds können den neuen
+Zustand nicht nachträglich verstehen. Der Manager benötigt auf dem laufenden
+Stand Updater-Protokoll 4 **und** die Meldung `restore_rescue: 1`; frühere
+Updater-4-Builds ohne diese Erweiterung benötigen ebenfalls den USB-Schritt.
+Dies ist eine Standfähigkeit und nicht die Image-Kennung oben. Vor der Aufrüstung den Manager mit
+dieser Prüfung bereitstellen und alte Manager abschalten: Ein alter Manager
+kann die neue Sperre nicht durchsetzen. Erst nach dieser Aufrüstung und einer
+erfolgreichen Prüfung eines einzelnen Teststands Netzwerk-Updates einsetzen.
+Vor der Bestätigung muss auch das gestartete Ziel Updater 4 und
+`restore_rescue: 1` melden. Meldet es das nicht, wird es nicht bestätigt.
+Zuerst einen einzelnen Teststand wählen. MAC, Standnummer, laufende Release
+und Helligkeit festhalten. Einen bekannten funktionierenden signierten
+Build samt `config/sdkconfig.json`, `phosphor_phreak.bin`, `signed.bin`,
+SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
+
+1. Wie oben frisch bauen, signieren und prüfen oder die geprüften Dateien
+   aus derselben GitLab-Pipeline in einem Verzeichnis (`$out`) zusammenführen.
+   Den öffentlichen Schlüssel aus der eigenen gesicherten Quelle nehmen.
+   Nur den gewünschten Stand anschließen, Port prüfen und aus dem
+   Projektverzeichnis ausführen:
+
+   ```sh
+   .venv/bin/python -m firmware.upgrade --build "$out" \
+     --public-key "$keys/firmware_public.pem" --port /dev/ttyACM0
+   ```
+
+   Das Skript prüft Profil, Build und Signatur vor dem ersten USB-Zugriff. Es
+   verlangt zusätzlich die gesonderte Image-Kennung
+   `PP-USB-RECOVERY-PROTOCOL-4` für den USB-Marker; sie ist weder die OTA-
+   Image-Kennung noch die gemeldete Updater-Fähigkeit des laufenden Stands.
+   Es schreibt zuerst einen an den signierten Image-Hash und eine einmalige
+   Installationskennung gebundenen
+   Wiederherstellungsmarker in den freien Sektor 0x12000, dann die signierte
+   Anwendung einschließlich öffentlichem Schlüssel
+   nach `ota_0` (0x20000) und setzt die Bootauswahl zurück (0xf000–0x10fff).
+    Bootloader, Partitionstabelle, Identität, Testnetz, Release und Einstellungen
+    sowie `ota_1` werden nicht gezielt überschrieben; ihre Erhaltung ist ohne
+    Hardwareprüfung nicht garantiert. Nach erfolgreichem USB-Start und Prüfung von
+   Hash und initialer Bootauswahl (leer oder vom Bootloader als gültiges `ota_0`
+   eingetragen) löscht die Firmware ausschließlich `fw_trial` und `ota_seed`
+   aus NVS und speichert eine Installationsquittung `usb_done`, bevor sie den
+   Marker verbraucht. Ein unterbrochener Marker-Schreibvorgang wird anhand der
+   Quittung fortgesetzt, ohne einen späteren Trial erneut zu löschen. Bereits
+   teilweise verbrauchte Marker des vorigen Installers werden ebenfalls ohne
+   erneutes Löschen zu Ende verarbeitet. Ein zuvor unbekannter Manager-Rollout muss weiterhin
+   ausdrücklich behandelt werden. Keine Manager-Anmeldung,
+   keine eFuses, kein Hardware Secure Boot. Kein `erase-flash`, `idf.py flash`
+   oder `provision.py` verwenden: das Zwischenprodukt ist unsigniert.
+2. Version und SHA-256 abgleichen. Nach Reset im USB-Log bei 115200 Baud
+   `Running application signature verified` prüfen. Ohne Netz gespeicherte
+   Show und Helligkeit prüfen, dann am Reiserouter in **Stands** dieselbe MAC,
+   Standnummer, Release, Testnetz und neue Version bestätigen. BOOT-Hotspot
+   separat testen. Ergebnisse für Ticket 11 festhalten. Der signierte Build
+   unterstützt anschließend Firmware-Rollouts über den Manager; sie sind
+   unabhängig von diesem USB-Rettungsvorgang.
+3. Bei Abbruch, falschem Build oder fehlgeschlagener Prüfung den Stand
+   isolieren. BOOT halten, Reset kurz drücken, BOOT loslassen, Port erneut
+   prüfen und denselben Befehl mit einem gesicherten recovery-fähigen Build und
+   passendem öffentlichen Schlüssel wiederholen. Ein älteres inkompatibles Image
+   kann nicht per OTA installiert werden; der mitgelieferte USB-Upgrader lehnt
+   es ebenfalls ab. Ein anderer USB-Rettungsweg müsste vor einem solchen
+   Downgrade gesondert entwickelt und auf Hardware geprüft werden; für ihn gibt
+   es hier keine Zusage zur Erhaltung von Identität oder gespeicherten Daten.
+   Danach normal zurücksetzen und
+   Schritt 2 wiederholen. USB setzt die Bootauswahl zurück; für diesen
+   Vorgang gibt es keinen automatischen Rücksprung zur vorigen Anwendung.
+   Lässt sich die bisherige Anwendung bei einem unterbrochenen Rollback nicht
+   verifizieren, bleibt das Update gesperrt; den Stand isoliert per USB retten.
+    Ein Reset während der noch nicht dauerhaft gespeicherten Bestätigung soll
+    vorsichtshalber ebenfalls einen Rollback auslösen, sofern möglich, auch wenn
+    der neue Slot schon als gültig markiert wurde. Der Erfolg ist nicht garantiert.
+   Nach einer fehlgeschlagenen oder abgelaufenen Schaltfreigabe versucht der
+   Stand, die bisherige Bootauswahl wiederherzustellen, und startet nicht
+   selbständig in das Versuchsziel neu. Bootet bei einem Stromausfall während
+   der Wiederherstellung dennoch das Versuchsziel, soll es den verifizierten
+   bisherigen Slot erneut auswählen; bootet der bisherige Slot ohne gültigen
+   Selektor, soll er diesen neu anlegen. Diese Abläufe sind bislang nur mit
+   einem IDF-Quellcode-gestützten Flash-Modell für Unterbrechungen an
+   Schreibpräfixen getestet, nicht an Hardware oder bei beliebiger Flash-Korruption.
+   Wenn NVS oder Flash diese Wiederherstellung dauerhaft
+   verweigert, kann die Bootauswahl ungewiss bleiben: Stand isolieren und per
+   USB retten; ein Stromausfall in diesem Zustand ist nicht softwareseitig
+   auszuschließen.
 
 ## Show-Firmware per USB einrichten
 
-Voraussetzung: ESP-IDF 5.5.6 mit aktiviertem Build-Environment für ESP32-C3,
-Rust mit `rustup target add riscv32imc-unknown-none-elf` sowie Python mit
-PyYAML. Der Build geht von 4 MB Flash und einem SK6812-Streifen mit zwölf
-GRBW-Pixeln an GPIO3 aus. Diese Annahmen am ersten Board prüfen.
+### Im Manager
 
-1. `cp -n secrets.example.yaml secrets.yaml` und die lokalen WLAN-Zugangsdaten
-   eintragen. Den 2,4-GHz-Accesspoint auf einen festen Kanal stellen und
-   Client-Isolation ausschalten. Der Rechner muss UDP-Port 40403 für die
-   Statusmeldungen empfangen und TCP-Port 80 der Geräte erreichen können.
-2. `python firmware/provision.py --channel 6` (statt 6 den tatsächlichen
-   Kanal verwenden). Das erzeugt einmalig `fleet.key` und schreibt die
-   privaten Build-Einstellungen. **Denselben Schlüssel aufbewahren** und
-   dasselbe Image für die ganze Flotte verwenden. Firmware-Binaries enthalten
-   die lokalen Zugangsdaten; nicht öffentlich verteilen.
-3. `idf.py -C firmware set-target esp32c3`, dann
-   `idf.py -C firmware -DPROJECT_VER=0.3.3 build`. Den ersten Stand mit
-   `idf.py -C firmware -p /dev/ttyACM0 flash monitor` über USB einrichten.
-   Beim Wechsel von ESPHome ist dieser USB-Schritt wegen der eigenen
-   Partitionstabelle erforderlich.
+Im Manager aus dem Container-Image **Stands → USB setup** in Chrome oder Edge
+über HTTPS öffnen (lokal geht auch `localhost`). Ein Image wählen: die
+Standard-Firmware des Images (unsigniert) oder ein signiertes Image aus der
+Bibliothek mit USB-Wiederherstellung. Eine lokale `signed.bin` lädt das Feld
+darunter zuerst in die Bibliothek, wo der Manager sie prüft. Einen
+ESP32-C3-Stand mit 4 MB Flash anschließen und **Choose USB port and write**
+wählen. Der Browser liest den Stand und zeigt vor dem Schreiben, was er tut:
 
-### WLAN ohne erneuten USB-Flash wechseln
+- **USB upgrade**: Ein eingerichteter Stand erhält ein signiertes Image und
+  behält Standnummer, Testnetz und gespeicherte Show (wie
+  `python -m firmware.upgrade`). Der Manager muss für diese MAC dieselbe
+  Standnummer führen.
+- **USB setup** in allen anderen Fällen, auch mit eingetragener Nummer: Der
+  Stand wird beim Manager registriert und erhält einen neuen
+  Identitätsdatensatz. Ohne Nummer behält ein bekannter Stand seine
+  Standnummer, ein neuer erhält die kleinste freie. Für einen Ersatzstand die
+  Nummer des defekten Stands eintragen und **Take this number from the stand
+  that has it** ankreuzen (wie `--number` und `--replace`).
 
-Nach normalem Start **BOOT** etwa fünf Sekunden halten und loslassen,
-ohne RESET zu drücken. Ohne freigegebene Show öffnet der Stand die
-Einrichtung auch automatisch, wenn er beim Start innerhalb von 45 Sekunden
-keine IP erhält. Im Einrichtungsmodus pausiert die Show.
+Ein Stand mit signierter Firmware erhält nie die unsignierte Standard-Firmware.
+Hardwaregesicherte Stände und fremde Partitionslayouts werden abgelehnt.
+Gehört der Stand zu einem laufenden Firmware-Rollout, warnt der Browser.
+Danach den Streifen kontrollieren und nach einem USB setup den Aufkleber mit
+der angezeigten Standnummer anbringen. Falls der Browser beim Verbinden
+scheitert, BOOT halten, Reset kurz drücken und den Port erneut auswählen.
 
-Am Rechner mit `fleet.key` zeigt `python3 firmware/setup_password.py <MAC>`
-das individuelle Hotspot-Passwort. Ab 0.3.1 verwenden Hotspot und DHCP-Hostname
-denselben Namen. Firmware 0.3.2 kombiniert 64 Farbnamen mit 64 Lichtmotiven,
-z. B. `Phosphor-Berry-Bolt-2D9588`. Beim Update von 0.3.1 können sich
-die Wörter ändern; MAC, Zuordnung und Hotspot-Passwort bleiben gleich. Die beiden Wörter
-entsprechen dem Gerätenamen im Editor. Mit dem angezeigten Hotspot verbinden,
-**http://192.168.4.1/** öffnen und Netzname, Passwort sowie den festen
-2,4-GHz-Kanal (1–11) eingeben. Unterstützt wird WPA2-Personal, nicht
-802.1X. Sobald der Stand eine IP bekommt, speichert er die Einstellungen.
-Bei einem Fehlversuch erscheint der Hotspot erneut; die vorherige
-bestätigte Konfiguration bleibt erhalten. Ohne Eingabe startet der
-Stand nach zehn Minuten neu. Anschließend den Laptop mit dem Ziel-WLAN
-verbinden und im Editor die Geräteerkennung prüfen.
+Optional SSID und WPA2-Passwort des Testnetzes angeben; nur ein USB setup
+schreibt sie. Leer gelassen bleibt das gespeicherte Testnetz erhalten.
+
+Der Browser schreibt, was der Manager liefert, und prüft Signaturen nicht
+selbst (ADR 0004). Wer ein Image unabhängig vom Manager gegen den eigenen
+öffentlichen Schlüssel prüfen will, nutzt den USB-Upgrader auf der
+Kommandozeile.
+
+Signierte Images über den Browser erst bei der Veranstaltung verwenden, wenn
+alle Punkte je an einem Stand geprüft sind. Bis dahin bleibt der USB-Upgrader
+der Weg für signierte Stände:
+
+- [ ] USB setup mit signiertem Image an einem leeren Stand: startet, meldet
+      sich beim Manager, zeigt seine Nummer; ein späteres Netzwerk-Update wird
+      geprüft.
+- [ ] USB upgrade unsigniert → signiert: Standnummer, Testnetz und
+      gespeicherte Show bleiben, die Wiederherstellungsmarke wird verbraucht.
+- [ ] USB upgrade signiert → signiert, auch auf ein älteres Image mit
+      USB-Wiederherstellung.
+- [ ] Ablehnungen: signiert → unsigniert, eine Standnummer, die der Manager
+      anders führt, und ein fremdes Layout.
+
+### Auf der Kommandozeile
+
+Voraussetzung: aktiviertes ESP-IDF-Build-Environment für ESP32-C3 (zuletzt
+geprüft mit ESP-IDF 5.5.6; `idf.py --version` zeigt die aktive Version),
+Rust mit `rustup target add riscv32imc-unknown-none-elf` sowie die
+Python-Umgebung aus `requirements.txt` (`.venv`, mit esptool). Der Build geht
+von 4 MB Flash und einem SK6812-Streifen mit zwölf GRBW-Pixeln an GPIO3 aus.
+Diese Annahmen am ersten Board prüfen.
+
+1. `idf.py -C firmware set-target esp32c3`, dann
+   `idf.py -C firmware -DPROJECT_VER=0.3.3 build`. Ein Build passt für alle
+   Stände und enthält kein Geheimnis.
+2. Stand per USB anschließen und
+   `.venv/bin/python firmware/provision.py` starten. Das Skript liest die MAC,
+   meldet den Stand beim **Manager** an (Basicauth-Benutzer `operator`,
+   Passwort aus `MANAGER_PASSWORD` oder einmalig abgefragt und nie
+   gespeichert), erhält **Standnummer** und Standschlüssel und schreibt
+   Firmware und Identitätsdatensatz (0x11000) in einem esptool-Lauf. NVS mit
+   Show, Testnetz und Helligkeit bleibt erhalten. Ist der Manager nicht
+   erreichbar, wird nichts geflasht.
+3. Das Skript meldet „Stand N: check the strip, put the sticker on“. Den
+   Aufkleber mit der Standnummer anbringen.
+
+Optionen: `--loop` für mehrere Stände nacheinander (Passwort nur einmal),
+`--number N` für eine bestimmte Standnummer, `--replace` zusammen mit
+`--number`, um die Standnummer von einem anderen Stand zu übernehmen,
+`--port` und `--manager` (Standard `https://manager.phosphor-phreak.de`).
+Ein bekannter Stand behält seine Standnummer.
+
+### Testnetz per USB einstellen
+
+Mit `.venv/bin/python firmware/provision.py --wifi` fragt das Skript einmal
+nach SSID (1–32 UTF-8-Bytes) und verdeckt nach dem WPA2-Passwort (8–63
+UTF-8-Bytes). Mit `--loop` gelten beide Angaben für alle Stände des Laufs.
+Die Zugangsdaten gehen nur per USB an den Stand. Beim ersten Start ersetzt
+er das gespeicherte Testnetz **ohne Verbindungsprüfung**, auch wenn nur
+`40C3` erreichbar ist. Ohne `--wifi` bleibt das Testnetz erhalten.
+`40C3` hat weiterhin Vorrang. Das Testnetz lässt sich später per BOOT-Hotspot
+ändern.
+
+### Testnetz einstellen (BOOT-Hotspot)
+
+Ein Stand verbindet sich mit `40C3`, wenn er es sieht, sonst mit seinem
+gespeicherten **Testnetz** (WPA2-Personal), etwa dem Reiserouter. So stellt
+man das Testnetz ein:
+
+1. Nach normalem Start **BOOT** etwa vier Sekunden halten und loslassen,
+   ohne RESET zu drücken. Nur diese Geste öffnet den Hotspot. Während eine
+   Firmware zur Probe läuft, wirkt sie nicht.
+2. Der Stand startet neu und öffnet den Einrichtungs-Hotspot. Die Show
+   stoppt, der Streifen zeigt dauerhaft die **Standnummer**.
+3. Name und Passwort des Hotspots stehen im **Manager** im Reiter **Stands**
+   unter **Details** (*Setup hotspot*, *Hotspot password*). Das Passwort
+   leitet der Stand aus seinem Standschlüssel ab; ohne gültigen
+   Identitätsdatensatz öffnet er keinen Hotspot.
+4. Mit dem Hotspot verbinden, **http://192.168.4.1/** öffnen, Netzname und
+   Passwort des Testnetzes eingeben und speichern. Der Stand startet neu.
+   Sobald er im Testnetz eine Adresse bekommt, behält er die Einstellungen;
+   bis dahin bringt ein Neustart die vorherigen zurück. Ohne Eingabe startet
+   er nach zehn Minuten neu.
+
+Der Hotspot hält überall die Regeln der Venue für eigene Access Points ein:
+Kanal 1, 5 oder 9 (der am wenigsten belegte) mit 20 MHz, kein 802.11b,
+mindestens 12 Mbit/s, etwa 6 dBm und eine SSID, die mit `Phosphor-` beginnt.
+Den Hotspot nur abseits der Venue öffnen.
+
+### Ältere Firmware
+
+Firmware vor `firmware/provision.py` öffnet ihren Einrichtungs-Hotspot mit
+BOOT (etwa fünf Sekunden) oder automatisch, wenn sie ohne freigegebene Show
+beim Start innerhalb von 45 Sekunden keine IP erhält. Ab 0.3.1 verwenden
+Hotspot und DHCP-Hostname denselben Namen. Firmware 0.3.2 kombiniert 64
+Farbnamen mit 64 Lichtmotiven, z. B. `Phosphor-Berry-Bolt-2D9588`. Beim Update
+von 0.3.1 können sich die Wörter ändern; MAC, Zuordnung und Hotspot-Passwort
+bleiben gleich. Auf ihrer Einrichtungsseite werden zusätzlich der feste
+2,4-GHz-Kanal (1–11) und nach einem Fehlversuch erneut der Hotspot angezeigt.
 
 Für mehrere Stände kann ein Linux-Rechner mit NetworkManager die Einrichtung
 übernehmen. Den Namen der WLAN-Schnittstelle mit `nmcli device status` ablesen.
@@ -105,12 +545,12 @@ Show. **Identify** lässt den gewählten Stand blinken. **Take offline** und
 einen Ausfall und Wiedereinstieg. **End simulation** stellt den ursprünglichen
 Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel.
 
-1. Im Reiter **Fleet** mit **Open fleet key** den Schlüssel öffnen.
-   Geräte melden sich etwa einmal je Sekunde. Platznummer wählen, eine
-   Geräte-MAC auswählen, mit **Identify** blinken lassen und **Assign to
-   place** drücken. Auf dieselbe Weise kann ein Ersatzgerät einen Platz
+1. Im Reiter **Fleet** mit **Open fleet key…** den Schlüssel öffnen.
+   Geräte melden sich etwa einmal je Sekunde. Platznummer und Stand auswählen.
+   **Identify** lässt den Stand blinken. **Assign to place** weist ihm den
+   Platz zu. Auf dieselbe Weise kann ein Ersatzgerät einen Platz
    übernehmen. Nach einem Umbau das Projekt speichern.
-2. **Test on device** spielt die aktuelle Timeline ausschließlich auf dem
+2. **Test on stand** spielt die aktuelle Timeline ausschließlich auf dem
    ausgewählten Gerät ab. **End test** kehrt zur Freigabe zurück, spätestens
    nach zwei Minuten endet der Test auch ohne Editor.
 3. **Review release…** zeigt die Plätze, zugewiesenen Geräte und ihre
@@ -124,28 +564,24 @@ Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel
    Versionsstand prüfen; ein bereits freigegebenes Paket kann sich verbreiten.
 4. Die Übertragungsbestätigungen und die aktuellen Wiedergabemeldungen
    getrennt prüfen. Änderungen am Entwurf unterbrechen die Wiedergabe nicht.
-   **Restore previous…** gibt die vorherige auf dem Wartungslaptop gespeicherte
-   Fassung mit ihren damaligen Zuweisungen unter einer neuen Versionsnummer
-   frei. Der aktuelle Entwurf bleibt erhalten.
+   **Restore previous release** gibt die vorherige lokal gespeicherte Fassung
+   mit ihren damaligen Zuweisungen unter einer neuen Versionsnummer frei.
+   Der aktuelle Entwurf bleibt erhalten.
 5. **Apply brightness** sendet die Helligkeit an den gewählten Teilnehmer;
-   der Wert wird gespeichert und über Funk weitergegeben. Anschließend dürfen
-   Editor und Accesspoint abgeschaltet werden. Die Geräte bleiben auf ihrem
-   festgelegten Funkkanal. Direktkontakt im Raum ist Voraussetzung; es gibt
-   keine garantierte Funkreichweite oder feste Echtzeitgrenze.
+   der Wert wird auf diesem Gerät gespeichert. Anschließend dürfen
+   Editor und Accesspoint abgeschaltet werden.
 
-Ab Firmware 0.3.3 wartet ein zugewiesener Stand beim Kaltstart mit gespeicherter
-Mehrgeräte-Show bis zu zwei Sekunden auf seine Gruppe. Ohne Funkkontakt
-startet er die Show am Anfang. Sobald er einen spielenden Nachbarn mit
-derselben Show hört, übernimmt er dessen Zeitposition. Laufende Geräte
-spielen bei Funklücken lokal weiter.
-Nachzügler beziehen eine neuere freigegebene Fassung stückweise von ihren
-Nachbarn. Ein nur im Editor getesteter Entwurf wird nicht weiterverteilt.
+Ein Stand mit gespeicherter Show startet sie beim Kaltstart am Anfang und
+spielt bei Funklücken lokal weiter. Jeder Stand erhält eine Freigabe nur
+direkt vom Editor.
 
 ## Firmware-OTA und Abnahme
 
-Firmware-Updates im Wartungs-WLAN mit **Test firmware…** zuerst auf einem
-spielenden Stand prüfen. Als Datei `firmware/build/phosphor_phreak.bin`
-wählen (reines App-Image). Beim Update auf 0.3.3 überschreibt
+Im Wartungs-WLAN unter **Fleet** den Flottenschlüssel öffnen und im Hauptmenü
+**Maintenance…** wählen. Mit **Choose image…** das reine App-Image
+`firmware/build/phosphor_phreak.bin` öffnen. Mit **Test firmware…** das
+Image zuerst auf einem Stand prüfen, der die freigegebene Show abspielt.
+Beim Update auf 0.3.3 überschreibt
 `idf.py -C firmware -DPROJECT_VER=0.3.3 build` eine im Build-Verzeichnis
 gespeicherte ältere Versionsnummer. Der Editor wartet auf eine neue Boot-ID, den
 erwarteten Firmware-Build und die Rückkehr zur freigegebenen Show.
@@ -159,13 +595,23 @@ der Rückweg für einen nicht mehr per WLAN erreichbaren Stand.
 Abnahme mit drei Geräten: alle vier Farbkanäle einzeln prüfen. Den lila
 Puls auf A-B-C spielen, C nach links versetzen und den neuen Raumplan
 freigeben. Bei ausgeschaltetem Laptop und Accesspoint muss die Reihenfolge
-C-A-B erhalten bleiben. Taktgeber ausschalten, einen Nachzügler einschalten,
-die Gruppe neu starten und das Firmware-OTA einmal real durchführen. Beim
+C-A-B erhalten bleiben. Das Firmware-OTA einmal real durchführen. Beim
 Veranstaltungsaufbau auch einen harten Farbwechsel am entferntesten Platz
 prüfen. Softwaretests ersetzen diesen Funk- und Hardwaretest nicht.
 
-Lokale Tests (C-Compiler und OpenSSL-Entwicklungsdateien erforderlich):
+Lokale Tests (C-Compiler erforderlich):
 `sh editor/build-engine.sh && python3 -m unittest discover -s tests -v`.
+
+Optionale Browser-Tests mit Chromium in der Projektumgebung aus
+`requirements.txt`. Beide Skripte starten einen temporären Manager auf
+localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nötig.
+
+```sh
+.venv/bin/python -m pip install playwright==1.66.1
+.venv/bin/python -m playwright install chromium
+.venv/bin/python tests/browser_device_test_retry.py
+.venv/bin/python tests/browser_firmware_download.py
+```
 
 ## ESPHome als Hardware-Referenz
 

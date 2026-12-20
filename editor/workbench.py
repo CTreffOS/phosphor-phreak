@@ -7,18 +7,23 @@ import struct
 import tempfile
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
 from fleet import Fleet, TargetsChanged, reachable_targets, revision, validate_targets
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Adw, Gdk, GLib, Gtk
+from maintenance import Maintenance
 from plan import extend
+from presets import PRESETS
 from releases import Releases
 from show import DEFAULT, DIRECTIONS, EFFECTS, image, preview_image
 from simulation import SimulatedFleet
-from stand_name import stand_label
+from stand_name import friendly_name, stand_label
+from studio import confirmation
 
 
 def combo(values):
@@ -34,14 +39,12 @@ class CueColor(Gtk.Box):
 
     def __init__(self):
         super().__init__(spacing=8)
-        self.label = Gtk.Label(xalign=0, width_chars=12)
+        self.label = Gtk.Label(xalign=0, hexpand=True)
         self.append(self.label)
         self.picker = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False))
         self.append(self.picker)
-        self.append(Gtk.Label(label="White LED"))
         self.white = Gtk.SpinButton.new_with_range(0, 255, 1)
         self.append(self.white)
-        self.append(Gtk.Label(label="RGBW hex"))
         self.hex = Gtk.Entry(max_length=8, width_chars=8, max_width_chars=8)
         self.append(self.hex)
         self.syncing = False
@@ -84,8 +87,9 @@ class Workbench:
         self.busy = False
         self.net = None
         self.sim = None
-        self.build_timeline(tabs)
+        self.maintenance = None
         self.build_fleet(tabs)
+        self.build_timeline(tabs)
         self.tick = GLib.timeout_add_seconds(1, self.status)
         room.connect("close-request", self.close)
 
@@ -110,7 +114,10 @@ class Workbench:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         for side in ("top", "bottom", "start", "end"):
             getattr(page, "set_margin_" + side)(12)
-        tabs.append_page(page, Gtk.Label(label=name))
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.set_child(page)
+        tabs.append_page(scroll, Gtk.Label(label=name))
+        tabs.get_page(scroll).set_property("tab-expand", True)
         return page
 
     @staticmethod
@@ -123,24 +130,26 @@ class Workbench:
 
     def build_timeline(self, tabs):
         page = self.page(tabs, "Timeline")
-        track = Gtk.Box(spacing=10)
-        track.add_css_class("track")
-        page.append(track)
-        label = Gtk.Label(label="Cue sequence")
-        label.add_css_class("track-title")
-        track.append(label)
-        self.sequence = Gtk.DrawingArea(hexpand=True, content_height=36)
+        track = self.room.track
+        self.sequence = Gtk.DrawingArea(hexpand=True, content_height=50)
         self.sequence.set_draw_func(self.draw_sequence)
         click = Gtk.GestureClick()
         click.connect("pressed", self.select_segment)
         self.sequence.add_controller(click)
         self.sequence.set_cursor_from_name("pointer")
-        track.append(self.sequence)
+        strip = Gtk.Overlay(child=self.sequence)
+        self.playhead = Gtk.DrawingArea(can_target=False, visible=False)
+        self.playhead.set_draw_func(self.draw_playhead)
+        strip.add_overlay(self.playhead)
+        track.append(strip)
         self.length = Gtk.Label()
         track.append(self.length)
+        self.build_presets(track)
         self.cue = combo([])
-        row = self.line(page, "Cue", self.cue)
-        self.add_menu = Gtk.MenuButton(label="Add cue")
+        self.cue.set_hexpand(True)
+        self.cue.add_css_class("selected-cue")
+        row = self.line(page, self.cue)
+        self.add_menu = Gtk.MenuButton(icon_name="list-add-symbolic", tooltip_text="Add cue")
         popover = Gtk.Popover()
         options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         for effect in EFFECTS:
@@ -149,26 +158,177 @@ class Workbench:
         self.add_menu.set_popover(popover)
         row.append(self.add_menu)
         self.order_buttons = []
-        for name, action in [
-            ("Remove", self.remove),
-            ("Earlier", lambda *_: self.reorder(-1)),
-            ("Later", lambda *_: self.reorder(1)),
+        for icon, name, action in [
+            ("go-previous", "Move cue earlier", lambda *_: self.reorder(-1)),
+            ("go-next", "Move cue later", lambda *_: self.reorder(1)),
+            ("user-trash", "Remove cue", self.remove),
         ]:
-            self.order_buttons.append(self.room.button(row, name, action))
+            self.order_buttons.append(self.room.icon_button(row, icon, name, action))
         self.effect = combo(EFFECTS)
         self.seconds = Gtk.SpinButton.new_with_range(0.1, 3600, 0.1)
         self.direction = combo(DIRECTIONS)
         self.width = Gtk.SpinButton.new_with_range(1, 100, 1)
-        self.line(page, "Effect", self.effect, "Duration (s)", self.seconds)
-        self.motion = self.line(page, "Travel", self.direction, "Pulse width (%)", self.width)
+        self.section(page, "Cue")
+        self.field(page, "Effect", self.effect)
+        self.field(page, "Duration (s)", self.seconds)
+        self.motion = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        page.append(self.motion)
+        self.field(self.motion, "Travel", self.direction)
+        self.field(self.motion, "Pulse width (%)", self.width)
+        self.section(page, "Colors")
         self.base, self.accent = CueColor(), CueColor()
+        headers = self.line(page)
+        headers.add_css_class("readout")
+        headers.append(Gtk.Label(hexpand=True))
+        for title, field in (("RGB", "picker"), ("White LED", "white"), ("RGBW hex", "hex")):
+            label = Gtk.Label(label=title)
+            headers.append(label)
+            group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+            for widget in (label, getattr(self.base, field), getattr(self.accent, field)):
+                group.add_widget(widget)
         page.append(self.base)
         page.append(self.accent)
         row = self.line(page)
-        self.room.button(row, "Apply cue", self.apply).add_css_class("primary")
+        apply = self.room.button(row, "Apply cue", self.apply)
+        apply.set_hexpand(True)
+        apply.set_margin_top(6)
+        apply.add_css_class("primary")
         self.effect.connect("changed", self.effect_controls)
         self.cue.connect("changed", self.edit)
         self.reset()
+
+    def build_presets(self, track):
+        self.preset_cues = None
+        self.presets = Gtk.MenuButton(label="Presets", direction=Gtk.ArrowType.UP,
+                                      valign=Gtk.Align.CENTER)
+        track.append(self.presets)
+        popup = Gtk.Popover(halign=Gtk.Align.END)
+        self.presets.set_popover(popup)
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        popup.set_child(panel)
+        self.section(panel, "Timeline presets")
+        self.loops = Gtk.ListBox(activate_on_single_click=False)
+        self.loops.add_css_class("inventory")
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                    propagate_natural_height=True, max_content_height=342)
+        scroll.set_child(self.loops)
+        panel.append(scroll)
+        for name, cues in PRESETS.items():
+            duration = sum(q["seconds"] for q in cues)
+            strip = Gtk.DrawingArea(content_width=116, content_height=16)
+            strip.set_draw_func(self.draw_preset, preview_image(cues), duration)
+            row = Gtk.Box(spacing=12)
+            row.append(strip)
+            row.append(Gtk.Label(label=name, xalign=0, hexpand=True))
+            row.append(Gtk.Label(label=f"{duration:g} s"))
+            item = Gtk.ListBoxRow(child=row)
+            item.cues = cues
+            self.loops.append(item)
+        actions = self.line(panel)
+        self.append_preset = self.room.button(actions, "Append", lambda _: self.use_preset(False))
+        self.append_preset.set_hexpand(True)
+        self.room.button(actions, "Replace timeline", lambda _: self.use_preset(True)).add_css_class("primary")
+        self.loops.connect("row-selected", self.preview_preset)
+        popup.connect("map", lambda _: self.loops.select_row(self.loops.get_row_at_index(0)))
+        popup.connect("unmap", self.end_preset)
+
+    def draw_preset(self, _, cr, width, height, blob, duration):
+        for x in range(width):
+            ms = int((x + 0.5) * duration * 1000 / width)
+            cr.set_source_rgb(*self.room.renderer.rgb(blob, 0.5, 0.5, ms, 100))
+            cr.rectangle(x, 0, 1, height)
+            cr.fill()
+
+    def preview_preset(self, _, row):
+        if row is None:
+            return
+        if self.preset_cues is None:
+            self.previous_start = self.room.start
+        self.preset_cues = row.cues
+        self.room.blob = preview_image(self.preset_cues)
+        if self.room.start is None:
+            self.room.preview()
+        else:
+            self.room.start = time.monotonic()
+        self.update_track()
+        fits = len(self.room.cues) + len(self.preset_cues) <= 32
+        self.append_preset.set_sensitive(fits)
+        self.append_preset.set_tooltip_text(None if fits else "A timeline can hold 32 cues.")
+
+    def end_preset(self, *_):
+        if self.preset_cues is None:
+            return
+        self.preset_cues = None
+        self.loops.unselect_all()
+        if self.previous_start is None:
+            if self.room.start is not None:
+                self.room.preview()
+        else:
+            self.room.start = self.previous_start
+        self.room.refresh_blob()
+        self.update_track()
+
+    def use_preset(self, replace):
+        if not self.preset_cues or (not replace and len(self.room.cues) + len(self.preset_cues) > 32):
+            return
+        cues = copy.deepcopy(self.preset_cues)
+        self.presets.popdown()
+        self.end_preset()
+
+        def apply():
+            index = 0 if replace else len(self.room.cues)
+            self.room.cues = self.room.cues[:index] + cues
+            self.room.tabs.set_current_page(1)
+            self.reset(index)
+            if self.room.start is None:
+                self.room.preview()
+            self.room.start = time.monotonic() - sum(q["seconds"] for q in self.room.cues[:index])
+
+        pending = self.cue_fields() != self.room.cues[self.cue.get_active()]
+        if pending or (replace and self.room.cues != [DEFAULT]):
+            dialog = confirmation(
+                "Replace the current timeline?" if replace else "Append this preset?",
+                "Unapplied cue edits will be lost." if pending else
+                "The room and stand assignments will stay the same.",
+                "Replace" if replace else "Append",
+            )
+
+            def response(_, choice):
+                if choice == "accept":
+                    apply()
+
+            dialog.connect("response", response)
+            dialog.present(self.room)
+        else:
+            apply()
+
+    def update_track(self):
+        cues = self.preset_cues or self.room.cues
+        self.length.set_text(f"{sum(q['seconds'] for q in cues):g} s loop")
+        self.sequence.queue_draw()
+
+    @staticmethod
+    def section(page, title):
+        label = Gtk.Label(label=title, xalign=0, margin_top=8)
+        label.add_css_class("section")
+        page.append(label)
+
+    def field(self, page, title, widget):
+        self.line(page, Gtk.Label(label=title, xalign=0, hexpand=True), widget)
+        widget.set_size_request(190, -1)
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [title])
+
+    def draw_playhead(self, _, cr, width, height):
+        if self.room.start is None:
+            return
+        duration = sum(q["seconds"] for q in (self.preset_cues or self.room.cues))
+        x = (time.monotonic() - self.room.start) % duration / duration * width
+        cr.set_source_rgb(0.012, 0.071, 0.008)
+        cr.rectangle(x - 2, 0, 4, height)
+        cr.fill()
+        cr.set_source_rgb(1, 1, 1)
+        cr.rectangle(x - 1, 0, 2, height)
+        cr.fill()
 
     def effect_controls(self, *_):
         effect = self.effect.get_active_text()
@@ -184,6 +344,7 @@ class Workbench:
         for i, cue in enumerate(self.room.cues):
             end += cue["seconds"]
             if clicked < end:
+                self.room.tabs.set_current_page(1)
                 self.cue.set_active(i)
                 break
 
@@ -192,11 +353,11 @@ class Workbench:
         for j, q in enumerate(self.room.cues):
             self.cue.append_text(f"{j + 1}. {q['effect']} ({q['seconds']:g}s)")
         self.cue.set_active(i)
-        self.length.set_text(f"{sum(q['seconds'] for q in self.room.cues):g} s loop")
+        self.update_track()
         self.room.refresh_blob()
 
     def draw_sequence(self, _, cr, width, height):
-        cues = self.room.cues
+        cues = self.preset_cues or self.room.cues
         duration = sum(q["seconds"] for q in cues)
         x = 0
         for i, q in enumerate(cues):
@@ -204,7 +365,7 @@ class Workbench:
             cr.set_source_rgb(
                 *(
                     (0.72, 0.56, 0.75)
-                    if i == self.cue.get_active()
+                    if i == (0 if self.preset_cues else self.cue.get_active())
                     else (0.46, 0.71, 0.29)
                 )
             )
@@ -217,7 +378,10 @@ class Workbench:
             cr.select_font_face("Hack")
             cr.set_font_size(12)
             cr.move_to(x + 8, height / 2)
-            cr.show_text(f"{i + 1:02}  {q['effect']}")
+            text = f"{i + 1:02}  {q['effect']}"
+            if span > 135:
+                text += f"  {q['seconds']:g}s"
+            cr.show_text(text if span > 88 else f"{i + 1:02}")
             # Show the cue as seen by a stand at the center of the room.
             blob = preview_image([q])
             samples = max(1, min(64, int(span)))
@@ -236,7 +400,7 @@ class Workbench:
         q = self.room.cues[i]
         count = len(self.room.cues)
         self.add_menu.set_sensitive(count < 32)
-        for button, enabled in zip(self.order_buttons, (count > 1, i > 0, i < count - 1)):
+        for button, enabled in zip(self.order_buttons, (i > 0, i < count - 1, count > 1)):
             button.set_sensitive(enabled)
         self.sequence.queue_draw()
         self.effect.set_active(EFFECTS.index(q["effect"]))
@@ -247,9 +411,9 @@ class Workbench:
         self.accent.hex.set_text(q["accent"])
         self.effect_controls()
 
-    def apply(self, *_):
+    def cue_fields(self):
         i = self.cue.get_active()
-        q = {
+        return {
             "effect": self.effect.get_active_text(),
             "direction": self.direction.get_active_text(),
             "seconds": self.seconds.get_value(),
@@ -261,6 +425,10 @@ class Workbench:
                 else self.room.cues[i]["accent"]
             ),
         }
+
+    def apply(self, *_):
+        i = self.cue.get_active()
+        q = self.cue_fields()
         try:
             preview_image([q])
         except ValueError as e:
@@ -268,7 +436,7 @@ class Workbench:
             return
         self.room.cues[i] = q
         self.reset(i)
-        self.room.message.set_text(f"Applied changes to cue {i + 1}.")
+        self.room.feedback(f"Applied changes to cue {i + 1}.")
 
     def add(self, effect):
         self.add_menu.popdown()
@@ -293,79 +461,84 @@ class Workbench:
 
     def build_fleet(self, tabs):
         page = self.page(tabs, "Fleet")
-        self.fleet_heading = Gtk.Label(label="Connect your fleet", xalign=0)
-        self.fleet_heading.add_css_class("section")
-        page.append(self.fleet_heading)
-        self.fleet_hint = Gtk.Label(
-            label="Join the maintenance WLAN, then open the key for your stands.",
-            xalign=0,
-            wrap=True,
-        )
-        page.append(self.fleet_hint)
-        row = self.line(page)
+        self.offline = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                               halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, vexpand=True)
+        page.append(self.offline)
+        self.offline.append(Gtk.Image(icon_name="network-wireless-symbolic", pixel_size=48))
+        title = Gtk.Label(label="Connect stands")
+        title.add_css_class("section")
+        self.offline.append(title)
+        self.offline.append(Gtk.Label(label="Join the maintenance WLAN first."))
         self.key_button = self.room.button(
-            row, "Open fleet key…", lambda _: self.action(self.keyfile)
+            self.offline, "Open fleet key…", lambda _: self.action(self.keyfile)
         )
         self.key_button.add_css_class("primary")
         self.sim_button = self.room.button(
-            row, "Simulate 3 stands", lambda _: self.action(self.rehearse)
+            self.offline, "Simulate 3 stands", lambda _: self.action(self.rehearse)
         )
+        row = self.line(page)
+        self.connected = row
+        row.set_visible(False)
+        self.fleet_heading = Gtk.Label(label="Stands", xalign=0, hexpand=True)
+        self.fleet_heading.add_css_class("section")
+        row.append(self.fleet_heading)
+        self.change_key = self.room.icon_button(
+            row, "document-open", "Open another fleet key", lambda _: self.action(self.keyfile)
+        )
+        self.change_key.set_visible(False)
+        self.end_sim = self.room.button(row, "End simulation", lambda _: self.action(self.rehearse))
+        self.end_sim.set_visible(False)
+        self.fleet_hint = Gtk.Label(label="Listening for stands…", xalign=0, visible=False)
+        page.append(self.fleet_hint)
         self.lights = Gtk.DrawingArea(hexpand=True, content_height=28)
         self.lights.set_draw_func(self.draw_lights)
-        row.append(self.lights)
+        page.append(self.lights)
         self.lights.set_visible(False)
         self.operations = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         page.append(self.operations)
         self.operations.set_visible(False)
         page = self.operations
-        self.devices = Gtk.ComboBoxText()
+        self.devices = Gtk.ListBox(activate_on_single_click=False)
+        self.devices.add_css_class("inventory")
+        self.devices.update_property([Gtk.AccessibleProperty.LABEL], ["Stands"])
+        self.devices.connect("row-selected", lambda *_: self.update_power())
+        scroll = Gtk.ScrolledWindow(propagate_natural_height=True, max_content_height=180)
+        scroll.set_child(self.devices)
+        page.append(scroll)
         self.device_labels = {}
-        row = self.line(page, "Stand", self.devices)
-        for text, fn in [
-            ("Assign to place", self.assign),
-            ("Identify", lambda: self.one("/identify")),
-        ]:
-            self.room.button(row, text, lambda _, f=fn: self.action(f))
+        row = self.line(page)
+        self.room.button(row, "Assign to place", lambda _: self.action(self.assign)).set_hexpand(True)
+        self.room.button(row, "Identify", lambda _: self.action(lambda: self.one("/identify")))
         self.power = self.room.button(
             row, "Take offline", lambda _: self.action(self.toggle_simulated)
         )
         self.power.set_visible(False)
-        self.devices.connect("changed", lambda *_: self.update_power())
-        row = self.line(page)
-        for text, fn in [
-            ("Test on device", self.test),
-            ("End test", lambda: self.one("/resume")),
-        ]:
-            self.room.button(row, text, lambda _, f=fn: self.action(f))
-        self.room.button(row, "Review release…", lambda _: self.action(lambda: self.release(False)))
-        self.restore = self.room.button(row, "Restore previous…", lambda _: self.action(lambda: self.release(True)))
-        self.restore_hint = Gtk.Label(xalign=0, wrap=True)
-        page.append(self.restore_hint)
+        row = self.line(page, Gtk.Label(label="Test on stand", xalign=0, hexpand=True))
+        self.room.icon_button(row, "media-playback-start", "Test on stand", lambda _: self.action(self.test))
+        self.room.icon_button(row, "media-playback-stop", "End test", lambda _: self.action(lambda: self.one("/resume")))
         self.level = Gtk.SpinButton.new_with_range(1, 100, 1)
         self.level.set_value(25)
-        row = self.line(page, "Brightness %", self.level)
-        self.room.button(
-            row, "Apply brightness", lambda _: self.action(self.brightness)
-        )
-        self.ota_test = self.room.button(
-            row, "Test firmware…", lambda _: self.action(lambda: self.firmware(False))
-        )
-        self.ota_batch = self.room.button(
-            row,
-            "Roll out firmware…",
-            lambda _: self.action(lambda: self.firmware(True)),
-        )
-        self.playback_status = Gtk.Label(xalign=0, wrap=True)
+        row = self.line(page, Gtk.Label(label="Brightness (%)", xalign=0, hexpand=True), self.level)
+        self.room.icon_button(row, "object-select", "Apply brightness", lambda _: self.action(self.brightness))
+        row = self.line(page)
+        row.set_margin_top(12)
+        title = Gtk.Label(label="Show", xalign=0, hexpand=True)
+        title.add_css_class("section")
+        row.append(title)
+        self.playback_status = Gtk.Label(xalign=1)
+        self.playback_status.add_css_class("readout")
+        row.append(self.playback_status)
         self.draft_status = Gtk.Label(xalign=0, wrap=True)
-        page.append(self.playback_status)
         page.append(self.draft_status)
+        row = self.line(page)
+        review = self.room.button(row, "Review release…", lambda _: self.action(lambda: self.release(False)))
+        review.add_css_class("primary")
+        review.set_hexpand(True)
+        self.restore = self.room.icon_button(row, "edit-undo", "Restore previous release", lambda _: self.action(lambda: self.release(True)))
         self.summary = Gtk.Label(xalign=0, wrap=True, selectable=True)
-        scroll = Gtk.ScrolledWindow(min_content_height=85)
-        scroll.set_child(self.summary)
-        page.append(scroll)
-        self.summary.set_text(
-            "Open your fleet key to discover stands on the maintenance WLAN."
-        )
+        details = Gtk.Expander(label="Release details", margin_top=6)
+        details.set_child(self.summary)
+        page.append(details)
 
     def rehearse(self):
         if self.sim:
@@ -382,7 +555,7 @@ class Workbench:
             ) = self.before_sim
             self.room.reference.set_text(reference)
             self.level.set_value(brightness)
-            self.room.message.set_text("Simulation ended. Your room plan is restored.")
+            self.room.feedback("Simulation ended. Your room plan is restored.")
         else:
             self.before_sim = (
                 self.room.nodes,
@@ -399,27 +572,16 @@ class Workbench:
             self.sim = self.net = SimulatedFleet()
             self.releases = Releases(self.net, Path(self.sim_dir.name))
             self.sim_tick = GLib.timeout_add(50, self.sim_frame)
-            self.room.message.set_text(
-                "Practice plan • Assign a virtual stand to each place, then release the show."
-            )
+            self.room.message.set_text("")
         enabled = bool(self.sim)
-        self.device_labels = {}
-        self.devices.remove_all()
-        self.key_button.set_visible(not enabled)
-        self.sim_button.set_label("End simulation" if enabled else "Simulate 3 stands")
-        self.ota_test.set_visible(not enabled)
-        self.ota_batch.set_visible(not enabled)
+        self.clear_stands()
+        self.offline.set_visible(not enabled)
+        self.connected.set_visible(enabled)
+        self.end_sim.set_visible(enabled)
         self.lights.set_visible(enabled)
         self.power.set_visible(enabled)
         self.operations.set_visible(enabled)
-        self.fleet_heading.set_text(
-            "Simulated fleet" if enabled else "Connect your fleet"
-        )
-        self.fleet_hint.set_text(
-            "Live simulated output. Identify a stand to see it blink."
-            if enabled
-            else "Join the maintenance WLAN, then open the key for your stands."
-        )
+        self.fleet_heading.set_text("Simulation" if enabled else "Stands")
         self.room.sync()
         self.reset()
         self.status()
@@ -450,8 +612,17 @@ class Workbench:
         self.update_power()
         self.status()
 
+    def selected_mac(self):
+        row = self.devices.get_selected_row()
+        return row.mac if row else None
+
+    def clear_stands(self):
+        self.device_labels = {}
+        while row := self.devices.get_row_at_index(0):
+            self.devices.remove(row)
+
     def update_power(self):
-        mac = self.devices.get_active_id()
+        mac = self.selected_mac()
         if self.sim and mac:
             self.power.set_label(
                 "Take offline" if self.sim.stands[mac].online else "Bring online"
@@ -469,10 +640,11 @@ class Workbench:
     def notify(self, text):
         GLib.idle_add(self.room.message.set_text, text)
 
-    def run(self, fn, finish=None):
+    def run(self, fn, finish=None, *, report=None):
         if self.busy or not self.net:
             raise ValueError("Open the fleet key first.")
         self.busy = True
+        notify = report or self.notify
 
         def worker():
             try:
@@ -480,22 +652,22 @@ class Workbench:
             except TargetsChanged as error:
                 changes = [f"{self.stand_label(m)} is now missing." for m in error.missing]
                 changes += [f"{self.stand_label(m)} is now reachable." for m in error.returned]
-                self.notify(" ".join([*changes, str(error)]))
+                notify(" ".join([*changes, str(error)]))
             except (ValueError, OSError, http.client.HTTPException) as e:
-                self.notify(f"Operation stopped: {e}")
+                notify(f"Operation stopped: {e}")
             else:
                 if finish:
                     GLib.idle_add(finish, result)
                 else:
-                    self.notify("Device confirmed the operation.")
+                    GLib.idle_add(self.room.feedback, "Device confirmed the operation.")
             finally:
                 GLib.idle_add(setattr, self, "busy", False)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def choose(self, title, callback):
+    def choose(self, title, callback, *, parent=None):
         d = Gtk.FileChooserNative.new(
-            title, self.room, Gtk.FileChooserAction.OPEN, "Open", "Cancel"
+            title, parent or self.room, Gtk.FileChooserAction.OPEN, "Open", "Cancel"
         )
 
         def response(d, r):
@@ -513,23 +685,25 @@ class Workbench:
                 raise ValueError("Expected a 32-byte fleet key.")
             if self.net:
                 self.net.close()
+            if self.maintenance:
+                self.maintenance.destroy()
+                self.maintenance = None
             self.net = Fleet(key)
-            self.sim_button.set_visible(False)
+            self.offline.set_visible(False)
+            self.connected.set_visible(True)
             self.releases = Releases(
                 self.net, Path(GLib.get_user_data_dir()) / "phosphor-phreak"
             )
-            self.fleet_heading.set_text("Fleet discovery")
-            self.fleet_hint.set_text("Listening for stands on the maintenance WLAN.")
-            self.device_labels = {}
-            self.devices.remove_all()
+            self.change_key.set_visible(True)
+            self.clear_stands()
             self.operations.set_visible(False)
             self.status()
-            self.room.message.set_text("Listening for authenticated stands.")
+            self.room.message.set_text("")
 
         self.choose("Open fleet key", open_key)
 
     def selected(self):
-        mac = self.devices.get_active_id()
+        mac = self.selected_mac()
         if not self.net or not mac:
             raise ValueError("Select a discovered stand first.")
         return mac
@@ -566,17 +740,29 @@ class Workbench:
             raise ValueError("Open the fleet key first.")
         p = self.releases.previous() if previous else self.project()
         title = "Restore previous release" if previous else "Review release"
-        dialog = Gtk.Dialog(title=title, transient_for=self.room, modal=True)
-        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        confirm = dialog.add_button("Release", Gtk.ResponseType.ACCEPT)
-        area = dialog.get_content_area()
-        scroll = Gtk.ScrolledWindow(min_content_width=390, max_content_height=350,
-                                    propagate_natural_height=True)
-        details = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        dialog = Adw.Dialog(title=title, follows_content_size=True)
+        view = Adw.ToolbarView()
+        view.add_css_class("release-review")
+        dialog.set_child(view)
+        header = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
+        header.add_css_class("studio-header")
+        heading = Gtk.Label(label=title)
+        heading.add_css_class("wordmark")
+        header.set_title_widget(heading)
+        view.add_top_bar(header)
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel)
+        confirm = Gtk.Button(label="Release", margin_start=16, margin_end=16, margin_bottom=16)
+        confirm.add_css_class("suggested-action")
+        view.add_bottom_bar(confirm)
+        scroll = Gtk.ScrolledWindow(min_content_width=430, propagate_natural_height=True,
+                                    max_content_height=300)
+        details = Gtk.Label(xalign=0, yalign=0, wrap=True, selectable=True)
         for side in ("top", "bottom", "start", "end"):
             getattr(details, "set_margin_" + side)(12)
         scroll.set_child(details)
-        area.append(scroll)
+        view.set_content(scroll)
         included = [place for place in p["nodes"] if place["active"]]
 
         def review():
@@ -614,19 +800,19 @@ class Workbench:
         approved, lines = review()
         details.set_text("\n".join(lines))
 
-        def respond(_, response):
+        def respond(_):
             nonlocal approved
-            if response == Gtk.ResponseType.ACCEPT:
-                current, lines = review()
-                if current != approved:
-                    changes = [f"{self.stand_label(m)} is now missing." for m in sorted(approved - current)]
-                    changes += [f"{self.stand_label(m)} is now reachable." for m in sorted(current - approved)]
-                    details.set_text("\n".join(changes + ["Review the updated targets.", ""] + lines))
-                    approved = current
-                    return
+            current, lines = review()
+            if current != approved:
+                changes = [f"{self.stand_label(m)} is now missing." for m in sorted(approved - current)]
+                changes += [f"{self.stand_label(m)} is now reachable." for m in sorted(current - approved)]
+                details.set_text("\n".join(changes + ["Review the updated targets.", ""] + lines))
+                approved = current
+                return
+            if confirm.get_sensitive():
                 self.run(lambda: self.releases.publish(p, True, self.notify, approved=current),
-                         self.room.message.set_text)
-            dialog.destroy()
+                         self.room.feedback)
+                dialog.close()
 
         def refresh_blocked_review():
             nonlocal approved
@@ -636,9 +822,9 @@ class Workbench:
             return True
 
         timer = GLib.timeout_add_seconds(1, refresh_blocked_review)
-        dialog.connect("unmap", lambda *_: GLib.source_remove(timer))
-        dialog.connect("response", respond)
-        dialog.present()
+        dialog.connect("closed", lambda *_: GLib.source_remove(timer))
+        confirm.connect("clicked", respond)
+        dialog.present(self.room)
 
     def brightness(self):
         m = self.selected()
@@ -646,22 +832,17 @@ class Workbench:
         v = revision(self.net)
         self.run(lambda: self.net.command(m, "/level", struct.pack("<QB", v, b)))
 
-    def firmware(self, batch):
+    def open_maintenance(self):
+        if self.sim:
+            raise ValueError("End simulation before opening Maintenance.")
         if not self.net:
-            raise ValueError("Open the fleet key first.")
-
-        def upload(path):
-            blob = path.read_bytes()
-            device = None if batch else self.selected()
-            places = copy.deepcopy(self.room.nodes)
-            self.run(
-                lambda: self.net.install_firmware(
-                    blob, test_device=device, places=places, progress=self.notify
-                ),
-                self.room.message.set_text,
-            )
-
-        self.choose("Open OTA application image", upload)
+            self.room.tabs.set_current_page(0)
+            self.key_button.grab_focus()
+            raise ValueError("Open your fleet key in Fleet to use Maintenance.")
+        if not self.maintenance:
+            self.maintenance = Maintenance(self)
+        self.maintenance.refresh()
+        self.maintenance.present()
 
     def stand_label(self, mac, version=None):
         if version is None and mac in self.device_labels:
@@ -671,46 +852,77 @@ class Workbench:
             return f"Stand {chr(65 + index)}"
         return stand_label(mac, version)
 
+    def display_names(self, snapshot):
+        names = {
+            mac: self.stand_label(mac) if self.sim else friendly_name(mac, legacy=node.version == "0.3.1")
+            for mac, node in snapshot.items()
+        }
+        counts = Counter(names.values())
+        return {
+            mac: name if counts[name] == 1 else self.stand_label(mac, snapshot[mac].version)
+            for mac, name in names.items()
+        }
+
     def status(self):
         if not self.net:
             return True
         snapshot = self.net.snapshot()
+        if self.maintenance and self.maintenance.get_visible():
+            self.maintenance.refresh()
         ids = sorted(snapshot)
         self.operations.set_visible(bool(ids or self.releases.entries))
-        if ids and not self.sim:
-            self.fleet_heading.set_text("Fleet control")
-            self.fleet_hint.set_text(
-                "Select a stand to identify it or assign it to a place on the map."
-            )
+        if not self.sim:
+            self.fleet_hint.set_visible(not ids)
         labels = {mac: self.stand_label(mac, snapshot[mac].version) for mac in ids}
         if labels != self.device_labels:
-            old = self.devices.get_active_id()
-            self.devices.remove_all()
+            old = self.selected_mac()
+            self.clear_stands()
+            names = self.display_names(snapshot)
             for mac, label in labels.items():
-                self.devices.append(mac, label)
-            self.devices.set_active(
-                ids.index(old) if old in ids else (0 if ids else -1)
-            )
+                row = Gtk.ListBoxRow(tooltip_text=label)
+                row.mac = mac
+                row.state = Gtk.Image()
+                row.place = Gtk.Label()
+                box = Gtk.Box(spacing=10)
+                box.append(row.state)
+                box.append(Gtk.Label(label=names[mac], xalign=0, hexpand=True, wrap=True))
+                box.append(row.place)
+                row.set_child(box)
+                self.devices.append(row)
+            if ids:
+                self.devices.select_row(self.devices.get_row_at_index(ids.index(old) if old in ids else 0))
             self.device_labels = labels
+        assignments = {p["device"]: p["id"] for p in self.room.nodes if p.get("device")}
+        for i, mac in enumerate(ids):
+            row = self.devices.get_row_at_index(i)
+            node = snapshot[mac]
+            if not self.net.reachable(node):
+                icon, state = "network-offline", "Offline"
+            elif node.playing:
+                icon, state = "media-playback-start", "Playing"
+            else:
+                icon, state = "media-playback-pause", "Idle"
+            row.state.set_from_icon_name(icon + "-symbolic")
+            row.state.set_tooltip_text(state)
+            row.state.update_property([Gtk.AccessibleProperty.LABEL], [state])
+            row.place.set_text(f"Place {assignments[mac]:02}" if mac in assignments else "Unassigned")
         rev, known, rows, playing = self.releases.playback(snapshot, time.monotonic())
-        self.restore.set_sensitive(self.releases.can_restore)
-        self.restore_hint.set_text("No previous release saved on this computer.")
-        self.restore_hint.set_visible(not self.restore.get_sensitive())
-        headline = "Playback: no release reported or saved."
+        self.restore.set_visible(self.releases.can_restore)
+        headline = "No release"
         if rev:
             if known:
-                headline = f"Playback: {playing} of {len(rows)} stands report playing release {rev}."
+                headline = f"{playing} of {len(rows)} playing"
             else:
-                headline = f"Playback: {playing} stands report playing. Total assigned unknown."
+                headline = f"{playing} playing"
         self.playback_status.set_text(headline)
-        lines = []
+        lines = [f"Release {rev}" if known else "Assigned total unknown."] if rev else []
         for place, mac, state, version in rows:
             prefix = f"Place {place:02} · " if place else ""
-            lines.append(f"{prefix}{self.stand_label(mac)}: {state}   {version}")
+            lines.append(f"{prefix}{self.stand_label(mac)}: {state} {version}")
         try:
             draft = image(self.room.nodes, self.room.cues, rev)
         except ValueError as error:
-            self.draft_status.set_text(f"Draft: {error}")
+            self.draft_status.set_text(str(error))
         else:
             if known:
                 project = known["project"]
@@ -718,9 +930,10 @@ class Workbench:
                 draft_places = [p["id"] for p in self.room.nodes if p["active"]]
                 matches = (released_places == draft_places and
                            draft == image(project["nodes"], project["cues"], rev))
-                self.draft_status.set_text("Draft matches release." if matches else "Draft has unreleased changes.")
+                self.draft_status.set_text("Up to date" if matches else "Unreleased changes")
             else:
-                self.draft_status.set_text("Draft: review assignments before release.")
+                self.draft_status.set_text("")
+        self.draft_status.set_visible(bool(self.draft_status.get_text()))
         if not known or not rev or known["project"]["nodes"] != self.room.nodes:
             for place in self.room.nodes:
                 if place["active"]:

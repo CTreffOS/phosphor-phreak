@@ -72,6 +72,15 @@ def image(nodes, cues, revision, preview=False):
     return bytes(data)
 
 
+def loop_ms(blob):
+    """The loop length of an image made by `image`, as the engine's `pp_length` adds it up."""
+    places, cues = blob[12], blob[13]
+    offset = 14 + places * 8
+    return sum(
+        struct.unpack_from("<H", blob, offset + i * 13 + 1)[0] * 100 for i in range(cues)
+    )
+
+
 def document(text):
     d = json.loads(text)
     if not isinstance(d, dict):

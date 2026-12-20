@@ -1,0 +1,13 @@
+@import url("studio.css");
+
+@define-color workspace #10240E;
+@define-color control #1B3418;
+@define-color foreground @paper;
+@define-color readout #B1CD9E;
+@define-color outline #719467;
+
+.studio notebook tab:checked { box-shadow: inset 0 -3px @leaf; }
+.studio .primary:focus-visible, .studio .selected-cue button:focus-visible,
+.studio .inventory row:selected:focus-visible, .studio .room-reference > button:focus-visible {
+  outline-color: @ink;
+}
