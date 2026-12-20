@@ -2,6 +2,9 @@
 // PP01 images the Manager builds; the page never encodes a show itself.
 
 import { MAX_CUES, MAX_PLACES } from "./model";
+import type { Point } from "./plan";
+
+type RGBW = [number, number, number, number];
 
 const PAGE = 65536;
 const HEADER_BYTES = 14;
@@ -40,7 +43,7 @@ export function load() {
 export class Show {
   pp01: Uint8Array;
   length: number;
-  spots = new Map<string, number[]>();
+  spots = new Map<string, Point>();
   constructor(pp01: Uint8Array) {
     if (pp01.length > MAX_IMAGE) throw new Error("The show image is too large.");
     this.pp01 = pp01;
@@ -66,10 +69,11 @@ export class Show {
   }
 
   // The RGBW bytes at plan position (x, y), each 0–255, `ms` into the loop.
-  rgbw(x: number, y: number, ms: number) {
+  rgbw(x: number, y: number, ms: number): RGBW {
     const { exports, base } = engine;
     exports.pp_color(this.hold(), this.pp01.length, x, y, Math.floor(ms) % this.length, base + OUT);
-    return [...new Uint8Array(exports.memory.buffer, base + OUT, 4)];
+    const bytes = new Uint8Array(exports.memory.buffer, base + OUT, 4);
+    return [bytes[0], bytes[1], bytes[2], bytes[3]];
   }
 
   // What the stand at `mac` shows `ms` into the loop, as a CSS colour; null if the
@@ -81,7 +85,7 @@ export class Show {
 }
 
 // RGBW as a screen colour, mixing the white LED into the RGB channels.
-export function css([r, g, b, w]: number[]) {
+export function css([r, g, b, w]: RGBW) {
   const mix = (c: number, tint: number) => Math.round(Math.min(255, c + w * tint));
   return `rgb(${mix(r, 1)}, ${mix(g, 0.88)}, ${mix(b, 0.65)})`;
 }

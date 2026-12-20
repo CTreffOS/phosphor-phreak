@@ -1,11 +1,13 @@
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
-import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, type PointerEvent } from "react";
 import * as draft from "./draft";
-import { notify, post, message } from "./api";
+import { post, message } from "./api";
+import { notify } from "./state";
+import { useIdentify } from "./useIdentify";
 import { assign, MAX_PLACES, newPlace, placeLabel, type Draft, type Place, type Stand } from "./model";
 import { drawRoom } from "./drawRoom";
-import { pick, size, clamp, moved } from "./plan";
+import { pick, size, clamp, moved, type Point } from "./plan";
 
 const arrows: Record<string, number[]> = {
   ArrowLeft: [-1, 0],
@@ -13,7 +15,7 @@ const arrows: Record<string, number[]> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
 };
-function pointer(e: PointerEvent<HTMLCanvasElement>) {
+function pointer(e: PointerEvent<HTMLCanvasElement>): Point {
   const box = e.currentTarget.getBoundingClientRect();
   return [e.clientX - box.left, e.clientY - box.top];
 }
@@ -24,8 +26,13 @@ export function Room({ stands, selected, select, compact }: Props) {
   const index = Math.max(0, Math.min(selected, places.length - 1));
   const place = places[index];
   const canvas = useRef<HTMLCanvasElement>(null);
-  const drag = useRef<{ at: number[]; origin: number[]; generation: number } | null>(null);
-  const [sending, setSending] = useState(false);
+  const drag = useRef<{
+    at: Point;
+    origin: Point;
+    generation: number;
+    position?: Point;
+  } | null>(null);
+  const { sending, identify } = useIdentify();
   const numbered = stands.filter((s) => s.number != null).sort((a, b) => a.number! - b.number!);
   const stand = numbered.find((s) => s.number === place?.stand);
   const assignments = new Map(places.map((p) => [p.stand, p]));
@@ -60,18 +67,6 @@ export function Room({ stands, selected, select, compact }: Props) {
         `Stand ${number} moved from place ${previous.number} to place ${place.number}. Place ${previous.number} has no stand now.`,
       );
   }
-  async function identify() {
-    if (!stand) return;
-    setSending(true);
-    try {
-      await post(`/api/stands/${stand.mac}/identify`);
-      notify(`Stand ${stand.number} will identify itself within a few seconds.`);
-    } catch (error) {
-      notify(`Identify failed: ${message(error)}`);
-    } finally {
-      setSending(false);
-    }
-  }
   async function reset() {
     if (!confirm("Throw away the draft and start again from the current release?")) return;
     try {
@@ -105,12 +100,20 @@ export function Room({ stands, selected, select, compact }: Props) {
         }}
         onPointerMove={(e) => {
           const d = drag.current;
-          if (!e.isPrimary || !d || d.generation !== draft.generation) return;
+          if (!current || !e.isPrimary || !d || d.generation !== draft.generation) return;
           const [px, py] = pointer(e);
-          const [x, y] = moved(d.origin, px - d.at[0], py - d.at[1], size(e.currentTarget));
-          edit({ x, y });
+          d.position = moved(d.origin, px - d.at[0], py - d.at[1], size(e.currentTarget));
+          const [x, y] = d.position;
+          drawRoom(e.currentTarget, { ...current, places: places.with(index, { ...place, x, y }) }, index);
         }}
-        onLostPointerCapture={() => (drag.current = null)}
+        onLostPointerCapture={() => {
+          const d = drag.current;
+          drag.current = null;
+          if (d?.position && d.generation === draft.generation) {
+            const [x, y] = d.position;
+            edit({ x, y });
+          }
+        }}
         onKeyDown={(e) => {
           const step = arrows[e.key];
           if (!step || !place) return;
@@ -220,7 +223,13 @@ export function Room({ stands, selected, select, compact }: Props) {
                 )}
               </select>
             </label>
-            <Button variant="default" id="place-identify" disabled={!stand || sending} onClick={identify}>
+            <Button
+              variant="default"
+              id="place-identify"
+              disabled={!stand || sending}
+              onClick={() => stand && identify(stand.mac, () =>
+                notify(`Stand ${stand.number} will identify itself within a few seconds.`))}
+            >
               Identify this stand
             </Button>
           </div>

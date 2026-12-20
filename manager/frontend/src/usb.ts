@@ -6,6 +6,7 @@ import {
   PARTITION_TABLE,
   identityRecord,
   inspectStand,
+  rolloutWarning,
   setupFiles,
   standChoice,
   testNetwork,
@@ -67,17 +68,6 @@ export async function loadBundle(): Promise<Bundle> {
   return { version, fileArray, ESPLoader, Transport };
 }
 
-async function rolloutWarning(mac: string) {
-  try {
-    const { rollout } = await get<Status>("/api/firmware/download?history=0");
-    return rollout?.active && rollout.targets.some((target) => target.mac === mac)
-      ? "\n\nThis stand is part of the running firmware rollout."
-      : "";
-  } catch {
-    return "";
-  }
-}
-
 async function write(
   loader: ESPLoader,
   fileArray: FlashFile[],
@@ -137,14 +127,16 @@ export async function install(
     );
     if ("refused" in plan) throw new Error(refusals[plan.refused]);
 
-    const warning = await rolloutWarning(mac);
+    const download = await get<Status>("/api/firmware/download?history=0").catch(() => undefined);
+    const warning = rolloutWarning(mac, download?.rollout);
+    const upgrade = plan.mode === "upgrade";
     const target = plan.number
       ? ` as Stand ${plan.number}${plan.replace ? ", taking the number from the stand that has it" : ""}`
       : plan.keeps
         ? ` as Stand ${plan.keeps} (keeps its number)`
         : " with the lowest free stand number";
     const preview =
-      plan.mode === "upgrade"
+      upgrade
         ? `USB upgrade of Stand ${plan.number} (${macText}) to ${image.label}.\nIts stand number, test network and stored release stay.`
         : `USB setup of ${macText}${target} with ${image.label}.\nA new identity record is written; the stored release stays.`;
     if (!window.confirm(`${preview}${warning}\n\nWrite now?`)) {
@@ -154,7 +146,7 @@ export async function install(
 
     let number = plan.number;
     let steps;
-    if (plan.mode === "upgrade") {
+    if (upgrade) {
       if (!image.signed) throw new Error(refusals.unsigned);
       steps = upgradeFiles(app, image.sha256, crypto.getRandomValues(new Uint8Array(16)));
     } else {
@@ -172,7 +164,7 @@ export async function install(
     }
     form.reset();
     const done =
-      plan.mode === "upgrade"
+      upgrade
         ? `Stand ${number} upgraded. Check the strip.`
         : `Stand ${number} set up. Check the strip and put on the stand number sticker.`;
     try {

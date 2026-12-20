@@ -169,10 +169,29 @@ def main():
                     page.click("#firmware-approve")
                     expect(page.locator("#download-status")).to_contain_text("Lights approved")
                     page.wait_for_function("!document.querySelector('#rollout-selection').hidden && document.querySelectorAll('#rollout-choices input:not(:disabled)').length === 2")
-                    page.locator("#rollout-choices input:not(:disabled)").first.check()
-                    assert page.locator("#rollout-choices input:checked").count() == 1
+                    choices = page.locator("#rollout-choices input:not(:disabled)")
+                    mac = choices.first.input_value()
+                    first = page.locator(f'#rollout-choices input[value="{mac}"]')
+                    first.check()
+
+                    def exclude_first(route):
+                        response = route.fetch()
+                        data = response.json()
+                        for target in data["targets"]:
+                            if target["mac"] == mac:
+                                target["reasons"] = ["Offline"]
+                        route.fulfill(response=response, json=data)
+
+                    page.route("**/download?*", exclude_first)
+                    expect(first).to_be_disabled()
+                    expect(first).not_to_be_checked()
+                    page.unroute("**/download?*")
+                    expect(first).to_be_enabled()
+                    expect(first).not_to_be_checked()
                     page.click("#rollout-select-all")
                     assert page.locator("#rollout-choices input:checked").count() == 2
+                    first.uncheck()
+                    first.check()
                     page.click("#rollout-start")
                     expect(page.locator("#rollout-status")).to_contain_text("Running")
                     page.reload()

@@ -1,8 +1,10 @@
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Fragment, useState, useRef, useEffect } from "react";
-import { get, post, usePoll, notify, message, clearNotice } from "./api";
-import { count, countdown, placeLabel, type Cue, type Place } from "./model";
+import { get, post, message } from "./api";
+import { notify, clearNotice } from "./state";
+import { usePoll } from "./usePoll";
+import { count, countdown, managerOffset, placeLabel, type Cue, type Place } from "./model";
 
 type Version = { revision: number; start_time: number };
 type Status = {
@@ -237,7 +239,7 @@ export function Release() {
         get<Status>("/api/release/status"),
         get<Review>("/api/release/review"),
       ]);
-      const offset = status.now - (performance.now() + sent) * 500;
+      const offset = managerOffset(status.now, sent);
       const history =
         data && data.status.release?.revision === status.release?.revision
           ? data.history

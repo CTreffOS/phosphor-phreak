@@ -1,12 +1,12 @@
 import { Button } from "@/components/ui/button";
 import { useState, type RefObject } from "react";
-import { MAX_CUES, withRGB, withWhite, loopMs, cueMs, type Cue } from "./model";
+import { MAX_CUES, directions, rgb, validRGBW, whitePercent, withRGB, withWhite, loopMs, cueMs, type Cue } from "./model";
 import { change } from "./draft";
 const roles = { Solid: ["Color"], Fade: ["Start color", "End color"], Pulse: ["Base color", "Pulse color"] };
 type Field<T> = { label: string; value: T; set: (value: T) => void };
 function Color({ id, label, value, set }: Field<string> & { id: string }) {
-  const [invalid, type] = useState<string>();
-  const percent = Math.round((parseInt(value.slice(6), 16) * 100) / 255);
+  const [invalid, setInvalid] = useState<string>();
+  const percent = whitePercent(value);
   return (
     <fieldset className="cue-color" id={id}>
       <legend>{label}</legend>
@@ -16,7 +16,7 @@ function Color({ id, label, value, set }: Field<string> & { id: string }) {
           className="rgb"
           aria-label={`${label}: RGB`}
           type="color"
-          value={"#" + value.slice(0, 6)}
+          value={rgb(value)}
           onChange={(e) => set(withRGB(value, e.target.value))}
         />
       </label>
@@ -42,13 +42,13 @@ function Color({ id, label, value, set }: Field<string> & { id: string }) {
           autoComplete="off"
           value={invalid ?? value}
           aria-invalid={invalid !== undefined}
-          onBlur={() => type(undefined)}
+          onBlur={() => setInvalid(undefined)}
           onChange={(e) => {
             const hex = e.target.value.toLowerCase();
-            if (/^[a-f0-9]{8}$/.test(hex)) {
-              type(undefined);
+            if (validRGBW(hex)) {
+              setInvalid(undefined);
               set(hex);
-            } else type(hex);
+            } else setInvalid(hex);
           }}
         />
       </label>
@@ -63,7 +63,7 @@ function NumberField({
   min,
   max,
 }: Field<number> & { id: string; min: number; max: number }) {
-  const [input, type] = useState<string>();
+  const [input, setInput] = useState<string>();
   const scale = 1 / min;
   const rounded = (n: number) => Math.round(n * scale) / scale;
   const valid = (n: number) => rounded(n) >= min && rounded(n) <= max;
@@ -79,9 +79,9 @@ function NumberField({
         inputMode={min === 1 ? "numeric" : "decimal"}
         value={input ?? value}
         aria-invalid={input !== undefined && !valid(+input)}
-        onBlur={() => type(undefined)}
+        onBlur={() => setInput(undefined)}
         onChange={(e) => {
-          type(e.target.value);
+          setInput(e.target.value);
           if (valid(+e.target.value)) set(rounded(+e.target.value));
         }}
       />
@@ -173,9 +173,9 @@ export function CueEditor({ cues, index, select, selectRef }: Props) {
             <select
               id="cue-direction"
               value={cue.direction}
-              onChange={(e) => edit({ direction: e.target.value })}
+              onChange={(e) => edit({ direction: directions[e.target.selectedIndex] })}
             >
-              {["Left to right", "Right to left", "Top to bottom", "Bottom to top"].map((d) => (
+              {directions.map((d) => (
                 <option key={d}>{d}</option>
               ))}
             </select>

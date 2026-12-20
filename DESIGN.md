@@ -6,6 +6,9 @@ colors:
   primary: "#75B54B"
   rule: "#3B5831"
   lilac: "#B78FBF"
+  grid: "#243B21"
+  scale: "#87AB82"
+  ring: "#7DAD82"
   dark-workspace: "#10240E"
   dark-control: "#1B3418"
   dark-readout: "#B1CD9E"
@@ -46,6 +49,11 @@ components:
     textColor: "{colors.paper}"
   divider-dark:
     backgroundColor: "{colors.dark-outline}"
+  room-grid:
+    backgroundColor: "{colors.grid}"
+    textColor: "{colors.scale}"
+  place-ring:
+    backgroundColor: "{colors.ring}"
 ---
 
 ## Overview
@@ -60,7 +68,7 @@ Keep stand numbers and cue names visible beside their controls.
 | --- | --- | --- |
 | B | Ink | Light theme text and the header background |
 | A | Paper | Light workspace, dark theme text and header text |
-| 0 | Leaf | Primary actions and selection marks |
+| 0 | Leaf | Primary actions, selected cues, included places and positive status marks |
 | 9 | Rule | Light theme borders and secondary text |
 | 3 | Lilac | Notices and keyboard focus in the header |
 
@@ -68,6 +76,8 @@ The Manager adds four dark shades for the workspace, controls, readouts
 and outlines. Keep the header and primary button colors the same in both
 themes. Follow the system theme unless the operator saved an override.
 
+The room map uses three fixed shades on ink for grid lines, scale labels
+and place rings. Use leaf for the landmark and lilac for unassigned places.
 Pair each status color with a label or symbol. Keep the room grid legible
 in both themes. Theme changes must preserve cue swatches and simulated LED colors.
 

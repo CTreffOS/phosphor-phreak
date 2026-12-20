@@ -2,9 +2,15 @@ import { get, post } from "./api";
 import type { Device } from "./model";
 export type Image = { version: string; sha256: string; size: number; usb_recovery: boolean };
 export type Target = Device & { reasons: string[]; trial_capable: boolean };
+type AttemptState =
+  | "offered" | "downloading" | "verified" | "rebooting" | "confirming" | "unknown"
+  | "awaiting_visual" | "approved" | "rejected" | "rolled_back" | "rebooted"
+  | "ineligible" | "cancelled" | "withdrawn" | "failed";
+type QueueState = "queued" | "active" | "failed" | "complete" | "skipped";
+type RolloutState = "choosing" | "running" | "paused" | "stopped" | "complete" | "rejected";
 type Attempt = {
   id: number;
-  state: string;
+  state: AttemptState;
   offset: number;
   error: string | null;
   verification: string | null;
@@ -12,8 +18,8 @@ type Attempt = {
 };
 type QueueItem = Device & {
   position: number;
-  state: string;
-  attempt_state: string | null;
+  state: QueueState;
+  attempt_state: AttemptState | null;
   attempt: number | null;
   attempts: Attempt[];
   offset: number | null;
@@ -23,11 +29,11 @@ type QueueItem = Device & {
 export type Rollout = {
   id: number;
   active: boolean;
-  state: string;
+  state: RolloutState;
   sha256: string;
   reason: string | null;
   targets: QueueItem[];
-  first: Device & { version: string; state: string };
+  first: Device & { version: string; state: AttemptState };
   recovery: { position: number; can_retry: boolean } | null;
 };
 export type Status = {
@@ -50,7 +56,8 @@ export async function download(sha: string, history: boolean) {
   const status = await read(sha);
   return status.rollout?.active && status.rollout.sha256 !== sha ? read(status.rollout.sha256) : status;
 }
-const stateLabels: Record<string, string> = {
+type State = AttemptState | QueueState | RolloutState;
+const stateLabels: Record<State, string> = {
   offered: "Offered",
   verified: "Download verified",
   rebooting: "Waiting for reboot",
@@ -75,8 +82,8 @@ const stateLabels: Record<string, string> = {
   downloading: "Downloading",
   failed: "Download failed",
 };
-export const stateLabel = (state: string) => stateLabels[state];
-export const queueAttemptLabel = (state: string) => (state === "approved" ? "Confirmed" : stateLabel(state));
+export const stateLabel = (state: State) => stateLabels[state];
+export const queueAttemptLabel = (state: AttemptState | QueueState) => (state === "approved" ? "Confirmed" : stateLabel(state));
 export const targetLabel = (target: QueueItem) =>
   target.state === "skipped"
     ? stateLabel("skipped")

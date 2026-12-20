@@ -1,5 +1,6 @@
 import * as plan from "./plan";
-import { color, RING } from "./plan";
+import { sendJson } from "./api";
+import { color } from "./plan";
 import * as engine from "./engine";
 import { cueMs, loopMs, type Cue, type Place } from "./model";
 
@@ -7,11 +8,7 @@ const STRIP_SAMPLES = 64;
 const ROOM_CENTER = [128, 128] as const;
 
 export async function fetchShow(places: Place[], cues: Cue[]) {
-  const response = await fetch("/api/preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Manager": "1" },
-    body: JSON.stringify({ places, cues }),
-  });
+  const response = await sendJson("/api/preview", "POST", JSON.stringify({ places, cues }));
   if (!response.ok) {
     const answer = await response.json().catch(() => ({}));
     throw new Error(answer.error || `error ${response.status}`);
@@ -38,7 +35,7 @@ export function drawPreview(
       show && place.active ? show.light(live ? place.mac! : engine.previewMac(place.number), ms) : null;
     plan.drawPlace(ctx, x, y, place.number, {
       fill: light ?? color("--rule"),
-      ring: light ? RING : color("--rule"),
+      ring: light ? color("--ring") : color("--rule"),
     });
   }
 }
@@ -63,7 +60,7 @@ export function drawStrip(
   all.forEach((cue, i) => {
     const cueLength = cueMs(cue);
     const span = (width * cueLength) / total;
-    ctx.fillStyle = i === selected ? color("--lilac") : color("--leaf");
+    ctx.fillStyle = i === selected ? color("--leaf") : color("--paper");
     ctx.fillRect(x, 3, Math.max(1, span - 2), height - 12);
     ctx.save();
     ctx.beginPath();

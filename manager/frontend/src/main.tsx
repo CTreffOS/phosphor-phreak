@@ -3,7 +3,9 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "reac
 import { createRoot } from "react-dom/client";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { clearNotice, get, notice, notify, message, usePoll } from "./api";
+import { get, message } from "./api";
+import { clearNotice, notice, notify } from "./state";
+import { usePoll } from "./usePoll";
 import { load } from "./draft";
 import { Room } from "./Room";
 import { Timeline } from "./Timeline";
@@ -65,7 +67,7 @@ function Notice() {
       <span role="status" id="notice-text">
         {current?.text}
       </span>
-      <Button id="notice-dismiss" onClick={() => notice.set(null)}>
+      <Button variant="notice" id="notice-dismiss" onClick={() => notice.set(null)}>
         Dismiss
       </Button>
     </div>

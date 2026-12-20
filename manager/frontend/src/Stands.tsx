@@ -1,51 +1,53 @@
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Fragment, useState, useRef, useEffect, type ReactNode } from "react";
-import { post, notify, message } from "./api";
+import { post, message } from "./api";
+import { notify } from "./state";
+import { useIdentify } from "./useIdentify";
 import { placeLabel, count, type Inventory, type Stand } from "./model";
 import { addressText, lastSeen, networkText, clockText, playsText } from "./facts";
 import { MapPanel } from "./Map";
 import { Firmware } from "./Firmware";
 
 type Refresh = { refresh: () => void };
-function Level({ stand, value, refresh }: Refresh & { stand?: Stand; value?: number }) {
+function Level({ stand, value, refresh, inventory }: Refresh & { stand?: Stand; value?: number; inventory?: Inventory }) {
   const id = stand ? `adjust-${stand.mac}` : "fleet-brightness";
   const key = stand ? "adjustment" : "brightness";
   const path = stand ? `/api/stands/${stand.mac}/adjustment` : "/api/stands/brightness";
-  const [local, set] = useState<number>();
-  const [saving, save] = useState(false);
-  const [dragging, drag] = useState(false);
-  const [failed, fail] = useState(false);
+  const [local, setLocal] = useState<number>();
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<{ saved?: number }>();
+  useEffect(() => {
+    setResult(undefined);
+  }, [inventory]);
   const input = useRef<HTMLInputElement>(null);
   // Native change commits a drag once, while input updates the readout.
   useEffect(() => {
     const slider = input.current!;
     async function commit() {
-      save(true);
-      fail(false);
+      setSaving(true);
+      setResult(undefined);
       try {
         const saved = await post<Record<string, number>>(path, { [key]: slider.valueAsNumber });
-        set(saved[key]);
+        setResult({ saved: saved[key] });
       } catch (error) {
-        fail(true);
+        setResult({});
         notify(`Could not confirm brightness: ${message(error)}`);
       } finally {
-        save(false);
+        setLocal(undefined);
+        setSaving(false);
         refresh();
       }
     }
     slider.addEventListener("change", commit);
     return () => slider.removeEventListener("change", commit);
   }, [key, path, refresh]);
-  useEffect(() => {
-    if (!dragging && !saving) set(undefined);
-  }, [dragging, saving, value]);
-  const level = local ?? value ?? 25;
+  const level = local ?? result?.saved ?? value ?? 25;
   return (
     <div className="brightness">
       <label htmlFor={id}>{stand ? "Adjustment" : "Fleet brightness"} </label>
       <output id={stand ? undefined : "fleet-level"} htmlFor={id}>
-        {failed
+        {result && result.saved === undefined
           ? "Save unconfirmed"
           : `${level}%${saving ? " · Saving…" : local === undefined && value !== undefined ? " · Saved" : ""}`}
       </output>
@@ -59,15 +61,10 @@ function Level({ stand, value, refresh }: Refresh & { stand?: Stand; value?: num
         value={level}
         aria-label={stand ? `${standName(stand)} adjustment` : undefined}
         aria-describedby="brightness-help"
-        onPointerDown={() => {
-          drag(true);
-          set(level);
-        }}
-        onPointerCancel={() => drag(false)}
-        onPointerUp={() => drag(false)}
+        onPointerCancel={() => setLocal(undefined)}
         onChange={(e) => {
-          fail(false);
-          set(e.target.valueAsNumber);
+          setResult(undefined);
+          setLocal(e.target.valueAsNumber);
         }}
       />
     </div>
@@ -76,22 +73,19 @@ function Level({ stand, value, refresh }: Refresh & { stand?: Stand; value?: num
 function standName(s: Stand) {
   return s.number == null ? s.name : `Stand ${s.number}`;
 }
-function Card({ stand: s, now, refresh }: Refresh & { stand: Stand; now: number }) {
+function Readings({ values }: { values: Record<string, ReactNode> }) {
+  return Object.entries(values).map(([name, value]) => value != null && (
+    <Fragment key={name}>
+      <dt>{name}</dt>
+      <dd>{value}</dd>
+    </Fragment>
+  ));
+}
+function Card({ stand: s, inventory, refresh }: Refresh & { stand: Stand; inventory: Inventory }) {
   const [sent, setSent] = useState(0);
-  const [busy, setBusy] = useState(false);
-  async function identify() {
-    setBusy(true);
-    try {
-      await post(`/api/stands/${s.mac}/identify`);
-      setSent(Date.now());
-    } catch (error) {
-      notify(`Identify failed: ${message(error)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { sending, identify } = useIdentify();
   const facts = {
-    "Last seen": lastSeen(s.last_seen, now),
+    "Last seen": lastSeen(s.last_seen, inventory.now),
     Network: networkText(s),
     Signal: s.rssi == null ? null : `${s.rssi} dBm`,
     "Free memory": s.free_heap == null ? null : `${Math.round(s.free_heap / 1024)} KiB free`,
@@ -124,37 +118,24 @@ function Card({ stand: s, now, refresh }: Refresh & { stand: Stand; now: number 
       <Button
         variant="default"
         className="row-span-2"
-        disabled={busy}
+        disabled={sending}
         aria-label={`Identify ${standName(s)}`}
-        onClick={identify}
+        onClick={() => identify(s.mac, () => setSent(Date.now()))}
       >
         {Date.now() - sent < 6000 ? "Sent" : "Identify"}
       </Button>
       <div className="plays">{playsText(s.plays)}</div>
-      <Level stand={s} value={s.adjustment} refresh={refresh} />
+      <Level stand={s} value={s.adjustment} inventory={inventory} refresh={refresh} />
       <div className="brightness">
         Brightness {s.effective_brightness}% · {s.brightness_status}
       </div>
       <dl className="facts">
-        {Object.entries(facts).map(
-          ([name, value]) =>
-            value != null && (
-              <Fragment key={name}>
-                <dt>{name}</dt>
-                <dd>{value}</dd>
-              </Fragment>
-            ),
-        )}
+        <Readings values={facts} />
       </dl>
       <details>
         <summary>Details</summary>
         <dl>
-          {Object.entries(details).map(([name, value]) => (
-            <Fragment key={name}>
-              <dt>{name}</dt>
-              <dd>{value}</dd>
-            </Fragment>
-          ))}
+          <Readings values={details} />
         </dl>
       </details>
     </li>
@@ -175,7 +156,7 @@ export function Stands({
       </MapPanel>
       <div>
         <Firmware active={active} />
-        <Level value={inventory?.brightness} refresh={refresh} />
+        <Level value={inventory?.brightness} inventory={inventory} refresh={refresh} />
         <p id="brightness-help">
           Release to save. At 0% the show is dark. Offline animation, the status pixel, stand number, Identify
           and setup displays stay visible.
@@ -184,12 +165,12 @@ export function Stands({
           {!inventory
             ? "Loading…"
             : !stands.length
-              ? "No stands yet. Provision one over USB."
+              ? "No stands yet. Set one up over USB."
               : `${count(stands.length, "stand")}, ${count(stands.filter((s) => s.problem).length, "problem")}`}
         </p>
         <ol className="stand-list" id="stand-list">
           {stands.map((s) => (
-            <Card key={s.mac} stand={s} now={inventory!.now} refresh={refresh} />
+            <Card key={s.mac} stand={s} inventory={inventory!} refresh={refresh} />
           ))}
         </ol>
       </div>

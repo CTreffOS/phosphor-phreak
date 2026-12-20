@@ -1,6 +1,8 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
-import { get, post, usePoll, clearNotice, notify, message } from "./api";
+import { get, post, message } from "./api";
+import { clearNotice, notify } from "./state";
+import { usePoll } from "./usePoll";
 import { useDraft } from "./draft";
 import { placeLabel, type Device } from "./model";
 const api = "/api/device-test";
@@ -10,11 +12,11 @@ type Answer = {
 };
 export function useDeviceTest() {
   const [answer, set] = useState<Answer>({ targets: [], test: null });
-  const [unknown, disconnect] = useState(false);
+  const [unknown, setUnknown] = useState(false);
   const [sending, send] = useState(false);
   function display(next: Answer) {
     set(next);
-    disconnect(false);
+    setUnknown(false);
   }
   usePoll(
     sending ? null : api,
@@ -22,7 +24,7 @@ export function useDeviceTest() {
     () => get<Answer>(api),
     display,
     () => {
-      disconnect(true);
+      setUnknown(true);
       set({ ...answer, targets: [] });
     },
   );
@@ -50,6 +52,7 @@ export function DeviceBanner({ device: { test, unknown, sending, change } }: Pro
             : `Place ${test.place} on Stand ${test.number ?? "?"} · ${test.name} · ${test.ending ? "ending · " : ""}${test.state} · ${Math.ceil(test.remaining / 1e6)}s ${test.state === "pending" ? "to start" : "remaining"}`)}
       </span>
       <Button
+        variant="notice"
         id="test-end"
         disabled={sending || test?.ending}
         onClick={() => test && change(`${api}/end`, { id: test.id })}

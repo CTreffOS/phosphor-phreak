@@ -1,25 +1,19 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
-import { get, message } from "./api";
-import { uploadImage, path, type Image } from "./firmwareApi";
+import { message } from "./api";
+import { uploadImage, type Image } from "./firmwareApi";
 import { loadBundle, install } from "./usb";
 
-export function UsbSetup({ refresh }: { refresh: () => void }) {
+type Props = { images: Image[]; refresh: () => Promise<Image[] | null>; error: string };
+export function UsbSetup({ images, refresh, error }: Props) {
   const [bundle, ready] = useState<Awaited<ReturnType<typeof loadBundle>>>();
-  const [images, setImages] = useState<Image[]>([]);
-  const [choice, choose] = useState("standard");
+  const [selected, choose] = useState("standard");
+  const missing = selected !== "standard" && !images.some((i) => i.sha256 === selected && i.usb_recovery);
   const [busy, setBusy] = useState(false);
   const [status, report] = useState("");
-  async function library(select?: string) {
-    const list = await get<Image[]>(path);
-    setImages(list);
-    const usable = list.filter((i) => i.usb_recovery);
-    const selected = usable.find((i) => i.sha256 === select) ?? usable[0];
-    choose(selected?.sha256 ?? "standard");
-    return selected?.sha256 === select;
-  }
   async function open() {
-    if (bundle || busy) return;
+    if (busy) return;
+    if (bundle) return refresh();
     if (!window.isSecureContext || !navigator.serial) {
       report("USB setup needs Chrome or Edge over HTTPS (or localhost).");
       return;
@@ -27,7 +21,9 @@ export function UsbSetup({ refresh }: { refresh: () => void }) {
     setBusy(true);
     report("Loading bundled firmware…");
     try {
-      const [files] = await Promise.all([loadBundle(), library()]);
+      const [files, list] = await Promise.all([loadBundle(), refresh()]);
+      if (!list) return;
+      choose(list.find((i) => i.usb_recovery)?.sha256 ?? "standard");
       ready(files);
       report("Ready. Plug in one stand.");
     } catch {
@@ -40,14 +36,17 @@ export function UsbSetup({ refresh }: { refresh: () => void }) {
     setBusy(true);
     report("Uploading to the firmware library…");
     try {
-      const { version, sha256 } = await uploadImage(file);
-      refresh();
-      const usable = await library(sha256);
-      report(
-        usable
-          ? `Firmware ${version} is in the library and selected.`
-          : `Firmware ${version} is in the library, but can't be installed over USB.`,
-      );
+      const { sha256, version } = await uploadImage(file);
+      const list = await refresh();
+      const image = list?.find((i) => i.sha256 === sha256);
+      if (!image) {
+        report("Could not find the uploaded image in the library.");
+        return;
+      }
+      if (image.usb_recovery) choose(sha256);
+      report(image.usb_recovery
+        ? `Firmware ${version} is in the library and selected.`
+        : `Firmware ${version} is in the library, but can't be installed over USB.`);
     } catch (error) {
       report(`Upload failed: ${message(error)}`);
     } finally {
@@ -76,9 +75,8 @@ export function UsbSetup({ refresh }: { refresh: () => void }) {
         autoComplete="off"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy || !bundle) return;
-          const entry = images.find((i) => i.sha256 === choice);
-          if (!entry && choice !== "standard") return;
+          if (busy || !bundle || missing || error) return;
+          const entry = images.find((i) => i.sha256 === selected);
           setBusy(true);
           try {
             await install(
@@ -104,7 +102,8 @@ export function UsbSetup({ refresh }: { refresh: () => void }) {
             <legend>Firmware</legend>
             <label>
               Image
-              <select id="usb-image" value={choice} onChange={(e) => choose(e.target.value)}>
+              <select id="usb-image" value={selected} onChange={(e) => choose(e.target.value)}>
+                {missing && <option disabled value={selected}>Choose another image</option>}
                 {bundle && <option value="standard">Standard firmware {bundle.version} (unsigned)</option>}
                 {images.map((i) => (
                   <option key={i.sha256} value={i.sha256} disabled={!i.usb_recovery}>
@@ -163,11 +162,13 @@ export function UsbSetup({ refresh }: { refresh: () => void }) {
               with a USB setup or the stand's setup hotspot.
             </p>
           </fieldset>
-          <Button type="submit" variant="default">Choose USB port and write</Button>
+          <Button type="submit" variant="default" disabled={missing || !!error}>
+            Choose USB port and write
+          </Button>
         </fieldset>
       </form>
       <p id="usb-setup-status" role="status">
-        {status}
+        {error || status}
       </p>
     </details>
   );

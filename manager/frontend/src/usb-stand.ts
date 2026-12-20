@@ -1,4 +1,5 @@
 import type { ESPLoader } from "esptool-js";
+import type { Rollout } from "./firmwareApi";
 export type FlashFile = { address: number; data: Uint8Array };
 type Choice = { number?: number; replace?: boolean };
 type Plan =
@@ -18,6 +19,14 @@ const OTA_DATA = 0xf000;
 const RECOVERY_MARKER = 0x12000;
 export const PARTITION_TABLE = 0x8000;
 const IDENTITY = 0x11000;
+
+export function rolloutWarning(mac: string, rollout: Rollout | null | undefined) {
+  if (rollout === undefined) return "\n\nCould not check whether this stand is part of a running firmware rollout.";
+  if (!rollout?.active) return "";
+  return rollout.first.mac === mac || rollout.targets.some((target) => target.mac === mac)
+    ? "\n\nThis stand is part of the running firmware rollout."
+    : "";
+}
 
 export function testNetwork(ssid: string, password: string) {
   if (!ssid && !password) return null;

@@ -9,6 +9,7 @@ const buttonVariants = cva(
       variant: {
         default: "bg-primary font-bold text-primary-foreground",
         outline: "bg-control text-foreground",
+        notice: "border-mast bg-transparent text-mast",
       },
     },
   },

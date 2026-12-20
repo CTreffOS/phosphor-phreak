@@ -1,5 +1,6 @@
 // The one draft every tab edits, saved about 500 ms after the last change.
-import { clearNotice, get, notify, store } from "./api";
+import { get, sendJson } from "./api";
+import { clearNotice, notify, store } from "./state";
 import type { Draft } from "./model";
 
 const SAVE_DELAY_MS = 500;
@@ -74,12 +75,7 @@ async function send(json: string, keepalive = false) {
   const sent = generation;
   let response;
   try {
-    response = await fetch("/api/draft", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", "X-Manager": "1" },
-      body: json,
-      keepalive,
-    });
+    response = await sendJson("/api/draft", "PUT", json, keepalive);
   } catch {
     notify("Can't reach the Manager. Your edit isn't saved yet; trying again…", "draft");
     return false;

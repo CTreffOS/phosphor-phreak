@@ -1,33 +1,24 @@
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { get, notify, message, clearNotice, usePoll } from "./api";
+import { get, message } from "./api";
+import { notify, clearNotice } from "./state";
+import { usePoll } from "./usePoll";
 import { change, useDraft, generation } from "./draft";
 import { load, Show } from "./engine";
 import { drawPreview, drawStrip, fetchShow } from "./preview";
-import { cueMs, loopMs, countdown, MAX_CUES, type Cue, type Place } from "./model";
+import { cueMs, loopMs, countdown, MAX_CUES, type Cue } from "./model";
 import { CueEditor } from "./CueEditor";
+import { useLive } from "./useLive";
 import { MapPanel } from "./Map";
 
 type Presets = Record<string, Cue[]>;
-type Release = { start_time: number; revision: number; places: Place[]; pp01: string };
-type Live = { now: number; playing: Release | null; next: Release | null };
-async function fetchLive() {
-  const sent = performance.now();
-  const answer = await get<Live>("/api/live");
-  const offset = answer.now - (sent + performance.now()) * 500;
-  await load();
-  function decode(r: Release | null) {
-    return r && { ...r, show: new Show(Uint8Array.from(atob(r.pp01), (c) => c.charCodeAt(0))) };
-  }
-  return { offset, playing: decode(answer.playing), next: decode(answer.next) };
-}
 const clock = (ms: number) => (ms / 1000).toFixed(1);
 export function Timeline({ active }: { active: boolean }) {
   const draft = useDraft();
   const [selected, select] = useState(0);
   const [live, setLive] = useState(false);
-  const [feed, setFeed] = useState<Awaited<ReturnType<typeof fetchLive>>>();
+  const feed = useLive(active && live);
   const [presets, setPresets] = useState<Presets>();
   const [preset, choose] = useState("");
   const [audition, setAudition] = useState<{ show: Show; start: number }>();
@@ -56,16 +47,6 @@ export function Timeline({ active }: { active: boolean }) {
       clearNotice("presets");
     },
     (e) => notify(`Can't load timeline presets: ${message(e)}`, "presets"),
-  );
-  usePoll(
-    active && live ? "live" : null,
-    5000,
-    fetchLive,
-    (data) => {
-      setFeed(data);
-      clearNotice("live");
-    },
-    (e) => notify(`Can't load what plays now: ${message(e)}`, "live"),
   );
   useEffect(() => {
     if (!active) return;
@@ -304,7 +285,9 @@ export function Timeline({ active }: { active: boolean }) {
           />
         )}
       </div>
-      {editable && cues && <CueEditor cues={cues} index={index} select={select} selectRef={cueSelect} />}
+      {editable && cues && (
+        <CueEditor key={generation} cues={cues} index={index} select={select} selectRef={cueSelect} />
+      )}
     </div>
   );
 }

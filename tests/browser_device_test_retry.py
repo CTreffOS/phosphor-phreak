@@ -52,36 +52,100 @@ def check_manager(page, base):
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.get_by_role("tab", name="Timeline").press("ArrowLeft")
     expect(page.locator("#room-plan")).to_be_visible()
-    canvas = page.locator("#room-plan")
-    bounds = canvas.bounding_box()
-    x = bounds["x"] + 53 + .2 * (bounds["width"] - 102)
-    y = bounds["y"] + 59 + .3 * (bounds["height"] - 105)
-    page.mouse.move(x, y)
-    page.mouse.down()
-    page.mouse.move(x + 25, y + 20)
-    page.mouse.up()
-    with page.expect_response(lambda r: r.request.method == "PUT") as saved:
-        canvas.press("Shift+ArrowRight")
-    moved = saved.value.request.post_data_json["places"][0]
-    assert moved["x"] > .3 and moved["y"] > .3
+    check_drag(page)
+    page.click("#place-identify")
+    expect(page.locator("#notice-text")).to_contain_text("Stand 1 will identify")
+    page.click("#notice-dismiss")
     page.get_by_role("tab", name="Stands").click()
+    identify = page.get_by_role("button", name="Identify Stand 1")
+    identify.click()
+    expect(identify).to_have_text("Sent")
     page.route("**/static/usb/manifest.json", lambda route: route.fulfill(status=404))
     page.locator("#usb-setup > summary").click()
     expect(page.locator("#usb-setup-status")).to_contain_text("files unavailable")
     page.unroute("**/static/usb/manifest.json")
     page.locator("#usb-setup > summary").click()
+    check_usb_library(page)
+    check_brightness(page)
+    check_timeline(page, base)
+    assert not external, external
+
+
+def check_usb_library(page):
+    images = [{"version": "1.1", "sha256": "a" * 64, "size": 8192, "usb_recovery": True}]
+    page.route("**/api/firmware", lambda route: route.fulfill(json=images))
+    page.route("**/static/usb/manifest.json", lambda route: route.fulfill(json={"version": "1.0", "files": []}))
+    page.route("**/static/usb/esptool.js", lambda route: route.fulfill(
+        body="export class ESPLoader {}; export class Transport {}", content_type="text/javascript"))
+    page.locator("#usb-setup > summary").click()
+    expect(page.locator("#usb-setup button")).to_be_enabled()
+    expect(page.locator("#usb-image")).to_have_value(images[0]["sha256"])
+    images.clear()
+    page.locator("#firmware-library > summary").click()
+    expect(page.locator("#usb-image option:checked")).to_have_text("Choose another image")
+    expect(page.locator("#usb-setup button")).to_be_disabled()
+    page.select_option("#usb-image", "standard")
+    expect(page.locator("#usb-setup button")).to_be_enabled()
+    page.locator("#firmware-library > summary").click()
+    page.locator("#usb-setup > summary").click()
+    page.unroute("**/api/firmware")
+    page.unroute("**/static/usb/manifest.json")
+    page.unroute("**/static/usb/esptool.js")
+
+
+def check_drag(page):
+    canvas = page.locator("#room-plan")
+    bounds = canvas.bounding_box()
+    x = bounds["x"] + 53 + .2 * (bounds["width"] - 102)
+    y = bounds["y"] + 59 + .3 * (bounds["height"] - 105)
+    page.mouse.move(x, y)
+    writes = []
+    def record(request):
+        if request.method == "PUT":
+            writes.append(request)
+    page.on("request", record)
+    page.mouse.down()
+    page.mouse.move(x + 25, y + 20)
+    page.wait_for_timeout(750)
+    assert not writes, "The draft was saved before the drag ended"
+    with page.expect_response(lambda r: r.request.method == "PUT") as dragged:
+        page.mouse.up()
+    page.remove_listener("request", record)
+    assert dragged.value.ok and len(writes) == 1
+    with page.expect_response(lambda r: r.request.method == "PUT") as saved:
+        canvas.press("Shift+ArrowRight")
+    moved = saved.value.request.post_data_json["places"][0]
+    assert moved["x"] > .3 and moved["y"] > .3
+
+
+def check_brightness(page):
     for slider in ("#fleet-brightness", f"#adjust-{MAC}"):
         level = page.locator(slider)
         old = int(level.input_value())
         key = "ArrowLeft" if old else "ArrowRight"
+        page.route("**/api/stands", lambda route: route.abort())
         with page.expect_response(lambda r: r.request.method == "POST") as saved:
             level.press(key)
         assert saved.value.ok
+        expect(page.locator("#notice-text")).to_contain_text("Can't load the stands")
         expect(level).to_have_value(str(old - 1 if old else 1))
+        page.unroute("**/api/stands")
         with page.expect_response(lambda r: r.request.method == "POST") as saved:
             level.press("ArrowRight" if old else "ArrowLeft")
         assert saved.value.ok
         expect(level).to_have_value(str(old))
+        expect(page.locator("#notice")).to_be_hidden()
+    level = page.locator("#fleet-brightness")
+    old = level.input_value()
+    page.route("**/api/stands/brightness", lambda route: route.abort())
+    level.press("ArrowLeft" if int(old) else "ArrowRight")
+    expect(page.locator("#notice-text")).to_contain_text("Could not confirm brightness")
+    page.unroute("**/api/stands/brightness")
+    expect(page.locator("#fleet-level")).to_have_text(f"{old}% · Saved")
+    page.click("#notice-dismiss")
+
+
+def check_timeline(page, base):
     page.get_by_role("tab", name="Room").click()
     page.get_by_role("tab", name="Room").press("ArrowRight")
     expect(page.locator("#play")).to_be_enabled()
@@ -89,6 +153,13 @@ def check_manager(page, base):
     expect(page.locator("#play")).to_have_text("Pause")
     page.click("#play")
     expect(page.locator("#play")).to_have_text("Play")
+    original = page.request.get(base + "/api/draft").json()
+    page.route("**/api/draft", lambda route: route.fulfill(status=409, json={"draft": original}))
+    page.fill("#cue-seconds", "77")
+    expect(page.locator("#notice-text")).to_contain_text("changed on another device")
+    expect(page.locator("#cue-seconds")).to_have_value(f'{original["cues"][0]["seconds"]:g}')
+    page.unroute("**/api/draft")
+    page.click("#notice-dismiss")
     page.click("#cue-add")
     expect(page.locator("#cue-select")).to_have_value("1")
     page.get_by_role("tab", name="Stands").click()
@@ -112,7 +183,6 @@ def check_manager(page, base):
     expect(page.locator("#preview-status")).to_contain_text("no release plays yet")
     page.click("#view-draft")
     expect(page.locator("#play")).to_be_enabled()
-    assert not external, external
 
 
 def main():

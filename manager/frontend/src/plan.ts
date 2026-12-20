@@ -1,11 +1,9 @@
 type Size = { width: number; height: number };
+export type Point = [number, number];
 
 let css: CSSStyleDeclaration | undefined;
 export const color = (name: string) =>
   (css ??= getComputedStyle(document.documentElement)).getPropertyValue(name).trim();
-export const GRID = "#243B21";
-export const SCALE = "#87AB82";
-export const RING = "#7DAD82";
 
 export const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -27,17 +25,19 @@ export function pick(places: { x: number; y: number }[], x: number, y: number, b
   return distance <= 24 ? best : null;
 }
 
-// Where a place (x and y from 0 to 1) sits on a plan of this size.
-export function point(place: { x: number; y: number }, { width, height }: Size) {
-  return [52 + place.x * Math.max(1, width - 100), 58 + place.y * Math.max(1, height - 103)];
+function scale({ width, height }: Size): Point {
+  return [Math.max(1, width - 100), Math.max(1, height - 103)];
+}
+
+export function point(place: { x: number; y: number }, size: Size): Point {
+  const [width, height] = scale(size);
+  return [52 + place.x * width, 58 + place.y * height];
 }
 
 // Where a place at `origin` goes when dragged by (dx, dy) pixels.
-export function moved(origin: number[], dx: number, dy: number, { width, height }: Size) {
-  return [
-    clamp(origin[0] + dx / Math.max(1, width - 100)),
-    clamp(origin[1] + dy / Math.max(1, height - 103)),
-  ];
+export function moved(origin: Point, dx: number, dy: number, size: Size): Point {
+  const [width, height] = scale(size);
+  return [clamp(origin[0] + dx / width), clamp(origin[1] + dy / height)];
 }
 
 // A place at (x, y): a dot filled with `fill`, its ring, and its number beside it.
@@ -90,7 +90,7 @@ export function drawPlan(canvas: HTMLCanvasElement, reference = "") {
   ctx.lineWidth = 1;
   for (let i = 0; i <= 10; i++) {
     const [x, y] = point({ x: i / 10, y: i / 10 }, { width, height });
-    ctx.strokeStyle = GRID;
+    ctx.strokeStyle = color("--grid");
     ctx.beginPath();
     ctx.moveTo(x + 0.5, 49);
     ctx.lineTo(x + 0.5, height - 36);
@@ -99,7 +99,7 @@ export function drawPlan(canvas: HTMLCanvasElement, reference = "") {
     ctx.stroke();
     if (i % 2 === 0) {
       const label = String(i * 10).padStart(2, "0");
-      ctx.fillStyle = SCALE;
+      ctx.fillStyle = color("--scale");
       ctx.fillText(label, x - 9, height - 14);
       ctx.fillText(label, 10, y + 4);
     }

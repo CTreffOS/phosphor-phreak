@@ -7,10 +7,11 @@ export type Place = {
   stand: number | null;
   mac?: string;
 };
+export const directions = ["Left to right", "Right to left", "Top to bottom", "Bottom to top"] as const;
 export type Cue = {
   effect: "Solid" | "Fade" | "Pulse";
   seconds: number;
-  direction: string;
+  direction: (typeof directions)[number];
   width: number;
   base: string;
   accent: string;
@@ -51,6 +52,10 @@ export function countdown(us: number) {
   const seconds = Math.ceil(us / 1e6);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
+export function managerOffset(managerUs: number, sentMs: number) {
+  const midpointMs = (sentMs + performance.now()) / 2;
+  return managerUs - midpointMs * 1000;
+}
 export const MAX_PLACES = 255;
 export function newPlace(i: number): Place {
   const layer = Math.floor(i / 35),
@@ -80,6 +85,9 @@ export function cueMs(cue: Cue) {
   return 100 * (value - down === 0.5 && down % 2 === 0 ? down : Math.round(value));
 }
 export const loopMs = (cues: Cue[]) => cues.reduce((ms, c) => ms + cueMs(c), 0);
+export const validRGBW = (hex: string) => /^[a-f0-9]{8}$/.test(hex);
+export const rgb = (rgbw: string) => "#" + rgbw.slice(0, 6);
+export const whitePercent = (rgbw: string) => Math.round((parseInt(rgbw.slice(6), 16) * 100) / 255);
 export const withRGB = (rgbw: string, rgb: string) => rgb.slice(1) + rgbw.slice(6);
 export const withWhite = (rgbw: string, percent: number) =>
   rgbw.slice(0, 6) +

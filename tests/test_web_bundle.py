@@ -186,6 +186,19 @@ def usb_stand(call, *args):
 
 
 @unittest.skipUnless(NODE, "needs Node.js")
+class RolloutWarning(unittest.TestCase):
+    def test_warns_for_first_and_queued_stands_only_while_active(self):
+        rollout = {"active": True, "first": {"mac": "first"}, "targets": [{"mac": "queued"}]}
+        for mac in ("first", "queued"):
+            self.assertIn("running firmware rollout", usb_stand("rolloutWarning", mac, rollout)["value"])
+        self.assertEqual(usb_stand("rolloutWarning", "other", rollout)["value"], "")
+        rollout["active"] = False
+        self.assertEqual(usb_stand("rolloutWarning", "first", rollout)["value"], "")
+        self.assertEqual(usb_stand("rolloutWarning", "first", None)["value"], "")
+        self.assertIn("Could not check", usb_stand("rolloutWarning", "first")["value"])
+
+
+@unittest.skipUnless(NODE, "needs Node.js")
 class ReadIdentity(unittest.TestCase):
     """The browser reads the stand number from an identity record provision.py wrote."""
 

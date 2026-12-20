@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { useState } from "react";
-import { get, post, usePoll, message } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { get, post, message } from "./api";
+import { usePoll } from "./usePoll";
 import {
   download,
   path,
@@ -98,7 +99,8 @@ function Selection({ targets, id, act }: { targets: Target[]; id: number; act: A
   const [selected, set] = useState<string[]>([]);
   const [error, report] = useState("");
   const available = targets.filter(eligible).map((t) => t.mac);
-  const checked = selected.filter((mac) => available.includes(mac));
+  const checked = available.filter((mac) => selected.includes(mac));
+  if (checked.length !== selected.length) set(checked);
   function start(list: string[]) {
     if (!confirm(`Freeze this selection of ${list.length} remaining stands?`)) return;
     void act("rollout/start", { id, targets: list }, "Selection failed");
@@ -130,20 +132,22 @@ function Selection({ targets, id, act }: { targets: Target[]; id: number; act: A
         ))}
       </div>
       {error && !checked.length && <p role="alert">{error}</p>}
-      <Button
-        id="rollout-start"
-        variant="default"
-        onClick={() =>
-          checked.length
-            ? start(checked)
-            : report("Select at least one stand, or finish with the first stand only.")
-        }
-      >
-        Start selected stands
-      </Button>
-      <Button id="rollout-finish" onClick={() => start([])}>
-        Finish with first stand only
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          id="rollout-start"
+          variant="default"
+          onClick={() =>
+            checked.length
+              ? start(checked)
+              : report("Select at least one stand, or finish with the first stand only.")
+          }
+        >
+          Start selected stands
+        </Button>
+        <Button id="rollout-finish" onClick={() => start([])}>
+          Finish with first stand only
+        </Button>
+      </div>
     </div>
   );
 }
@@ -158,7 +162,7 @@ function Queue({ r, targets, act }: { r: Rollout; targets: Target[]; act: Action
           : [];
   return (
     <section id="firmware-rollout" aria-label="Firmware rollout">
-      <h3>Firmware rollout</h3>
+      <h3 className="section">Firmware rollout</h3>
       <p id="rollout-status" role="status">
         Rollout {r.id} · SHA-256 {r.sha256} · {stateLabel(r.state)}
         {r.reason && ` · ${r.reason}`}
@@ -238,9 +242,32 @@ function History({ data }: { data?: Status }) {
     </>
   );
 }
-export function Firmware({ active }: { active: boolean }) {
+function useLibrary(active: boolean) {
   const [images, setImages] = useState<Image[]>([]);
   const [libraryError, setError] = useState("");
+  const revision = useRef(0);
+  const refresh = useCallback(async () => {
+    const request = ++revision.current;
+    try {
+      const list = await get<Image[]>(path);
+      if (request === revision.current) {
+        setImages(list);
+        setError("");
+      }
+      return list;
+    } catch (error) {
+      if (request === revision.current) setError(`Can't load images: ${message(error)}`);
+      return null;
+    }
+  }, []);
+  useEffect(() => {
+    if (active) void refresh();
+  }, [active, refresh]);
+  return { images, libraryError, refresh };
+}
+
+export function Firmware({ active }: { active: boolean }) {
+  const { images, libraryError, refresh } = useLibrary(active);
   const [image, chooseImage] = useState("");
   const [stand, chooseStand] = useState("");
   const [history, showHistory] = useState(false);
@@ -249,23 +276,13 @@ export function Firmware({ active }: { active: boolean }) {
   const [statusError, report] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
-  const a = data?.attempt,
-    r = data?.rollout;
-  const sha = r?.active
-    ? r.sha256
+  const attempt = data?.attempt,
+    rollout = data?.rollout;
+  const sha = rollout?.active
+    ? rollout.sha256
     : (images.find((i) => i.sha256 === image)?.sha256 ?? images[0]?.sha256 ?? "");
   const targets = data?.targets ?? [];
   const mac = targets.find((t) => t.mac === stand && eligible(t))?.mac ?? targets.find(eligible)?.mac ?? "";
-  const refresh = usePoll(
-    active ? path : null,
-    0,
-    () => get<Image[]>(path),
-    (list) => {
-      setImages(list);
-      setError("");
-    },
-    (e) => setError(`Can't load images: ${message(e)}`),
-  );
   const reload = usePoll(
     active && !busy ? `${sha}:${history}` : null,
     2000,
@@ -291,22 +308,22 @@ export function Firmware({ active }: { active: boolean }) {
     }
   };
   const note =
-    a?.state === "unknown"
+    attempt?.state === "unknown"
       ? " · Silence does not prove rollback."
-      : a?.state === "rejected"
+      : attempt?.state === "rejected"
         ? " · Recover with a separate eligible signed rollout or USB."
         : "";
-  const progress = a
-    ? `Stand ${a.number} · ${a.name} · firmware ${a.version} · SHA-256 ${a.sha256} · ${stateLabel(a.state)} · ${a.offset} / ${a.size} bytes${a.error ? ` · ${a.error}` : ""}${note}`
+  const progress = attempt
+    ? `Stand ${attempt.number} · ${attempt.name} · firmware ${attempt.version} · SHA-256 ${attempt.sha256} · ${stateLabel(attempt.state)} · ${attempt.offset} / ${attempt.size} bytes${attempt.error ? ` · ${attempt.error}` : ""}${note}`
     : data
       ? "No update started."
       : "Loading…";
   return (
     <>
-      <UsbSetup refresh={refresh} />
+      <UsbSetup images={images} refresh={refresh} error={libraryError} />
       <Library images={images} refresh={refresh} error={libraryError} />
       <section id="firmware-updates" aria-label="Firmware updates">
-        <h3>Update one playing stand</h3>
+        <h3 className="section">Update one playing stand</h3>
         <p>
           Playback continues during download. The stand reboots after verification; watch its lights and
           approve or reject the exact image below. Older signed builds use the same checks.
@@ -330,7 +347,7 @@ export function Firmware({ active }: { active: boolean }) {
               <select
                 id="download-image"
                 required
-                disabled={r?.active}
+                disabled={rollout?.active}
                 value={sha}
                 onChange={(e) => chooseImage(e.target.value)}
               >
@@ -357,16 +374,16 @@ export function Firmware({ active }: { active: boolean }) {
               type="submit"
               id="download-start"
               disabled={
-                checkedImage !== sha || !!r?.active || !!a?.file || !mac || !sha || !!statusError || busy
+                checkedImage !== sha || !!rollout?.active || !!attempt?.file || !mac || !sha || !!statusError || busy
               }
             >
               Start update
             </Button>
-            {a?.file && ["offered", "downloading", "verified"].includes(a.state) && (
+            {attempt?.file && ["offered", "downloading", "verified"].includes(attempt.state) && (
               <Button
                 type="button"
                 id="download-cancel"
-                onClick={() => act("download/cancel", { id: a.id }, "Withdrawal failed")}
+                onClick={() => act("download/cancel", { id: attempt.id }, "Withdrawal failed")}
               >
                 Withdraw download
               </Button>
@@ -378,26 +395,26 @@ export function Firmware({ active }: { active: boolean }) {
           {failure && <p role="alert">{failure}</p>}
           <form
             id="firmware-isolation"
-            key={a?.id}
-            hidden={a?.state !== "unknown"}
+            key={attempt?.id}
+            hidden={attempt?.state !== "unknown"}
             onSubmit={(e) => {
               e.preventDefault();
               if (
-                a?.state !== "unknown" ||
+                attempt?.state !== "unknown" ||
                 !confirm(
                   "Have you personally verified this stand is powered off or isolated? Its unresolved attempt will be withdrawn.",
                 )
               )
                 return;
               const fields = Object.fromEntries(new FormData(e.currentTarget));
-              const queued = r?.targets.some((t) => t.attempt_state === "unknown" && t.attempt === a.id);
-              if (queued && r)
+              const queued = rollout?.targets.some((t) => t.attempt_state === "unknown" && t.attempt === attempt.id);
+              if (queued && rollout)
                 void act(
                   "rollout/control",
-                  { id: r.id, action: "isolate", attempt: a.id, ...fields },
+                  { id: rollout.id, action: "isolate", attempt: attempt.id, ...fields },
                   "Verification not recorded",
                 );
-              else void act("download/isolate", { id: a.id, ...fields }, "Verification not recorded");
+              else void act("download/isolate", { id: attempt.id, ...fields }, "Verification not recorded");
             }}
           >
             <p id="isolation-help">
@@ -418,7 +435,7 @@ export function Firmware({ active }: { active: boolean }) {
             </label>
             <Button type="submit">Record verification and withdraw</Button>
           </form>
-          <div id="firmware-visual" hidden={a?.state !== "awaiting_visual"}>
+          <div id="firmware-visual" hidden={attempt?.state !== "awaiting_visual"}>
             <p>
               Does this stand display the correct colors? Approval applies only to this image and rollout.
             </p>
@@ -429,14 +446,14 @@ export function Firmware({ active }: { active: boolean }) {
                 id={`firmware-${label.toLowerCase()}`}
                 onClick={() => {
                   if (
-                    a?.state === "awaiting_visual" &&
+                    attempt?.state === "awaiting_visual" &&
                     confirm(
-                      `${label} the lights on Stand ${a.number} for firmware ${a.version}?\nSHA-256: ${a.sha256}`,
+                      `${label} the lights on Stand ${attempt.number} for firmware ${attempt.version}?\nSHA-256: ${attempt.sha256}`,
                     )
                   )
                     void act(
                       "visual",
-                      { id: a.id, sha256: a.sha256, approved: label === "Approve" },
+                      { id: attempt.id, sha256: attempt.sha256, approved: label === "Approve" },
                       "Visual decision failed",
                     );
                 }}
@@ -445,7 +462,7 @@ export function Firmware({ active }: { active: boolean }) {
               </Button>
             ))}
           </div>
-          {r && <Queue key={r.id} r={r} targets={targets.filter((t) => t.mac !== a?.mac)} act={act} />}
+          {rollout && <Queue key={rollout.id} r={rollout} targets={targets.filter((t) => t.mac !== attempt?.mac)} act={act} />}
         </fieldset>
         <details id="rollout-history" onToggle={(e) => showHistory(e.currentTarget.open)}>
           <summary>Firmware rollout history</summary>

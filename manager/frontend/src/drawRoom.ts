@@ -1,5 +1,5 @@
 import * as plan from "./plan";
-import { color, RING, SCALE } from "./plan";
+import { color } from "./plan";
 import type { Draft } from "./model";
 export function drawRoom(canvas: HTMLCanvasElement, draft: Draft | null, selected: number) {
   const drawn = plan.drawPlan(canvas, draft?.top_edge);
@@ -11,11 +11,11 @@ export function drawRoom(canvas: HTMLCanvasElement, draft: Draft | null, selecte
     const unassigned = place.active && place.stand == null;
     plan.drawPlace(ctx, x, y, place.number, {
       fill: place.active ? color("--leaf") : color("--rule"),
-      ring: unassigned ? color("--lilac") : place.active ? RING : color("--rule"),
+      ring: unassigned ? color("--lilac") : place.active ? color("--ring") : color("--rule"),
       ringWidth: unassigned ? 2 : 1,
     });
     ctx.font = "10px Hack, monospace";
-    ctx.fillStyle = unassigned ? color("--lilac") : SCALE;
+    ctx.fillStyle = unassigned ? color("--lilac") : color("--scale");
     const label = place.stand != null ? `Stand ${place.stand}` : place.active ? "no stand" : "";
     ctx.fillText(label, x + 18, y + 17);
 
