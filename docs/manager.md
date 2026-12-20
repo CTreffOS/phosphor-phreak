@@ -1,0 +1,166 @@
+# Manager auf dem VPS
+
+Der **Manager** läuft als Container hinter dem vorhandenen Traefik im
+externen Netz `proxy-net`, ohne eigene Host-Ports. Die Datenbank liegt im
+benannten Volume `manager-data`. Basicauth schützt jeden Pfad außer
+`/stand/`. Die Stände signieren ihre Abfragen selbst.
+
+## VPS einrichten
+
+Führe die Befehle im Projektverzeichnis aus. Bei einem Umzug auf einen
+neuen VPS [stelle den vorhandenen Schlüssel wieder her](#wiederherstellung).
+
+1. Erzeuge den Flottenschlüssel einmalig außerhalb des Repositorys.
+   Reserviere UID 10001 auf dem VPS für den Container.
+
+   ```sh
+   sudo install -d -m 0700 /etc/phosphor-phreak
+   sudo sh -c 'umask 077; set -C; openssl rand -hex 32 > /etc/phosphor-phreak/fleet.key'
+   sudo chown 10001:10001 /etc/phosphor-phreak/fleet.key
+   ```
+
+   Der Container liest den Schlüssel als Docker-Secret `/run/secrets/fleet_key`.
+   Ohne ihn können sich die vorhandenen Stände nicht mehr anmelden.
+   Nimm ihn in jede [Sicherung](#sicherung) auf.
+2. `.env.example` nach `.env` neben `compose.yaml` kopieren (nicht in Git).
+   Den TLS-Entrypoint und den Cert-Resolver aus den Traefik-Labels eines
+   funktionierenden Nachbardienstes übernehmen. Der Resolver muss
+   RSA-Zertifikate ausstellen (`keyType`, Standard `RSA4096`), damit die
+   Kette bei ISRG Root X1 endet. Die Passwortzeile mit
+   `htpasswd -nB operator` (Paket `apache2-utils`) erzeugen und in einfachen
+   Anführungszeichen als `MANAGER_HTPASSWD` eintragen.
+3. DNS: A- und AAAA-Eintrag für `manager.phosphor-phreak.de` auf den VPS.
+
+## Image beziehen und starten
+
+Der VPS lädt das Manager-Image mit der Timeline-Vorschau aus der GitHub
+Container Registry unter `ghcr.io/ctreffos/phosphor-phreak`.
+GitHub Actions führt auf Pull Requests (auch aus Forks) die Tests aus und
+baut das Image samt Standard-Firmware für das USB-Setup nur zur Probe,
+ohne Registry-Login oder Signaturschlüssel. Der Default-Branch `main`
+veröffentlicht `latest` und den vollen Commit-SHA; Git-Tags veröffentlichen
+`git-<tag-slug>` und den Commit-SHA. Bei Tags wie `v0.4.0` trägt die
+Standard-Firmware im Image die Version `0.4.0`. Die Slugs bleiben wie bisher
+kleingeschrieben, mit Bindestrichen statt Sonderzeichen und auf 63 Zeichen
+begrenzt; `v0.4.0` wird also `git-v0-4-0`. Der Image-Job veröffentlicht erst
+nach erfolgreichen Tests. Er nutzt Docker Buildx auf frischen
+GitHub-gehosteten Ubuntu-Runnern, keine eigenen Runner. Der Image-Build
+entfernt vor dem Start von BuildKit die unbenutzten vorinstallierten
+Android-, .NET- und Swift-SDKs, damit das große ESP-IDF-Image Platz zum
+Entpacken hat; der freie Speicher steht davor und danach im Job-Log.
+Der Image-Build benötigt keine Flotten- oder Signaturschlüssel.
+
+Im GitHub-Repository Actions aktivieren; die Organisation muss das
+Veröffentlichen von Packages mit dem `GITHUB_TOKEN` erlauben. Der Workflow
+fordert `packages: write` nur für den Veröffentlichungsjob an. Nach dem
+ersten Push das Package in den GitHub-Package-Einstellungen auf **Public**
+setzen, wenn das Image ohne Anmeldung verfügbar sein soll. Ein öffentliches
+Repository macht sein Package nicht automatisch öffentlich. Bei öffentlichen
+Images braucht der VPS keinen Registry-Login. Für private Images einen
+klassischen Personal Access Token nur mit `read:packages` und Zugriff auf
+das Package verwenden und auf dem VPS mit `docker login ghcr.io -u USERNAME`
+anmelden (Token am Passwort-Prompt, nicht in der Befehlszeile).
+In `.env` `MANAGER_IMAGE` auf das Image setzen, für die Veranstaltung auf
+einen Tag oder Commit-SHA statt `latest`.
+
+Bereitstellen und aktualisieren, im Checkout auf dem VPS (gegebenenfalls
+vorher `MANAGER_IMAGE` anpassen):
+`git pull && docker compose pull && docker compose up -d`. Eine laufende
+Show auf den Ständen bemerkt einen Neustart des Managers nicht. Ein neues
+Image kann auch eine neue Standard-Firmware für das USB-Setup enthalten;
+sie vor weiteren Einrichtungen an einem Stand prüfen.
+
+## Von GitLab zu GitHub wechseln
+
+1. Vor dem ersten Firmware-Tag die Schutzregeln und die Signierumgebung
+   [für GitHub](firmware.md#github-für-firmware-signaturen-einrichten) anlegen. Es ist kein
+   neuer Signaturschlüssel nötig. GitLab-Runner nicht als GitHub-PR-Runner
+   wiederverwenden.
+2. Die Workflows nach `main` übernehmen. In GitHub Actions die Jobs
+   `tests` und `manager-image` erfolgreich abwarten; nach dem ersten Build
+   die gewünschte Package-Sichtbarkeit setzen. Auf dem VPS den neuen
+   vollständigen Image-Namen mit Commit-SHA explizit per `docker pull` prüfen.
+3. Den bisherigen `MANAGER_IMAGE`-Wert für den Rückweg festhalten. In der
+   vorhandenen `.env` nur `MANAGER_IMAGE` auf
+   `ghcr.io/ctreffos/phosphor-phreak:<commit-sha>` ändern, dann
+   `docker compose pull && docker compose up -d`. Datenvolume,
+   Flottenschlüssel, öffentlicher Firmware-Schlüssel und Traefik bleiben
+   unverändert. Manager und USB-Setup prüfen; neue Firmware zuerst an einem
+   spielenden Teststand prüfen, nicht gleich in der Flotte.
+4. Einen Firmware-Tag erst nach erfolgreichen Tests des Commits setzen.
+   Den Lauf **Firmware release** einschließlich manueller Freigabe und
+   Signaturprüfung erproben, bevor die alten CI-Zugangsdaten entfernt werden.
+
+Bei Fehlern den notierten alten `MANAGER_IMAGE`-Wert wieder einsetzen und
+`docker compose pull && docker compose up -d` ausführen. Alte Registry-Images
+und deren Lesezugang bis zum erfolgreichen Cutover behalten; diese Migration
+löscht weder Registry noch Repository oder Schlüssel auf GitLab. Für einen
+CI-Rückweg lässt sich die bisherige `.gitlab-ci.yml` aus der Git-Historie
+wiederherstellen; ihre alten Schutzregeln und Runner müssen noch bestehen.
+Lokal bauen und signieren bleibt ebenfalls möglich. Erst nach erfolgreicher
+Prüfung die alten GitLab-CI-Secrets und Runner-Zuordnungen entfernen.
+
+## Sicherung
+
+Sichere vor und während der Veranstaltung die Datenbank und den
+Flottenschlüssel auf dem Laptop. Der Manager kann dabei weiterlaufen.
+Ersetze `vps` und `phosphor-phreak` durch deinen SSH-Host und den Pfad zum
+Projekt. Der SSH-Benutzer braucht Docker-Rechte.
+
+```sh
+f=$(mktemp manager-$(date +%F-%H%M%S)-XXXXXX.tar) &&
+  if ssh vps 'cd phosphor-phreak && docker compose exec -T manager python -m manager.backup' > "$f" &&
+     tar tvf "$f"; then
+    echo "$f"
+  else
+    rm -f "$f"
+    echo "Sicherung fehlgeschlagen" >&2
+    false
+  fi
+```
+
+Prüfe, dass das Archiv `manager.sqlite3` und `fleet_key` enthält.
+Bewahre es außerhalb von Git und Cloud-Speichern auf.
+
+## Wiederherstellung
+
+Dieses Verfahren ist mit Docker noch nicht erprobt. Es setzt einen neuen
+VPS mit leerem Datenvolume voraus. Starte den Manager erst nach dem Import.
+
+1. Richte auf dem VPS `.env`, DNS und Registry-Zugang wie oben ein.
+   Lege mit `sudo install -d -m 0700 /etc/phosphor-phreak` das Verzeichnis
+   an. Erzeuge keinen neuen Flottenschlüssel. Für signierte Firmware musst
+   du auch den [öffentlichen Schlüssel](firmware.md) wieder installieren.
+2. Setze auf dem Laptop `f` auf den Pfad zum geprüften Archiv. Übertrage
+   zuerst den Schlüssel, dann die Datenbank. Die SSH-Verbindung muss
+   `sudo` ohne Passwortabfrage erlauben. Brich bei einem Fehler ab.
+
+   ```sh
+   tar xOf "$f" fleet_key |
+     ssh vps "sudo sh -c 'umask 077; set -C; cat > /etc/phosphor-phreak/fleet.key' && sudo chown 10001:10001 /etc/phosphor-phreak/fleet.key"
+   tar xOf "$f" manager.sqlite3 |
+     ssh vps 'cd phosphor-phreak && docker compose pull && docker compose run --rm -T manager sh -c "cat > /data/manager.sqlite3"'
+   ```
+
+3. Der Container schreibt die Datenbank als UID 10001. Starte auf dem VPS
+   im Projektverzeichnis den Manager mit `docker compose up -d`.
+
+## Vor dem ersten Einsatz prüfen
+
+- [ ] `dig +short A manager.phosphor-phreak.de` und `… AAAA …` zeigen beide
+      auf den VPS. Die Stände laufen im Veranstaltungsnetz oft nur mit IPv6.
+- [ ] Die Stände prüfen Hostnamen und Zertifikat gegen ISRG Root X1 und
+      Root YR. Prüfe die RSA-Zertifikatskette bis ISRG Root X1:
+      `openssl s_client -connect manager.phosphor-phreak.de:443 -servername manager.phosphor-phreak.de -showcerts </dev/null`
+      zeigt einen RSA-Schlüssel (`Server public key is 2048 bit` oder
+      `4096 bit`, kein `ECDSA`), und das letzte `i:` der Kette lautet
+      `ISRG Root X1`. Steht dort eine neuere Let's-Encrypt-Wurzel, prüfen, ob
+      die Firmware sie eingebettet hat (Root YR).
+- [ ] chrony läuft auf dem VPS und ist synchron (`chronyc tracking`,
+      `Leap status : Normal`). Die Uhr des Managers ist die Uhr der Show.
+- [ ] Basicauth überall außer `/stand/`:
+      `curl -s -o /dev/null -w '%{http_code}\n' https://manager.phosphor-phreak.de/api/draft`
+      ergibt `401`, und
+      `curl -s -X POST -d '{}' https://manager.phosphor-phreak.de/stand/v1/poll`
+      ergibt `{"error":"malformed poll"}` vom Manager, nicht `401`.
+- [ ] Die [Sicherung](#sicherung) listet `manager.sqlite3` und `fleet_key`.

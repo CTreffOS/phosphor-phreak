@@ -1,0 +1,78 @@
+# Lokal entwickeln und testen
+
+Führe die Befehle im Projektverzeichnis aus. Für die Tests brauchst du
+Rust, einen C-Compiler und die Python-Pakete aus [requirements.txt](../requirements.txt).
+
+```sh
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+Für den [lokalen Manager](#manager-lokal-starten) kannst du den folgenden
+Testlauf überspringen. Für die Tests baust du zuerst die native Vorschau:
+
+```sh
+sh editor/build-engine.sh
+.venv/bin/python -m unittest discover -s tests
+```
+
+Editor, Manager und Firmware verwenden dieselben [Effekte](../firmware/engine.rs).
+Nach Änderungen an den Effekten musst du die jeweilige Vorschau neu bauen.
+
+## Kurzbefehle mit just
+
+Die häufigsten Abläufe stehen in `justfile` (setzt [just](https://just.systems/)
+voraus). `just --list` zeigt alle Rezepte:
+
+- `just engine` baut die Vorschau für den Editor, `just wasm` die Vorschau
+  für den Manager. `just test` baut die native Bibliothek und startet die Tests.
+- `just firmware` baut die ESP32-C3-Firmware, `just firmware-signed` baut,
+   signiert und prüft das signierte Image mit den Schlüsseln unter
+   `~/.config/phosphor-phreak` und gibt den SHA-256 aus.
+   Der Standardpfad `~/code/esp/scripts/v5.5.7/idf.sh` ist ein lokaler Wrapper.
+   Bei einem anderen Setup `just idf=idf.py firmware` im aktivierten
+   ESP-IDF-Environment verwenden oder `IDF` auf den eigenen Wrapper setzen.
+- `just flash` richtet einen Stand per USB ein und flasht ihn. `just flash-loop`
+  macht dasselbe nacheinander für mehrere Stände; `just flash-wifi` bzw.
+  `just flash-loop-wifi` ersetzen zusätzlich einmalig das gespeicherte
+  Testnetz. Zusätzliche Optionen wie `--port`, `--number` oder `--replace`
+  werden durchgereicht, z. B. `just flash-loop --port /dev/ttyACM0`.
+- `just upgrade /dev/ttyACM0` spielt den signierten Build per USB auf einen
+  bereits eingerichteten Stand.
+
+Version und Schlüsselverzeichnis kannst du beim Aufruf setzen, etwa mit
+`just idf=idf.py version=0.4.1 firmware` oder
+`just idf=idf.py keys=/pfad/zu/schluesseln firmware-signed`.
+
+## Manager lokal starten
+
+Für einen lokalen Test mit eigener Datenbank und eigenem Flottenschlüssel:
+
+```sh
+rustup target add wasm32-unknown-unknown
+sh manager/build-wasm.sh
+test -f .venv/fleet.key || (umask 077; set -C; openssl rand -hex 32 > .venv/fleet.key)
+MANAGER_DATABASE=.venv/manager.sqlite3 MANAGER_FLEET_KEY=.venv/fleet.key \
+  PYTHONPATH=editor .venv/bin/uvicorn --factory manager.app:create_app --workers 1
+```
+
+Öffne <http://127.0.0.1:8000/>. Eine neue Datenbank enthält einen Entwurf
+ohne Plätze. Lege unter **Room** Plätze an und wähle in **Timeline** die
+Vorschau **Draft** und **Play**. Dafür brauchst du weder Stände noch
+Zugangsdaten zum VPS. Die Vorschau lädt
+`manager/static/engine.wasm`. Die Dateien für **USB setup** baut nur das
+[Container-Image](manager.md). Wenn du `.venv` löschst, entfernst du auch
+die lokale Datenbank und den Testschlüssel.
+
+## Browser-Tests
+
+Optionale Browser-Tests mit Chromium in der Projektumgebung aus
+`requirements.txt`. Beide Skripte starten einen temporären Manager auf
+localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nötig.
+
+```sh
+.venv/bin/python -m pip install playwright==1.66.1
+.venv/bin/python -m playwright install chromium
+.venv/bin/python tests/browser_device_test_retry.py
+.venv/bin/python tests/browser_firmware_download.py
+```
