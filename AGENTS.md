@@ -32,6 +32,7 @@ with uv:
 sh firmware/build-engine.sh
 sh manager/build-wasm.sh
 uv run --locked ruff check
+uv run --locked ty check manager
 uv run --locked python -m unittest discover -s tests
 ```
 
