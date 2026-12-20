@@ -118,22 +118,35 @@ Einmalig auf dem VPS:
    Anführungszeichen als `MANAGER_HTPASSWD` eintragen.
 3. DNS: A- und AAAA-Eintrag für `manager.phosphor-phreak.de` auf den VPS.
 
-Der VPS baut nichts selbst, sondern zieht das Manager-Image aus der GitLab
-Container Registry. GitLab CI baut es (samt Standard-Firmware für das
-USB-Setup) für Merge Requests nur zur Probe. Der Default-Branch
+Der VPS baut nichts selbst, sondern zieht das Manager-Image aus der GitHub
+Container Registry (GHCR): `ghcr.io/ctreffos/phosphor-phreak`.
+GitHub Actions führt auf Pull Requests (auch aus Forks) die Tests aus und
+baut das Image samt Standard-Firmware für das USB-Setup nur zur Probe,
+ohne Registry-Login oder Signaturschlüssel. Der Default-Branch `main`
 veröffentlicht `latest` und den vollen Commit-SHA; Git-Tags veröffentlichen
 `git-<tag-slug>` und den Commit-SHA. Bei Tags wie `v0.4.0` trägt die
-Standard-Firmware im Image die Version `0.4.0`. Die Registry muss für das
-Projekt aktiviert sein. Der Image-Job baut mit Kaniko, ohne Docker-Daemon
-und ohne privilegierten Modus, also auch auf rootless Runnern. Er läuft nur auf
-Runnern mit dem Tag `ssd`, weil Kaniko das ESP-IDF-Image sonst sehr langsam
-entpackt. Der Image-Build benötigt keine Flotten- oder Signaturschlüssel.
+Standard-Firmware im Image die Version `0.4.0`. Die Slugs bleiben wie bisher
+kleingeschrieben, mit Bindestrichen statt Sonderzeichen und auf 63 Zeichen
+begrenzt; `v0.4.0` wird also `git-v0-4-0`. Der Image-Job veröffentlicht erst
+nach erfolgreichen Tests. Er nutzt Docker Buildx auf frischen
+GitHub-gehosteten Ubuntu-Runnern, keine eigenen Runner. Der Image-Build
+entfernt vor dem Start von BuildKit die unbenutzten vorinstallierten
+Android-, .NET- und Swift-SDKs, damit das große ESP-IDF-Image Platz zum
+Entpacken hat; der freie Speicher steht davor und danach im Job-Log.
+Der Image-Build benötigt keine Flotten- oder Signaturschlüssel.
 
-Einmal auf dem VPS im GitLab-Projekt einen Deploy-Token nur mit
-`read_registry` anlegen und `docker login registry.gitlab.com` (bzw. die
-Registry der eigenen GitLab-Instanz) mit ihm ausführen. In `.env`
-`MANAGER_IMAGE` auf das Image setzen, für die Veranstaltung auf einen Tag
-oder Commit-SHA statt `latest`.
+Im GitHub-Repository Actions aktivieren; die Organisation muss das
+Veröffentlichen von Packages mit dem `GITHUB_TOKEN` erlauben. Der Workflow
+fordert `packages: write` nur für den Veröffentlichungsjob an. Nach dem
+ersten Push das Package in den GitHub-Package-Einstellungen auf **Public**
+setzen, wenn das Image ohne Anmeldung verfügbar sein soll. Ein öffentliches
+Repository macht sein Package nicht automatisch öffentlich. Bei öffentlichen
+Images braucht der VPS keinen Registry-Login. Für private Images einen
+klassischen Personal Access Token nur mit `read:packages` und Zugriff auf
+das Package verwenden und auf dem VPS mit `docker login ghcr.io -u USERNAME`
+anmelden (Token am Passwort-Prompt, nicht in der Befehlszeile).
+In `.env` `MANAGER_IMAGE` auf das Image setzen, für die Veranstaltung auf
+einen Tag oder Commit-SHA statt `latest`.
 
 Bereitstellen und aktualisieren, im Checkout auf dem VPS (gegebenenfalls
 vorher `MANAGER_IMAGE` anpassen):
@@ -141,6 +154,38 @@ vorher `MANAGER_IMAGE` anpassen):
 Show auf den Ständen bemerkt einen Neustart des Managers nicht. Ein neues
 Image kann auch eine neue Standard-Firmware für das USB-Setup enthalten;
 sie vor weiteren Einrichtungen an einem Stand prüfen.
+
+### Von GitLab zu GitHub wechseln
+
+1. Vor dem ersten Firmware-Tag die Schutzregeln und die Signierumgebung
+   [unten](#github-für-firmware-signaturen-einrichten) anlegen. Es ist kein
+   neuer Signaturschlüssel nötig. GitLab-Runner nicht als GitHub-PR-Runner
+   wiederverwenden.
+2. Die Workflows nach `main` übernehmen. In GitHub Actions die Jobs
+   `tests` und `manager-image` erfolgreich abwarten; nach dem ersten Build
+   die gewünschte Package-Sichtbarkeit setzen. Auf dem VPS den neuen
+   vollständigen Image-Namen mit Commit-SHA explizit per `docker pull` prüfen.
+3. Den bisherigen `MANAGER_IMAGE`-Wert für den Rückweg festhalten. In der
+   vorhandenen `.env` nur `MANAGER_IMAGE` auf
+   `ghcr.io/ctreffos/phosphor-phreak:<commit-sha>` ändern, dann
+   `docker compose pull && docker compose up -d`. Datenvolume,
+   Flottenschlüssel, öffentlicher Firmware-Schlüssel und Traefik bleiben
+   unverändert. Manager und USB-Setup prüfen; neue Firmware zuerst an einem
+   spielenden Teststand prüfen, nicht gleich in der Flotte.
+4. Einen Firmware-Tag erst nach erfolgreichen Tests des Commits setzen.
+   Den Lauf **Firmware release** einschließlich manueller Freigabe und
+   Signaturprüfung erproben, bevor die alten CI-Zugangsdaten entfernt werden.
+
+Bei Fehlern den notierten alten `MANAGER_IMAGE`-Wert wieder einsetzen und
+`docker compose pull && docker compose up -d` ausführen. Alte Registry-Images
+und deren Lesezugang bis zum erfolgreichen Cutover behalten; diese Migration
+löscht weder Registry noch Repository oder Schlüssel auf GitLab. Für einen
+CI-Rückweg lässt sich die bisherige `.gitlab-ci.yml` aus der Git-Historie
+wiederherstellen; ihre alten Schutzregeln und Runner müssen noch bestehen.
+Lokal bauen und signieren bleibt ebenfalls möglich. Erst nach erfolgreicher
+Prüfung die alten GitLab-CI-Secrets und Runner-Zuordnungen entfernen.
+
+### Sicherung und Bereitschaft
 
 Sichern auf den Laptop, vor und während der Veranstaltung (Datenbank und
 Flottenschlüssel in einem tar, auch bei laufendem Manager):
@@ -281,7 +326,7 @@ mkdir -p "$keys"
 
 `firmware-signing.pem` separat auf einem verschlüsselten Offline-Datenträger
 sichern und die Wiederherstellung prüfen. Den privaten Schlüssel nur lokal
-oder in der unten beschriebenen geschützten GitLab-Variable verwenden. Nie auf den
+oder im unten beschriebenen geschützten GitHub-Environment verwenden. Nie auf den
 VPS, ins Repository, in Build-Artefakte oder Logs kopieren. Verwenden die
 Stände schon signierte Firmware, den bestehenden Schlüssel übernehmen:
 Ein Wechsel erfordert eine erneute USB-Installation.
@@ -294,56 +339,70 @@ Manager wie oben neu bereitstellen. Bei Wiederherstellung auch diesen
 `MANAGER_FIRMWARE_PUBLIC_KEY` setzen. Fehlt der Schlüssel, bleiben Uploads
 gesperrt. Die Datenbank enthält die hochgeladenen Anwendungen.
 
-### GitLab für Firmware-Signaturen einrichten
+### GitHub für Firmware-Signaturen einrichten
 
-GitLab CE hat weder Secrets Manager noch geschützte Umgebungen. Der Schlüssel
-liegt deshalb in geschützten CI/CD-Variablen, und die Rechte auf geschützte
-Branches und Tags entscheiden, wer an ihn herankommt (ADR 0004).
+Der Signaturschlüssel liegt ausschließlich im Environment `firmware-signing`;
+ein erforderlicher Reviewer gibt den Signierjob nach dem Build frei
+([ADR 0005](docs/adr/0005-sign-firmware-in-a-protected-github-environment.md)).
+**Diese Einstellungen vor dem Hinterlegen des Schlüssels vornehmen.**
+Ein im Workflow genanntes, noch nicht vorhandenes Environment wird von
+GitHub sonst ohne Schutzregeln angelegt. Required Reviewers müssen im
+GitHub-Tarif für dieses Repository verfügbar sein (bei öffentlichen
+Repositories auch in Free); ohne diese Funktion nur lokal signieren.
 
-1. Im GitLab-Projekt `v*` als geschützte Tags einrichten. Nur die für
-   Firmware-Releases zuständigen Personen dürfen diese Tags erstellen; nur
-   sie dürfen damit auch den manuellen Signierjob starten.
-2. Den Default-Branch und alle anderen geschützten Branches schützen:
-   Pushen für niemanden, Mergen nur für Maintainer, Änderungen an
-   `.gitlab-ci.yml` über Reviews. Jede Pipeline auf einem geschützten Branch
-   oder Tag erhält die geschützten Variablen; wer dort eine geänderte
-   `.gitlab-ci.yml` laufen lassen kann, kann den Schlüssel auslesen. Die
-   Maintainer-Rolle deshalb nur an die für Firmware-Releases zuständigen
-   Personen vergeben.
-3. Einen projektspezifischen, geschützten Docker-Runner (GitLab Runner 18.4
-   oder neuer) mit dem Tag `firmware-signing` registrieren. Keine Jobs ohne
-   Tag, keine Merge Requests, keinen privilegierten Modus oder gemeinsam
-   genutzte Arbeitsverzeichnisse für diesen Runner erlauben. Auf ihm laufen
-   `firmware-build` und `firmware-sign`: Der Signierjob signiert die Ausgabe
-   des Build-Jobs unverändert, deshalb darf auch der Build nicht auf einem
-   gemeinsam genutzten Runner laufen.
-4. Unter **Settings → CI/CD → Variables** zwei Projektvariablen anlegen,
-   beide **Protected**:
-   - `FIRMWARE_SIGNING_KEY_B64`, Typ **Variable**, Sichtbarkeit
-     **Masked and hidden**: der private Schlüssel als eine Base64-Zeile,
-     erzeugt mit `base64 -w0 "$keys/firmware-signing.pem"` (unter macOS
-     `base64 -i …`). Hidden lässt sich nur beim Anlegen wählen und der Wert
-     danach in der Oberfläche nicht mehr anzeigen. Lehnt GitLab das Maskieren
-     ab, die Variable nur geschützt anlegen; dann ist sie für Maintainer in
-     den Einstellungen lesbar.
-   - `FIRMWARE_PUBLIC_KEY`, Typ **File**, sichtbar: Inhalt des bereits für
-     den Manager verwendeten `firmware_public.pem`.
+1. Unter **Settings → Rules → Rulesets** zwei aktive Tag-Rulesets für `v*`
+   anlegen: eines sperrt das Erstellen mit einer eng begrenzten Bypass-Liste
+   für Firmware-Verantwortliche; das andere sperrt Ändern und Löschen ohne
+   Bypass-Liste. So erlaubt das Recht zum Erstellen nicht auch das Verschieben
+   vorhandener Tags. Der
+   Firmware-Workflow läuft nur, wenn GitHub den Tag als geschützt meldet
+   (`github.ref_protected`), akzeptiert ausschließlich `vMAJOR.MINOR.PATCH`
+   und prüft, dass der Commit im Default-Branch liegt.
+2. `main` durch erforderliche PR-Reviews und den Statuscheck `tests` schützen,
+   direkte und erzwungene Pushes sowie Löschen sperren. Workflow-Änderungen
+   unter `.github/workflows/` besonders prüfen. Schreibrechte allein dürfen
+   weder zum Erstellen von Firmware-Tags noch zum Umgehen der Freigabe reichen.
+3. Unter **Settings → Environments** `firmware-signing` anlegen. Unter
+   **Required reviewers** Firmware-Verantwortliche eintragen, Administrator-
+   Bypass deaktivieren; bei mehreren Verantwortlichen **Prevent self-review**
+   aktivieren. Unter **Deployment branches and tags → Selected branches and
+   tags** ausschließlich eine **Tag**-Regel `v*` anlegen, keine Branch-Regel.
+4. Nur in diesem Environment hinterlegen, nicht als Repository- oder
+   Organization-Secret:
+   - **Environment secret** `FIRMWARE_SIGNING_KEY_B64`: der bestehende private
+     Schlüssel als eine Base64-Zeile, erzeugt mit
+     `base64 -w0 "$keys/firmware-signing.pem"` (unter macOS `base64 -i …`).
+   - **Environment variable** `FIRMWARE_PUBLIC_KEY`: der vollständige PEM-Inhalt
+     des bereits für Manager und Stände verwendeten `firmware_public.pem`,
+     kein Dateipfad.
 
-   Die Base64-Zeile nicht in der Shell-History oder Dateien liegen lassen
-   (zum Beispiel direkt in die Zwischenablage kopieren) und keine Debug-Traces
-   (`CI_DEBUG_TRACE`) für die Pipeline aktivieren. Kein Job außer
-   `firmware-sign` darf die Variable verwenden.
+   Schlüsselwerte nie in die Shell-History, Logs oder Build-Artefakte schreiben
+   und keine Actions-Debug-Logs aktivieren. Kein anderer Job darf auf das
+   Signier-Environment zugreifen.
 
-Für einen Release einen geschützten Tag wie `v0.4.0` auf einem geprüften
-Commit des Default-Branches erstellen. `firmware-build` baut zuerst ohne
-Schlüssel; anschließend `firmware-sign` manuell starten. Die Firmware-Version
-entspricht dem Tag ohne `v`. `signed.bin` und `SHA256SUMS` aus dem Signierjob,
-für USB zusätzlich `phosphor_phreak.bin` und `config/sdkconfig.json` aus dem
-Build-Job **derselben Pipeline**, herunterladen und zusammen aufbewahren.
-Die CI-Artefakte haben eine Aufbewahrungsfrist von 30 Tagen.
+Build und Signierung laufen auf getrennten, frischen GitHub-gehosteten
+Runnern mit demselben ESP-IDF-Image; keine eigenen, wiederverwendeten Runner
+einsetzen. GitHub und seine Runner-Infrastruktur gehören damit zum
+Vertrauensbereich. Wer die Schutzregeln ändern oder einen manipulierten
+Workflow freigeben kann, kann den Schlüssel auslesen. Ein öffentlicher
+Schlüssel auf dem Manager ersetzt diese Schutzregeln nicht.
+
+Für einen Firmware-Release nach erfolgreicher CI einen geschützten Tag wie
+`v0.4.0` auf einem geprüften Commit von `main` erstellen. Im Lauf **Firmware
+release** baut `firmware-build` zuerst ohne Schlüssel; anschließend unter
+**Review deployments** den Job `firmware-sign` freigeben. Vor der Freigabe
+Tag, Commit, Workflow und Build prüfen. Die Firmware-Version entspricht dem
+Tag ohne `v`. Das Artefakt `firmware-signed` enthält `signed.bin` und
+`SHA256SUMS`; für USB zusätzlich `phosphor_phreak.bin` und
+`config/sdkconfig.json` aus `firmware-build` **desselben Workflow-Laufs**
+herunterladen und zusammen aufbewahren. Nicht die Artefakte des separaten
+CI-/Container-Laufs verwenden. Die Aufbewahrungsfrist beträgt 30 Tage.
+Bei öffentlichen Repositories können angemeldete Leser auch diese
+Artefakte herunterladen; sie enthalten nur unprovisionierte Firmware und
+keine Flotten-, WLAN- oder Signaturschlüssel.
 Nur `signed.bin` ist für den Upload bestimmt. Den SHA-256-Wert vor dem
-Upload prüfen (`sha256sum -c SHA256SUMS`). GitLab veröffentlicht keine
-Firmware auf den Ständen.
+Upload prüfen (`sha256sum -c SHA256SUMS`). GitHub Actions veröffentlicht keine
+Firmware auf den Ständen; der Firmware-Rollout bleibt manuell im Manager.
 
 ### Alternativ lokal bauen und signieren
 
@@ -402,7 +461,7 @@ Build samt `config/sdkconfig.json`, `phosphor_phreak.bin`, `signed.bin`,
 SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
 
 1. Wie oben frisch bauen, signieren und prüfen oder die geprüften Dateien
-   aus derselben GitLab-Pipeline in einem Verzeichnis (`$out`) zusammenführen.
+   aus demselben GitHub-Workflow-Lauf in einem Verzeichnis (`$out`) zusammenführen.
    Den öffentlichen Schlüssel aus der eigenen gesicherten Quelle nehmen.
    Nur den gewünschten Stand anschließen, Port prüfen und aus dem
    Projektverzeichnis ausführen:

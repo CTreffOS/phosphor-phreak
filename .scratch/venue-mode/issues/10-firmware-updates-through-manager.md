@@ -12,7 +12,7 @@ How do **stands** get new firmware through the **Manager** in stage 2, keeping t
 
 ### Image and trust
 
-- Each Stage 1 stand needs one USB update to install the updater and public verification key. Keep USB recovery available. Build and sign one application image locally with ESP-IDF; back up the signing key separately, off the VPS. See [ADR 0004](../../../docs/adr/0004-sign-firmware-in-a-protected-gitlab-job.md).
+- Each Stage 1 stand needs one USB update to install the updater and public verification key. Keep USB recovery available. Build and sign one application image locally with ESP-IDF; back up the signing key separately, off the VPS. See [ADR 0005](../../../docs/adr/0005-sign-firmware-in-a-protected-github-environment.md).
 - Upload in Stands. Validate ESP32-C3 application format, project, signed size against the 0x1e0000-byte slot and signature. Deduplicate by full SHA-256. Upload never starts an update. Persist images and rollout history across restarts; allow manual deletion of unused images while retaining history. Warn on deliberate downgrades and apply the same checks to older signed builds.
 
 ### First stand and selection
