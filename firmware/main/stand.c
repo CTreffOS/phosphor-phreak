@@ -56,7 +56,7 @@ bool stand_verify_download(const uint8_t *image, size_t size, const char *expect
   return true;
 }
 
-enum { HEADER = 14, PLACE_BYTES = 8, CUE_BYTES = 13, FADE_IN_US = 300000 };
+enum { FADE_IN_US = 300000 };
 /* A release fades in over FADE_IN_US, after the one before fades out over
  * SWITCH_FADE_US. At boot the strip waits up to SYNC_WAIT_US for time. */
 enum { SWITCH_FADE_US = 150000, SYNC_WAIT_US = 30000000 };
@@ -72,13 +72,6 @@ enum { FITTED_DRIFT_PPB = 2000 };
 /* Errors under 125 ms are slewed at 1.6 %; larger ones step, fading out over
  * 150 ms first while a show plays. */
 enum { SLEW_LIMIT_US = 125000, SLEW_PPB = 16000000, SEEK_FADE_US = 150000 };
-
-/* The offline animation breathes between these levels (of 255), 4 s up and
- * 4 s down, taking the next of 12 hues round the colour wheel each breath. */
-enum { OFFLINE_FLOOR = 8, OFFLINE_PEAK = 46, OFFLINE_HUES = 12, BREATH_DS = 40 };
-_Static_assert(2 * OFFLINE_HUES == STAND_OFFLINE_CUES &&
-                   HEADER + PLACE_BYTES + CUE_BYTES * STAND_OFFLINE_CUES == STAND_OFFLINE_SHOW,
-               "the offline animation fills Stand.offline");
 
 /* The status pixel blinks 1 s in every 3 s at about 35 %. */
 enum { STATUS_PIXEL = STAND_PIXELS - 1, STATUS_US = 3000000, STATUS_ON_US = 1000000 };
@@ -332,62 +325,21 @@ void stand_download_cancel(Stand *s, uint32_t id) {
 }
 
 /* Hue `n` (30° steps from red) at `level`, as R, G, B. */
-static void hue(int n, uint8_t level, uint8_t rgb[3]) {
-  /* In half sextants: full within a sextant of the channel's own hue, half a
-   * sextant further on half, then off. */
-  static const int own[3] = {0, 4, 8};
-  for (int c = 0; c < 3; c++) {
-    int d = ((n % OFFLINE_HUES) - own[c] + OFFLINE_HUES) % OFFLINE_HUES;
-    int away = d < OFFLINE_HUES - d ? d : OFFLINE_HUES - d;
-    rgb[c] = away <= 2 ? level : away == 3 ? level / 2 : 0;
-  }
-}
-
-/* The offline animation as a PP01 show: one place at x = y = 0 (no MAC), then
- * a Fade from the floor to the peak of each hue and one from that peak to the
- * floor of the next hue, so the colour changes while the strip is dim. */
-static void build_offline(uint8_t show[STAND_OFFLINE_SHOW]) {
-  memset(show, 0, STAND_OFFLINE_SHOW);
-  memcpy(show, "PP01", 4);
-  show[12] = 1; /* places */
-  show[13] = STAND_OFFLINE_CUES;
-  uint8_t *cue = show + HEADER + PLACE_BYTES;
-  for (int n = 0; n < STAND_OFFLINE_CUES; n++, cue += CUE_BYTES) {
-    cue[0] = 1; /* Fade */
-    cue[1] = BREATH_DS;
-    cue[4] = 1; /* width, unused by Fade */
-    bool up = n % 2 == 0;
-    hue(n / 2, up ? OFFLINE_FLOOR : OFFLINE_PEAK, cue + 5);
-    hue((n + 1) / 2, up ? OFFLINE_PEAK : OFFLINE_FLOOR, cue + 9);
-  }
-}
-
 void stand_init(Stand *s, const uint8_t mac[6]) {
   memset(s, 0, sizeof(*s));
   memcpy(s->mac, mac, 6);
   s->level = 25;
   s->rtt_limit = MAX_RTT_US;
   s->number_from = s->identify_from = INT64_MIN / 2;
-  build_offline(s->offline);
 }
 
 static uint64_t revision(const StandRelease *r) {
-  uint64_t v = 0;
-  if (r && r->size)
-    memcpy(&v, r->pp01 + 4, 8);
-  return v;
+  return r && r->size ? pp_revision(r->pp01, r->size) : 0;
 }
 
 /* This stand's x, y in release `r`, or NULL without a place. */
 static const uint8_t *place(const Stand *s, const StandRelease *r) {
-  if (!r || !r->size)
-    return NULL;
-  for (int i = 0; i < r->pp01[12]; i++) {
-    const uint8_t *p = r->pp01 + HEADER + PLACE_BYTES * i;
-    if (!memcmp(p, s->mac, 6))
-      return p + 6;
-  }
-  return NULL;
+  return r && r->size ? pp_place(r->pp01, r->size, s->mac, false) : NULL;
 }
 
 static int64_t clock_at(const StandClock *c, int64_t local);
@@ -487,7 +439,7 @@ void stand_device_test(Stand *s, const char *boot, const char *offered_boot,
       local - t1 >= ttl || n > sizeof(s->test))
     return;
   uint32_t length = pp_length(pp01, n);
-  if (!length || pp01[12] != 1 || memcmp(pp01 + HEADER, s->mac, 6))
+  if (!length || !pp_place(pp01, n, s->mac, true))
     return;
   memcpy(s->test, pp01, n);
   s->test_size = n;
@@ -823,7 +775,8 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
   uint8_t rgbw[4];
   if (test_remaining(s, local)) {
     uint32_t ms = ((local - s->test_from) / 1000) % s->test_length_ms;
-    pp_color(s->test, s->test_size, s->test[HEADER + 6], s->test[HEADER + 7], ms, rgbw);
+    const uint8_t *spot = pp_place(s->test, s->test_size, s->mac, true);
+    pp_color(s->test, s->test_size, spot[0], spot[1], ms, rgbw);
     for (int i = 0; i < STAND_PIXELS; i++)
       put(grbw + 4 * i, rgbw, s->level);
     return;
@@ -835,8 +788,7 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
   if (!xy) {
     /* No release here: the offline animation, at absolute levels, on the
      * stand's own timer, since stands needn't agree on it. */
-    uint32_t length = STAND_OFFLINE_CUES * BREATH_DS * 100;
-    pp_color(s->offline, STAND_OFFLINE_SHOW, 0, 0, (uint32_t)((local / 1000) % length), rgbw);
+    pp_offline(local / 1000, rgbw);
     for (int i = 0; i < STAND_PIXELS; i++)
       put(grbw + 4 * i, rgbw, 100);
     const uint8_t *status = status_color(s);

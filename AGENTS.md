@@ -6,9 +6,9 @@
 - A place is a position in the show; a stand is hardware identified by its MAC.
   Keep assignments editable and use friendly names for display.
 - Use `firmware/engine.rs` for effect rendering in both the Manager preview and
-  ESP32-C3 firmware. When changing a cue, check encoding in `manager/show.py`
-  and decoding in the engine together, and the offline animation's encoding
-  in `build_offline` (`firmware/main/stand.c`). RGBW's fourth byte drives a separate
+  ESP32-C3 firmware. When changing a cue, keep `manager/show.py`'s ctypes
+  fields in sync with Rust and check `offline_cues` in the engine.
+  RGBW's fourth byte drives a separate
   white LED; preserve it when changing RGB.
 - Keep Manager assets self-hosted and UI text in English. Follow the
   [40C3 style guide](https://events.ccc.de/congress/2026/infos/styleguide/)
@@ -30,6 +30,7 @@ with uv:
 
 ```sh
 sh firmware/build-engine.sh
+cargo test --locked --manifest-path firmware/Cargo.toml
 sh manager/build-wasm.sh
 uv run --locked ruff check
 uv run --locked ty check manager

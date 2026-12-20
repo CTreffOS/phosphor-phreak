@@ -1,6 +1,6 @@
 import unittest
 
-from manager.show import DEFAULT, image
+from manager.show import DEFAULT, image, loop_ms
 from renderer import Renderer
 
 
@@ -10,6 +10,16 @@ def places(count):
 
 
 class Playback(unittest.TestCase):
+    def test_pp01_matches_existing_firmware(self):
+        stand = dict(active=True, device="0123456789ab", x=1, y=0)
+        cue = dict(DEFAULT, seconds=30, direction="Bottom to top", width=100)
+        expected = bytes.fromhex(
+            "50503031 0807060504030201 0101 0123456789ab ff00 "
+            "02 2c01 03 ff 000000b8 9f3add00"
+        )
+        self.assertEqual(image([stand], [cue], 0x0102030405060708), expected)
+        self.assertEqual(loop_ms(expected), 30000)
+
     def test_reposition_changes_pulse_order_without_changing_cues(self):
         nodes = places(3)
         engine = Renderer()

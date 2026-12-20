@@ -6,6 +6,7 @@ firmware-signing.pem
 secure_boot_signing_key.pem
 firmware/main/provision.h
 firmware/build/
+firmware/target/
 firmware/sdkconfig
 firmware/sdkconfig.old
 __pycache__/
