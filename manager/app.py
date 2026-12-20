@@ -2,6 +2,7 @@ import hmac
 import json
 import os
 import sqlite3
+import subprocess
 import time
 import uuid
 from contextlib import contextmanager
@@ -26,6 +27,31 @@ FONTS = Path(show.__file__).parent / "fonts"
 
 def now_us():
     return time.time_ns() // 1000
+
+
+def deadline_clock_us():
+    # CLOCK_BOOTTIME includes host suspension; macOS has no such clock id.
+    clock_id = getattr(time, "CLOCK_BOOTTIME", getattr(time, "CLOCK_MONOTONIC", None))
+    if clock_id is None:
+        return time.monotonic_ns() // 1000
+    return time.clock_gettime_ns(clock_id) // 1000
+
+
+def host_boot_id():
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        pass
+    for key in ("kern.bootsessionuuid", "kern.boottime"):
+        try:
+            value = subprocess.check_output(
+                ["sysctl", "-n", key], text=True, stderr=subprocess.DEVNULL
+            ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        if value:
+            return value
+    return str(uuid.uuid4())
 
 
 def database_path():
@@ -117,12 +143,8 @@ def refused():
 def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=None):
     """The Manager app; `clock` gives Manager time in Unix µs (tests set it)."""
     manager_now = clock or now_us
-    # CLOCK_BOOTTIME includes host suspension, unlike the show clock or CLOCK_MONOTONIC.
-    deadline_now = deadline_clock or clock or (lambda: time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1000)
-    try:
-        clock_epoch = "injected-clock" if clock else Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    except OSError:
-        clock_epoch = str(uuid.uuid4())
+    deadline_now = deadline_clock or clock or deadline_clock_us
+    clock_epoch = "injected-clock" if clock else host_boot_id()
     database = database or database_path()
     fleet_key = read_fleet_key(fleet_key_file or fleet_key_path())
     firmware_key = firmware.public_key(os.environ.get(
