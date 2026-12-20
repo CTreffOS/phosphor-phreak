@@ -87,6 +87,7 @@ typedef struct {
   /* The release playing, and the newest one, which takes over from it. */
   StandRelease playing, next;
   uint8_t test[STAND_MAX_TEST];
+  uint8_t test_xy[2];
   size_t test_size;
   uint32_t test_length_ms, test_seen;
   int64_t test_from;

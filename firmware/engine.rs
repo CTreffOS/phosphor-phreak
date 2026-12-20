@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "none", no_std)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 #[cfg(target_os = "none")]
 #[panic_handler]
@@ -12,55 +13,74 @@ const HEADER: usize = 14;
 const PLACE: usize = 8;
 const CUE: usize = 13;
 const MAX_CUES: u8 = 32;
+#[cfg(not(target_os = "none"))]
+const MAX_DURATION_DS: u16 = 36_000;
 
-#[no_mangle]
-pub extern "C" fn pp_max_image() -> usize {
+#[unsafe(no_mangle)]
+extern "C" fn pp_max_image() -> usize {
     HEADER + u8::MAX as usize * PLACE + MAX_CUES as usize * CUE
 }
 
-fn places(b: &[u8]) -> Option<&[u8]> {
-    b.get(HEADER..HEADER + *b.get(12)? as usize * PLACE)
+type EncodedPlace = [u8; PLACE];
+type EncodedCue = [u8; CUE];
+
+fn split_image(image: &[u8]) -> Option<(&[EncodedPlace], &[EncodedCue])> {
+    let place_count = *image.get(12)? as usize;
+    let (places, cues) = image.get(HEADER..)?.split_at_checked(place_count * PLACE)?;
+    let (cues, remainder) = cues.as_chunks::<CUE>();
+    remainder
+        .is_empty()
+        .then_some((places.as_chunks::<PLACE>().0, cues))
 }
 
-fn cues(b: &[u8]) -> Option<&[u8]> {
+fn validated_cues(b: &[u8]) -> Option<&[EncodedCue]> {
     if b.get(..4)? != b"PP01" || b.len() < HEADER || b[12] == 0 || !(1..=MAX_CUES).contains(&b[13])
     {
         return None;
     }
-    let assignments = places(b)?;
-    let c = &b[HEADER + assignments.len()..];
-    if c.len() != b[13] as usize * CUE {
+    let (assignments, cues) = split_image(b)?;
+    if cues.len() != b[13] as usize {
         return None;
     }
-    for (i, p) in assignments.chunks_exact(PLACE).enumerate() {
-        if assignments[..i * PLACE]
-            .chunks_exact(PLACE)
-            .any(|v| v[..6] == p[..6])
-        {
+    for (i, p) in assignments.iter().enumerate() {
+        if assignments[..i].iter().any(|v| v[..6] == p[..6]) {
             return None;
         }
     }
-    if c.chunks_exact(CUE)
+    if cues
+        .iter()
         .any(|q| q[0] > 2 || duration(q) == 0 || q[3] > 3 || q[4] == 0)
     {
         return None;
     }
-    Some(c)
+    Some(cues)
 }
 
-fn duration(q: &[u8]) -> u32 {
+fn duration(q: &EncodedCue) -> u32 {
     u16::from_le_bytes([q[1], q[2]]) as u32 * 100
 }
 
+fn loop_ms(cues: &[EncodedCue]) -> u32 {
+    cues.iter().map(duration).sum()
+}
+
+#[cfg(not(target_os = "none"))]
+#[unsafe(no_mangle)]
+extern "C" fn pp_duration_ds(seconds: f64) -> u16 {
+    let ds = (seconds * 10.0).round_ties_even() as u16;
+    if ds <= MAX_DURATION_DS { ds } else { 0 }
+}
+
+#[cfg(not(any(target_os = "none", target_arch = "wasm32")))]
 #[repr(C)]
-pub struct Assignment {
+struct Assignment {
     mac: [u8; 6],
     x: u8,
     y: u8,
 }
 
 #[repr(C)]
-pub struct Cue {
+struct Cue {
     duration_ds: u16,
     effect: u8,
     direction: u8,
@@ -93,93 +113,106 @@ impl Cue {
 }
 
 #[cfg(not(any(target_os = "none", target_arch = "wasm32")))]
-#[no_mangle]
-pub unsafe extern "C" fn pp_encode(
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pp_encode(
     revision: u64,
     assignments: *const Assignment,
-    count: usize,
+    assignment_count: usize,
     timeline: *const Cue,
-    steps: usize,
+    cue_count: usize,
     out: *mut u8,
     capacity: usize,
 ) -> usize {
-    if !(1..=255).contains(&count) || !(1..=MAX_CUES as usize).contains(&steps) {
+    if !(1..=255).contains(&assignment_count) || !(1..=MAX_CUES as usize).contains(&cue_count) {
         return 0;
     }
-    let size = HEADER + count * PLACE + steps * CUE;
+    let size = HEADER + assignment_count * PLACE + cue_count * CUE;
     if size > capacity {
         return 0;
     }
-    let image = core::slice::from_raw_parts_mut(out, size);
+    let assignments = unsafe { core::slice::from_raw_parts(assignments, assignment_count) };
+    let timeline = unsafe { core::slice::from_raw_parts(timeline, cue_count) };
+    if timeline
+        .iter()
+        .any(|cue| !(1..=MAX_DURATION_DS).contains(&cue.duration_ds))
+    {
+        return 0;
+    }
+    let image = unsafe { core::slice::from_raw_parts_mut(out, size) };
     image[..4].copy_from_slice(b"PP01");
     image[4..12].copy_from_slice(&revision.to_le_bytes());
-    image[12] = count as u8;
-    image[13] = steps as u8;
-    let (spots, bytes) = image[HEADER..].split_at_mut(count * PLACE);
-    for (dst, a) in spots
-        .chunks_exact_mut(PLACE)
-        .zip(core::slice::from_raw_parts(assignments, count))
+    image[12] = assignment_count as u8;
+    image[13] = cue_count as u8;
+    let (assignment_bytes, cue_bytes) = image[HEADER..].split_at_mut(assignment_count * PLACE);
+    for (dst, a) in assignment_bytes
+        .as_chunks_mut::<PLACE>()
+        .0
+        .iter_mut()
+        .zip(assignments)
     {
         dst[..6].copy_from_slice(&a.mac);
         dst[6..].copy_from_slice(&[a.x, a.y]);
     }
-    for (dst, cue) in bytes
-        .chunks_exact_mut(CUE)
-        .zip(core::slice::from_raw_parts(timeline, steps))
-    {
-        dst.copy_from_slice(&cue.encode());
+    for (dst, cue) in cue_bytes.as_chunks_mut::<CUE>().0.iter_mut().zip(timeline) {
+        *dst = cue.encode();
     }
-    if cues(image).is_some() {
+    if validated_cues(image).is_some() {
         size
     } else {
         0
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn pp_length(p: *const u8, n: usize) -> u32 {
-    cues(core::slice::from_raw_parts(p, n)).map_or(0, |c| c.chunks_exact(CUE).map(duration).sum())
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pp_length(p: *const u8, n: usize) -> u32 {
+    validated_cues(unsafe { core::slice::from_raw_parts(p, n) }).map_or(0, loop_ms)
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn pp_assignment(p: *const u8, n: usize, index: usize) -> *const u8 {
-    places(core::slice::from_raw_parts(p, n))
-        .and_then(|a| a.chunks_exact(PLACE).nth(index))
-        .map_or(core::ptr::null(), |v| v.as_ptr())
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pp_cue_ms(p: *const u8, n: usize, index: usize) -> u32 {
+    split_image(unsafe { core::slice::from_raw_parts(p, n) })
+        .and_then(|(_, cues)| cues.get(index))
+        .map_or(0, duration)
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn pp_revision(p: *const u8, n: usize) -> u64 {
-    let b = core::slice::from_raw_parts(p, n);
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pp_revision(p: *const u8, n: usize) -> u64 {
+    let b = unsafe { core::slice::from_raw_parts(p, n) };
     b.get(4..12)
         .map_or(0, |v| u64::from_le_bytes(v.try_into().unwrap()))
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn pp_place(
-    p: *const u8,
-    n: usize,
-    mac: *const u8,
-    single: bool,
-) -> *const u8 {
-    let mac = core::slice::from_raw_parts(mac, 6);
-    places(core::slice::from_raw_parts(p, n))
-        .filter(|a| !single || a.len() == PLACE)
-        .and_then(|a| a.chunks_exact(PLACE).find(|v| &v[..6] == mac))
+fn find_place(assignments: &[EncodedPlace], mac: &[u8; 6]) -> *const u8 {
+    assignments
+        .iter()
+        .find(|v| &v[..6] == mac)
         .map_or(core::ptr::null(), |v| v[6..].as_ptr())
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn pp_color(p: *const u8, n: usize, x: u8, y: u8, t: u32, out: *mut u8) {
-    let b = core::slice::from_raw_parts(p, n);
-    let c = &b[HEADER + b[12] as usize * PLACE..];
-    out.cast::<[u8; 4]>().write(color(c, x, y, t));
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pp_place(p: *const u8, n: usize, mac: &[u8; 6]) -> *const u8 {
+    split_image(unsafe { core::slice::from_raw_parts(p, n) })
+        .map_or(core::ptr::null(), |(places, _)| find_place(places, mac))
 }
 
-fn color(c: &[u8], x: u8, y: u8, t: u32) -> [u8; 4] {
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pp_test_place(p: *const u8, n: usize, mac: &[u8; 6]) -> *const u8 {
+    split_image(unsafe { core::slice::from_raw_parts(p, n) })
+        .filter(|(places, _)| places.len() == 1)
+        .map_or(core::ptr::null(), |(places, _)| find_place(places, mac))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pp_color(p: *const u8, n: usize, x: u8, y: u8, t: u32, out: &mut [u8; 4]) {
+    let image = unsafe { core::slice::from_raw_parts(p, n) };
+    let (_, cues) = split_image(image).unwrap();
+    *out = color(cues, x, y, t);
+}
+
+fn color(cues: &[EncodedCue], x: u8, y: u8, t: u32) -> [u8; 4] {
     let mut o = [0; 4];
-    let mut t = t % c.chunks_exact(CUE).map(duration).sum::<u32>();
-    for q in c.chunks_exact(CUE) {
+    let mut t = t % loop_ms(cues);
+    for q in cues {
         let d = duration(q);
         if t >= d {
             t -= d;
@@ -214,7 +247,7 @@ const BREATH_DS: u8 = 40;
 const OFFLINE_MS: i64 = 2 * HUES as i64 * BREATH_DS as i64 * 100;
 
 const fn breath(step: usize) -> [u8; 4] {
-    let level = if step % 2 == 0 { 8 } else { 46 };
+    let level = if step.is_multiple_of(2) { 8 } else { 46 };
     let mut rgbw = [0; 4];
     let mut channel = 0;
     while channel < 3 {
@@ -229,8 +262,8 @@ const fn breath(step: usize) -> [u8; 4] {
     rgbw
 }
 
-const fn offline_cues() -> [u8; 2 * HUES * CUE] {
-    let mut cues = [0; 2 * HUES * CUE];
+const fn offline_cues() -> [EncodedCue; 2 * HUES] {
+    let mut cues = [[0; CUE]; 2 * HUES];
     let mut i = 0;
     while i < 2 * HUES {
         let cue = Cue {
@@ -241,24 +274,58 @@ const fn offline_cues() -> [u8; 2 * HUES * CUE] {
             base: breath(i),
             accent: breath(i + 1),
         };
-        cues.as_chunks_mut::<CUE>().0[i] = cue.encode();
+        cues[i] = cue.encode();
         i += 1;
     }
     cues
 }
 
-static OFFLINE: [u8; 2 * HUES * CUE] = offline_cues();
+static OFFLINE: [EncodedCue; 2 * HUES] = offline_cues();
 
-#[no_mangle]
-pub unsafe extern "C" fn pp_offline(local_ms: i64, out: *mut u8) {
+#[unsafe(no_mangle)]
+extern "C" fn pp_offline(local_ms: i64, out: &mut [u8; 4]) {
     let t = (local_ms % OFFLINE_MS) as u32;
-    out.cast::<[u8; 4]>().write(color(&OFFLINE, 0, 0, t));
+    *out = color(&OFFLINE, 0, 0, t);
+}
+
+#[test]
+fn cue_duration_rounds_ties_to_even() {
+    assert_eq!(pp_duration_ds(1.25), 12);
+    assert_eq!(pp_duration_ds(1.35), 14);
+    assert_eq!(pp_duration_ds(3600.0), 36000);
+    assert_eq!(pp_duration_ds(3600.1), 0);
+    assert_eq!(pp_duration_ds(f64::NAN), 0);
+}
+
+#[test]
+fn encoding_limits_new_cues_without_rejecting_old_shows() {
+    let place = Assignment {
+        mac: [1; 6],
+        x: 7,
+        y: 8,
+    };
+    let mut cue = Cue {
+        duration_ds: 36_001,
+        effect: 0,
+        direction: 0,
+        width: 1,
+        base: [0; 4],
+        accent: [0; 4],
+    };
+    let mut image = [0; HEADER + PLACE + CUE];
+    let mut encode =
+        |cue: &Cue| unsafe { pp_encode(1, &place, 1, cue, 1, image.as_mut_ptr(), image.len()) };
+    assert_eq!(encode(&cue), 0);
+    cue.duration_ds = MAX_DURATION_DS;
+    assert_eq!(encode(&cue), image.len());
+    image[HEADER + PLACE + 1..HEADER + PLACE + 3].copy_from_slice(&36_001u16.to_le_bytes());
+    assert_eq!(loop_ms(validated_cues(&image).unwrap()), 3_600_100);
 }
 
 #[test]
 fn offline_fades_join_and_loop_without_using_white() {
-    let mut previous = &OFFLINE[OFFLINE.len() - 4..];
-    for cue in OFFLINE.chunks_exact(CUE) {
+    let mut previous = &OFFLINE.last().unwrap()[9..];
+    for cue in &OFFLINE {
         assert_eq!(&cue[5..9], previous);
         assert_eq!(cue[12], 0);
         previous = &cue[9..];

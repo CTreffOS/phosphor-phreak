@@ -78,13 +78,11 @@ export function assign(places: Place[], index: number, stand: number | null) {
   );
 }
 export const MAX_CUES = 32;
-// Match Python round(seconds * 10), including ties to even.
 export function cueMs(cue: Cue) {
   const value = cue.seconds * 10,
     down = Math.floor(value);
   return 100 * (value - down === 0.5 && down % 2 === 0 ? down : Math.round(value));
 }
-export const loopMs = (cues: Cue[]) => cues.reduce((ms, c) => ms + cueMs(c), 0);
 export const validRGBW = (hex: string) => /^[a-f0-9]{8}$/.test(hex);
 export const rgb = (rgbw: string) => "#" + rgbw.slice(0, 6);
 export const whitePercent = (rgbw: string) => Math.round((parseInt(rgbw.slice(6), 16) * 100) / 255);
