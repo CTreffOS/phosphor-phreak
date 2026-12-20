@@ -73,7 +73,8 @@ def validate(image, pem):
         raise ValueError("Invalid ESP-IDF application.") from None
     if app.chip_id != 5:
         raise ValueError("Expected an ESP32-C3 application.")
-    if (not app.segments or not app.append_digest or app.stored_digest != app.calc_digest
+    if (not app.segments or not app.append_digest or app.data_length is None
+            or app.stored_digest != app.calc_digest
             or app.checksum != app.calculate_checksum()
             or any(len(s.data) % 4 for s in app.segments)):
         raise ValueError("Invalid application segments, checksum or digest.")
