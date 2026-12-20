@@ -14,6 +14,15 @@
   [40C3 style guide](https://events.ccc.de/congress/2026/infos/styleguide/)
   using the bundled fonts and the palette in `editor/studio.css`.
 
+## Git workflow
+
+- Make changes on a descriptive branch and submit a GitHub pull request targeting
+  `main`. Create the branch before editing; keep each PR focused on one task.
+- Include verification results in the PR. Leave merging to the user unless
+  explicitly asked to merge. Never commit or push directly to `main`.
+- For agent-assisted commits, use an `Assisted-by: <model>` trailer naming the
+  model used, not a `Co-authored-by` trailer.
+
 ## Verification
 
 From the repository root, rebuild the native preview engine and run the suite
@@ -33,7 +42,7 @@ kept out of Git; the Docker image builds its own). Its **USB setup** panel
 needs `manager/static/usb/` (the standard firmware exported by
 `firmware/web_bundle.py`, plus esptool-js), which only the Docker image
 builds; without it the panel says the files are unavailable. The VPS pulls
-that image from GitLab CI instead of building it.
+that image from GHCR (built by GitHub Actions) instead of building it.
 
 The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
 `tests/test_stand.py` (the clock), `tests/test_stand_playback.py`

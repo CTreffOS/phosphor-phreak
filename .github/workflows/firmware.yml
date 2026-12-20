@@ -1,0 +1,112 @@
+name: Firmware release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  FIRMWARE_BUILD: firmware/build/ci-signed
+
+jobs:
+  firmware-build:
+    if: github.ref_protected
+    # Fresh GitHub-hosted runners only; never run PRs on a signing machine.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: espressif/idf:v5.5.6
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release tag
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git -c safe.directory="$GITHUB_WORKSPACE" merge-base --is-ancestor \
+            "$GITHUB_SHA" "refs/remotes/origin/$DEFAULT_BRANCH"
+          version="${GITHUB_REF_NAME#v}"
+          # The application descriptor has 32 bytes including its NUL.
+          test "${#version}" -le 31
+      - name: Build unsigned application
+        env:
+          # Keep in step with the rust image in manager/Dockerfile.
+          RUST_TOOLCHAIN: '1.100.1'
+        run: |
+          set -eo pipefail
+          curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/rustup-init.sh" https://sh.rustup.rs
+          sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --no-modify-path \
+            --default-toolchain "$RUST_TOOLCHAIN" --target riscv32imc-unknown-none-elf
+          export PATH="$HOME/.cargo/bin:$PATH"
+          . /opt/esp/idf/export.sh
+          out="$GITHUB_WORKSPACE/$FIRMWARE_BUILD"
+          idf.py -C firmware -B "$out" -DSDKCONFIG="$out/sdkconfig" \
+            '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.signed' \
+            -DIDF_TARGET=esp32c3 -DPROJECT_VER="${GITHUB_REF_NAME#v}" build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: firmware-build
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            ${{ env.FIRMWARE_BUILD }}/phosphor_phreak.bin
+            ${{ env.FIRMWARE_BUILD }}/config/sdkconfig.json
+
+  firmware-sign:
+    if: github.ref_protected
+    needs: firmware-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: espressif/idf:v5.5.6
+    # Configure required reviewers and allow only v* tags BEFORE adding the key.
+    environment: firmware-signing
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # No checkout or artifact from another workflow/run is used for signing.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: firmware-build
+          path: ${{ env.FIRMWARE_BUILD }}
+      - name: Sign and verify application
+        working-directory: ${{ env.FIRMWARE_BUILD }}
+        env:
+          FIRMWARE_SIGNING_KEY_B64: ${{ secrets.FIRMWARE_SIGNING_KEY_B64 }}
+          FIRMWARE_PUBLIC_KEY: ${{ vars.FIRMWARE_PUBLIC_KEY }}
+        run: |
+          set -eo pipefail
+          umask 077
+          : "${FIRMWARE_SIGNING_KEY_B64:?Set the firmware-signing environment secret.}"
+          : "${FIRMWARE_PUBLIC_KEY:?Set the firmware-signing environment variable.}"
+          key=$(mktemp "$RUNNER_TEMP/firmware-key.XXXXXX")
+          public=$(mktemp "$RUNNER_TEMP/firmware-public.XXXXXX")
+          trap 'rm -f "$key" "$public"' EXIT
+          printf '%s' "$FIRMWARE_SIGNING_KEY_B64" | base64 -d > "$key"
+          printf '%s' "$FIRMWARE_PUBLIC_KEY" > "$public"
+          unset FIRMWARE_SIGNING_KEY_B64 FIRMWARE_PUBLIC_KEY
+          . /opt/esp/idf/export.sh
+          python -m espsecure sign_data --version 2 \
+            --keyfile "$key" --output signed.bin phosphor_phreak.bin
+          rm -f "$key"
+          # Application slot size (manager/firmware.py SLOT, partitions.csv).
+          test "$(wc -c < signed.bin)" -le 1966080
+          python -m espsecure verify_signature --version 2 \
+            --keyfile "$public" signed.bin
+          sha256sum signed.bin | tee SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: firmware-signed
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            ${{ env.FIRMWARE_BUILD }}/signed.bin
+            ${{ env.FIRMWARE_BUILD }}/SHA256SUMS

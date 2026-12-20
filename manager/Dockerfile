@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Built from the repository root by GitLab CI, or locally with
+# Built from the repository root by GitHub Actions, or locally with
 # `docker build -f manager/Dockerfile -t phosphor-manager .`.
 
 # The browser preview's engine: firmware/engine.rs for wasm32-unknown-unknown,
@@ -13,7 +13,7 @@ COPY editor/build-engine.sh editor/
 RUN sh editor/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
 
 # The standard (unsigned) build for the Manager's USB setup. Signed release
-# images are built by .gitlab-ci.yml (keep both on the same ESP-IDF).
+# images are built by .github/workflows/firmware.yml (keep both on the same ESP-IDF).
 FROM espressif/idf:v5.5.6 AS firmware
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
 ENV PATH=/usr/local/cargo/bin:$PATH
