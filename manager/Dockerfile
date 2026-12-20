@@ -32,7 +32,7 @@ RUN bash -c '. /opt/esp/idf/export.sh && \
         ${FIRMWARE_VERSION:+-DPROJECT_VER=$FIRMWARE_VERSION} build && \
     python -m firmware.web_bundle firmware/build /usb'
 
-FROM node:24-slim AS usb-serial
+FROM node:25-slim AS usb-serial
 WORKDIR /usb
 RUN npm pack esptool-js@0.7.1 --ignore-scripts \
     && tar -xzf esptool-js-0.7.1.tgz package/bundle.js package/LICENSE \
