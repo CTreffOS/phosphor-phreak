@@ -246,7 +246,7 @@ Every **stand** also shares one fleet key that is compiled into every firmware b
 3. One esptool run writes the bootloader, partition table and app from the build's flasher args, erases `otadata`, and writes the identity record at 0x11000. NVS is untouched.
 4. Reset the stand and print "Stand N: check the strip, put the sticker on".
 
-Options: `--number`, `--replace`, `--loop`, `--port`, `--manager` (default `https://manager.phosphor-phreak.de`). The password comes from `MANAGER_PASSWORD` or a single prompt, and is never stored. `setup_credentials.py`, `setup_password.py` and `provision.h` are removed, and the laptop's `fleet.key` goes. `secrets.example.yaml` stays for the ESPHome reference.
+Options: `--number`, `--replace`, `--loop`, `--port`, `--manager` (default `https://manager.phosphor-phreak.de`). The password comes from `MANAGER_PASSWORD` or a single prompt, and is never stored. `setup_credentials.py`, `setup_password.py` and `provision.h` are removed, and the laptop's `fleet.key` goes.
 
 ### Docs
 
@@ -297,14 +297,13 @@ Options: `--number`, `--replace`, `--loop`, `--port`, `--manager` (default `http
 ## Out of Scope
 
 - Stage 2: firmware updates through the Manager, Test on device, Restore previous, brightness control (tickets 10 and 11).
-- Retiring the GTK app, `enroll.py`, hotspot enrollment, `rollout.sh`, and the full README/`AGENTS.md` rewrite (ticket 12). Stage 1 may leave the GTK app in place as long as the test suite stays green.
+- Retiring the GTK app, `enroll.py`, hotspot enrollment, and the full README/`AGENTS.md` rewrite (ticket 12). Stage 1 may leave the GTK app in place as long as the test suite stays green.
 - User accounts or roles; operator auth inside the Manager.
 - Forgetting a stand.
 - Importing projects or releases from the GTK app.
 - ESP-NOW or any other stand-to-stand radio (ADR 0001); a hotspot that opens automatically.
 - A local 802.1X or IPv6-only test bench (an accepted risk, ticket 09).
 - Scheduled backups, a registry or CI for the Manager.
-- The ESPHome hardware reference.
 
 ## Further Notes
 
