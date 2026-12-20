@@ -6,7 +6,7 @@ Spec: [Stage 2](../spec.md), stories 27, 29–31, 35, 37–39. ADR 0003.
 
 **Blocked by:** 07 (Download on one playing stand)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Recheck eligibility, authorization, fallback and verified image before switching. Bind confirmation to the attempt, stand, image, previous boot and playing release. Warn on deliberate downgrades and apply identical safeguards.
 - [x] Within 75 seconds of initiating reboot require a changed boot ID, expected firmware and resumed playback of the same release. Acknowledge matching proof in a poll reply. Reject stale or mismatched proof.

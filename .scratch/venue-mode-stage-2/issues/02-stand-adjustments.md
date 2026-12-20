@@ -6,7 +6,7 @@ Spec: [Stage 2](../spec.md), stories 17–20.
 
 **Blocked by:** 01 (Fleet brightness)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] On Stands, save a 0–100% adjustment on slider release, default 100%. Persist by hardware identity. Display the product of fleet brightness and adjustment: 25% × 80% gives 20%.
 - [x] Recompute on either change, confirm the effective level through polls and preserve it on offline reboot. Reassignment never transfers a correction to replacement hardware.

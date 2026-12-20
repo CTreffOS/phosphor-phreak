@@ -6,7 +6,7 @@ Spec: [Stage 2](../spec.md), stories 33–37.
 
 **Blocked by:** 09 (Sequential rollout)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Reopen durable progress and visual approval for this rollout only. Reconcile outstanding work with stand reports and continue safety checks. Require manual resume and fresh eligibility checks before any new start.
 - [x] Display unknown outcomes explicitly. Require definitive device status or recorded operator verification of power-off or isolation. Withdraw an unresolved attempt before proceeding; late messages cannot reactivate it.
