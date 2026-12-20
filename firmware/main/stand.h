@@ -310,7 +310,7 @@ enum { TRIAL_RESTORE_WAIT, TRIAL_RESTORE_SELECT, TRIAL_RESTORE_MARK, TRIAL_RESTO
 int stand_trial_restore_step(StandTrialRecord *record, const char *boot, bool running_previous_verified,
                              bool running_target_verified, bool previous_slot_verified,
                              bool selected_running, bool marked_this_boot,
-                             bool (*save)(void *, const StandTrialRecord *), void *context);
+                             bool (*save)(void *, const StandTrialRecord *), void *context, bool selected_valid);
 bool stand_trial_authorization_valid(int64_t ttl, int64_t request_start, int64_t local);
 bool stand_trial_restart_authorized(bool switched, bool target_selected, int64_t ttl,
                                     int64_t request_start, int64_t local);

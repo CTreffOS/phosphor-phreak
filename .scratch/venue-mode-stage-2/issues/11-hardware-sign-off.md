@@ -19,3 +19,5 @@ Spec: [Stage 2](../spec.md), stories 1–39, 43; Testing Decisions, hardware gat
 ## Comments
 
 - 2026-12-20: The approved OTA downgrade restriction and selector-restoration fixes have automated coverage, including IDF-source-backed flash models, but no real stand was flashed, power-cycled or signed off. The legacy incompatible-image USB path remains unspecified and is not supported by the supplied upgrader. This ticket and cleanup remain blocked on hardware evidence and operator approval.
+
+- 2026-12-20: Power-failure recovery is not guaranteed. An affected stand can require USB recovery; do not assume identity, network or show data survives until verified on hardware. Unaffected stands must continue playback. Record ordinary rollback and preservation evidence separately; no hardware sign-off is implied by software tests.

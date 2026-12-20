@@ -31,3 +31,5 @@ There are no active rollouts to exercise in ticket 05.
 ## Comments
 
 - 2026-12-20: The operator approved recovery-capable-only OTA downgrades. Manager tests reject marker-3 and unmarked images on upload and when already stored, including markers outside application segments; marker-4 targets are accepted. The USB installer separately rejects images lacking its PPR4-support marker before any USB call. The native/Manager suite passed 451 tests, including IDF-source-backed selector checks; signed and unsigned ESP-IDF 5.5.6 builds, a disposable-key signature check, a fake-esptool installer run and the synthetic firmware browser check passed. No device was flashed or deployment performed.
+
+- 2026-12-20: Revised risk acceptance: power loss during update can require USB recovery; automatic recovery and preservation of identity or other data are not guaranteed. Other stands continue playback. USB data preservation needs hardware evidence. Signed compatibility gates remain required.

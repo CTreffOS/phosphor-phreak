@@ -909,7 +909,7 @@ static void retry_prepared(void) {
                       (state == ESP_OTA_IMG_NEW || state == ESP_OTA_IMG_PENDING_VERIFY || state == ESP_OTA_IMG_VALID);
     bool selected_running = selected && running && selected->address == running->address && registered;
     int action = stand_trial_restore_step(&trial_record, boot_id, previous, target, other_verified, selected_running,
-                                          restoration_marked, persist_trial, NULL);
+                                          restoration_marked, persist_trial, NULL, active_slot_recorded());
     if (action == TRIAL_RESTORE_SELECT) {
       if (esp_ota_set_boot_partition(running) != ESP_OK) break;
     } else if (action == TRIAL_RESTORE_MARK) {

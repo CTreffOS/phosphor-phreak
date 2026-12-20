@@ -109,6 +109,14 @@ Bereitschaft prüfen, bevor Stände den Manager nutzen:
 
 ## Signierte Firmware für die Bildbibliothek
 
+**Risiko:** Ein Stromausfall während eines Firmware-Updates kann den betroffenen
+Stand unbrauchbar machen; eine Rettung per USB kann nötig sein. Automatische
+Wiederherstellung nach Stromausfall ist nicht garantiert. Andere Stände spielen
+unabhängig weiter. Die Erhaltung von Identität, Netz und Showdaten bei einer
+USB-Rettung ist erst nach Hardwareprüfung belegt, nicht vorausgesetzt. Bei
+gewöhnlichen Fehlern bleibt der lokale Rollback nach 120 Sekunden vorgesehen,
+sofern er möglich ist.
+
 Einmal auf dem Build-Rechner im Projektverzeichnis (Python-Umgebung aus
 `requirements.txt`, esptool 5.6.0): einen eigenen RSA-3072-Schlüssel für
 ESP-IDF-Signaturen v2 erzeugen. Der Flottenschlüssel bleibt ausschließlich
@@ -208,8 +216,9 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
    Wiederherstellungsmarker in den freien Sektor 0x12000, dann die signierte
    Anwendung einschließlich öffentlichem Schlüssel
    nach `ota_0` (0x20000) und setzt die Bootauswahl zurück (0xf000–0x10fff).
-   Bootloader, Partitionstabelle, Identität, Testnetz, Release und Einstellungen
-   sowie `ota_1` bleiben erhalten. Nach erfolgreichem USB-Start und Prüfung von
+    Bootloader, Partitionstabelle, Identität, Testnetz, Release und Einstellungen
+    sowie `ota_1` werden nicht gezielt überschrieben; ihre Erhaltung ist ohne
+    Hardwareprüfung nicht garantiert. Nach erfolgreichem USB-Start und Prüfung von
    Hash und initialer Bootauswahl (leer oder vom Bootloader als gültiges `ota_0`
    eingetragen) löscht die Firmware ausschließlich `fw_trial` und `ota_seed`
    aus NVS und speichert eine Installationsquittung `usb_done`, bevor sie den

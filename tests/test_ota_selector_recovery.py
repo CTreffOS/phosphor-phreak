@@ -116,7 +116,7 @@ class SelectorPowerCuts(unittest.TestCase):
         self.step = library().stand_trial_restore_step
         self.save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
         self.step.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool, c.c_bool,
-                              c.c_bool, c.c_bool, self.save_type, c.c_void_p]
+                              c.c_bool, c.c_bool, self.save_type, c.c_void_p, c.c_bool]
         self.step.restype = c.c_int
         self.save = self.save_type(lambda _, candidate: True)
 
@@ -131,7 +131,7 @@ class SelectorPowerCuts(unittest.TestCase):
             state = model.slot_state(running)
             selected = model.selected() == running and state in (NEW, PENDING, VALID)
             action = self.step(c.byref(record), b"new", previous, target, True,
-                               selected, marked, self.save, None)
+                               selected, marked, self.save, None, state == VALID)
             if action == 4:  # verified target repairs and reboots into previous
                 model.set_boot(model.previous)
                 running = model.boot()

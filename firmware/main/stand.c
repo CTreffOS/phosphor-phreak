@@ -249,13 +249,12 @@ bool stand_trial_restart_authorized(bool switched, bool target_selected, int64_t
 int stand_trial_restore_step(StandTrialRecord *record, const char *boot, bool running_previous_verified,
                              bool running_target_verified, bool previous_slot_verified,
                              bool selected_running, bool marked_this_boot,
-                             bool (*save)(void *, const StandTrialRecord *), void *context) {
+                             bool (*save)(void *, const StandTrialRecord *), void *context, bool selected_valid) {
   if (!record || !boot || !*boot || !save) return TRIAL_RESTORE_WAIT;
   if (record->phase == TRIAL_RESTORING && running_target_verified && previous_slot_verified)
     return TRIAL_RESTORE_RESCUE_PREVIOUS;
   if (!running_previous_verified) return TRIAL_RESTORE_WAIT;
   if (record->phase == TRIAL_PREPARED) {
-    if (strcmp(boot, record->trial.previous_boot)) return TRIAL_RESTORE_WAIT;
     StandTrialRecord candidate = *record;
     candidate.phase = TRIAL_RESTORING;
     if (!save(context, &candidate)) return TRIAL_RESTORE_WAIT;
@@ -263,7 +262,7 @@ int stand_trial_restore_step(StandTrialRecord *record, const char *boot, bool ru
   }
   if (record->phase != TRIAL_RESTORING) return TRIAL_RESTORE_WAIT;
   if (!selected_running) return TRIAL_RESTORE_SELECT;
-  if (!marked_this_boot) return TRIAL_RESTORE_MARK;
+  if (!marked_this_boot || !selected_valid) return TRIAL_RESTORE_MARK;
   if (!strcmp(boot, record->trial.previous_boot)) return TRIAL_RESTORE_CLEAR;
   StandTrialRecord candidate = *record;
   candidate.phase = TRIAL_ROLLBACK;
