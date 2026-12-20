@@ -37,7 +37,7 @@ RUN npm pack esptool-js@0.7.1 --ignore-scripts \
     && tar -xzf esptool-js-0.7.1.tgz package/bundle.js package/LICENSE \
     && mv package/bundle.js esptool.js && mv package/LICENSE ESPLICENSE
 
-FROM ghcr.io/astral-sh/uv:0.12.17 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 FROM python:3.14-slim
 
