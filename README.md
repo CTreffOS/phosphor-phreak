@@ -1,17 +1,27 @@
 # Phosphor Phreak
 
-## Grafischer Raumplan
+Phosphor Phreak spielt synchrone Lichtshows auf bis zu 255 Aufstellern
+(**Stands**) mit ESP32-C3. Die Teile:
 
-Phosphor Phreak unterstützt Raumpläne für 1 bis 255 Aufsteller. Shows mit mehr
-als 35 Plätzen benötigen auf allen Teilnehmern Firmware ab 0.3.2.
-Der Linux-Editor und die ESP32-C3-Firmware verwenden denselben Rust-Effektcode.
-Das Wartungs-WLAN wird für Aufbau und Updates benötigt. Die Geräte tauschen
-untereinander nichts mehr aus (kein ESP-NOW, siehe ADR 0001): Jeder Stand
-fragt alle 5 s per HTTPS beim **Manager** an (`manager.phosphor-phreak.de`,
-Zertifikat gegen ISRG Root X1 und Root YR geprüft) und erhält dort Zeit,
-**Standnummer**, Identify und die **Freigabe** mit ihrer **Startzeit**. Ist
-der Manager nicht erreichbar, wartet der Stand zwischen 5 s und 60 s bis zur
-nächsten Anfrage und spielt weiter.
+- **Manager**: Web-App auf dem VPS (`manager.phosphor-phreak.de`) und die
+  einzige Quelle für Shows. Hier werden Raumplan, Timeline und
+  Standzuordnung bearbeitet, Freigaben erteilt und Firmware verteilt.
+- **Stands**: Jeder Stand fragt alle 5 s per HTTPS beim Manager an
+  (Zertifikat gegen ISRG Root X1 und Root YR geprüft) und erhält dort Zeit,
+  **Standnummer**, Identify und die **Freigabe** mit ihrer **Startzeit**. Die
+  Stände tauschen untereinander nichts aus (kein ESP-NOW, siehe ADR 0001) und
+  bleiben über die gemeinsame Uhr im Takt. Ist der Manager nicht erreichbar,
+  wartet ein Stand zwischen 5 s und 60 s bis zur nächsten Anfrage und spielt
+  weiter.
+- **Linux-Editor**: GTK-App zum Entwerfen von Raumplan und Timeline ohne Netz.
+  Er spricht nur mit Ständen, deren Firmware älter als 0.4.0 ist (siehe
+  [Ältere Firmware](#ältere-firmware-vor-040)).
+
+Editor, Manager-Vorschau (als WebAssembly) und Firmware verwenden denselben
+Rust-Effektcode (`firmware/engine.rs`). Begriffe stehen in `GLOSSARY.md`,
+Entscheidungen in `docs/adr/`.
+
+## Linux-Editor
 
 Flatpak bauen: `sh editor/build-bundle.sh PhosphorPhreak.flatpak` (Rust und
 `org.gnome.Platform//51` erforderlich). Auf dem Wartungslaptop:
@@ -27,7 +37,8 @@ Mit dem Plus neben **Room map** die Gesamtzahl der Plätze festlegen und
 mit **Set plan size** bestätigen. Der Raumplan lässt sich auf bis zu 255 Plätze
 erweitern. Die nummerierten Plätze lassen sich im Raumplan verschieben.
 Um einen Platz aus der Show zu nehmen, **In this show** abwählen.
-Nummer und Position bleiben erhalten.
+Nummer und Position bleiben erhalten. **↑ Set room reference** oben im
+Raumplan benennt, wohin die obere Kante zeigt, etwa zur Bühne.
 Im Reiter **Timeline** bis zu 32 Abschnitte mit **Solid**, **Fade** oder
 **Pulse** anlegen, Dauer, Laufrichtung, Breite und die zwei Farben ändern.
 Farben sind vier Hex-Bytes `RRGGBBWW`; `000000b8` verwendet nur den
@@ -35,9 +46,16 @@ Weißkanal. **Apply cue** übernimmt eine Bearbeitung in den Entwurf.
 **Preview timeline** spielt den Entwurf lokal ab. Unter **Presets** lässt
 sich eine Vorlage im Raumplan ausprobieren. **Append** hängt die Vorlage
 an die Timeline an. **Replace timeline** ersetzt die bisherigen Abschnitte.
-**Save plan…** im Hauptmenü speichert Raumplan, Gerätezuordnung und Timeline
-gemeinsam. Frühere Raumpläne lassen sich als Projekt mit dem lila
-Standardpuls öffnen.
+**Save plan…** im Hauptmenü speichert Raumplan, Gerätezuordnung, Bezugspunkt
+und Timeline gemeinsam. Frühere Raumpläne lassen sich als Projekt mit dem lila
+Standardpuls öffnen. Der Manager kann diese Dateien nicht einlesen; eine im
+Editor entworfene Show dort im Reiter **Room** und **Timeline** nachbauen.
+
+**Fleet → Simulate 3 stands** übt Zuordnung und Freigabe ohne Hardware, WLAN
+oder Flottenschlüssel: Stand A, B und C je einem Platz zuweisen, **Review
+release…** wählen und bestätigen. **Identify**, **Take offline** und
+**Bring online** simulieren Blinken, Ausfall und Wiedereinstieg. **End
+simulation** stellt den ursprünglichen Entwurf wieder her.
 
 ## Kurzbefehle mit just
 
@@ -164,6 +182,77 @@ Bereitschaft prüfen, bevor Stände den Manager nutzen:
       ergibt `{"error":"malformed poll"}` vom Manager, nicht `401`.
 - [ ] Ein Sicherungslauf wie oben, dann
       `tar tvf manager-….tar` listet `manager.sqlite3` und `fleet_key`.
+
+## Show im Manager vorbereiten und freigeben
+
+Der Manager hat die Reiter **Room**, **Timeline**, **Stands** und
+**Release**. Alle bearbeiten denselben **Entwurf**; er wird etwa 0,5 s nach
+der letzten Änderung gespeichert. Ändert ein anderes Gerät den Entwurf
+gleichzeitig, lädt die Seite ihn neu, und die ungespeicherten Änderungen
+gehen verloren. Änderungen am Entwurf unterbrechen die laufende Show nicht.
+
+1. **Room**: **Add place** oder **Total places** mit **Set plan size** legt
+   Plätze an (bis 255). Plätze im Plan ziehen; die Pfeiltasten verschieben den
+   gewählten Platz, mit Umschalt fünfmal so weit. **Top edge faces** benennt,
+   wohin die obere Kante des Plans zeigt, etwa `Stage`; der Plan zeigt es als
+   `↑ Stage`. Für den gewählten Platz **Place name** (etwa die Gruppe, die dort
+   sitzt), **Included in the show** und **Stand** festlegen. Wer einen Stand
+   wählt, der schon an einem anderen Platz steht, verschiebt ihn hierher; der
+   andere Platz hat dann keinen Stand. **Identify this stand** lässt ihn
+   blinken. **Reset draft to current release** verwirft den Entwurf.
+2. **Timeline**: bis zu 32 Cues mit **Solid**, **Fade** oder **Pulse**, Dauer,
+   Laufrichtung, Pulsbreite und zwei Farben (RGB und weiße LED). Änderungen
+   gelten sofort. **Timeline presets** spielt eine Vorlage zur Probe;
+   **Append** oder **Replace timeline** übernimmt sie. **Draft** und **Live**
+   schalten die Vorschau zwischen Entwurf und laufender Freigabe um. **Test on
+   device** spielt einen Platz des Entwurfs 120 s lang auf einem gewählten
+   Stand, auch auf einem Ersatzstand; **End test** beendet den Test früher.
+3. **Stands**: Liste aller Stände mit Standnummer, Platz, Wiedergabe,
+   Netz und Firmware. **Identify** lässt einen Stand blinken, **Details**
+   zeigt Adressen und den Einrichtungs-Hotspot. **Fleet brightness** gilt für
+   die Showwiedergabe aller Stände und wird beim Loslassen gespeichert. Die
+   **Adjustment** je Stand (Prozent der Flottenhelligkeit) bleibt beim Stand,
+   wenn er den Platz wechselt.
+4. **Release**: Die Prüfung listet jeden enthaltenen Platz mit seinem Stand
+   und dessen Erreichbarkeit. **Approve release** ist gesperrt, solange ein
+   enthaltener Platz keinen bekannten Stand hat, ein Stand an zwei Plätzen
+   steht oder kein Platz enthalten ist. Die **Startzeit** liegt mindestens
+   30 s in der Zukunft, bei laufender Show am Ende ihrer Schleife. Ein Stand,
+   der die Freigabe später erhält, steigt an der passenden Stelle ein.
+   Unter **History** lässt sich eine frühere Freigabe mit **Approve restore**
+   unter einer neuen Revision erneut freigeben.
+
+Ein Stand speichert die Freigabe und spielt ohne Manager weiter, auch nach
+einem Neustart. Ohne Zeit vom Netz startet er die gespeicherte Show nach
+30 s am Anfang und rückt an die richtige Stelle, sobald die Zeit eintrifft.
+Ohne Platz in der Freigabe zeigt er die Offline-Animation. Nach dem Start
+zeigt der Streifen kurz die Standnummer. Das Statuspixel leuchtet lila ohne
+WLAN, bernsteinfarben, solange der Manager nicht antwortet, und rot, wenn der Manager
+den Stand ablehnt. Bei laufender Show bleibt es aus.
+
+## Firmware im Manager verteilen
+
+Signierte Images liegen unter **Stands → Firmware images** (siehe
+[unten](#signierte-firmware-für-die-bildbibliothek)). Ein Firmware-Rollout ist
+unabhängig von den Show-Freigaben.
+
+1. **Update one playing stand**: Image und einen Stand wählen, der die
+   freigegebene Show spielt, dann **Start update**. Der Stand lädt das Image
+   bei laufender Show, startet nach der Prüfung neu und wartet auf die
+   Bestätigung. Seine Farben prüfen und **Approve lights** oder **Reject
+   lights** wählen. Ohne Bestätigung kehrt er nach 120 s zur vorherigen
+   Firmware zurück, sofern das möglich ist.
+2. **Firmware rollout**: Nach der Freigabe der Lichter die übrigen Stände
+   wählen (**Select all eligible**) und **Start selected stands** drücken,
+   oder **Finish with first stand only**. Die Auswahl steht beim Start fest;
+   später auftauchende Stände kommen nicht hinzu. Die Stände werden
+   nacheinander aktualisiert. Beim ersten Fehler pausiert der Rollout, ebenso
+   bei einer Show-Freigabe. **Pause**, **Resume** und **Stop** steuern ihn.
+3. Ein Versuch mit unbekanntem Ausgang sperrt weitere Updates. Erst nachdem
+   der Stand nachweislich ausgeschaltet oder isoliert ist, diesen Nachweis
+   eintragen und **Record verification and withdraw** wählen.
+
+USB bleibt der Rückweg für einen nicht mehr per WLAN erreichbaren Stand.
 
 ## Signierte Firmware für die Bildbibliothek
 
@@ -499,7 +588,51 @@ Kanal 1, 5 oder 9 (der am wenigsten belegte) mit 20 MHz, kein 802.11b,
 mindestens 12 Mbit/s, etwa 6 dBm und eine SSID, die mit `Phosphor-` beginnt.
 Den Hotspot nur abseits der Venue öffnen.
 
-### Ältere Firmware
+## Abnahme und Tests
+
+Abnahme mit drei Ständen: alle vier Farbkanäle einzeln prüfen. Den lila
+Puls auf A-B-C spielen, C nach links versetzen und den neuen Raumplan
+freigeben. Bei abgeschaltetem Laptop und Reiserouter muss die Reihenfolge
+C-A-B erhalten bleiben. Ein Firmware-Update einmal real durchführen. Beim
+Veranstaltungsaufbau auch einen harten Farbwechsel am entferntesten Platz
+prüfen. Softwaretests ersetzen diesen Funk- und Hardwaretest nicht.
+
+Lokale Tests (C-Compiler und die Python-Umgebung aus `requirements.txt`):
+`sh editor/build-engine.sh && .venv/bin/python -m unittest discover -s tests`
+oder `just test`.
+
+Den Manager aus dem Checkout starten (Datenbank und Flottenschlüssel als
+Hex-Datei angeben):
+
+```sh
+MANAGER_DATABASE=manager.sqlite3 MANAGER_FLEET_KEY=fleet.key \
+  PYTHONPATH=editor .venv/bin/uvicorn --factory manager.app:create_app --workers 1
+```
+
+Die Vorschau im Reiter **Timeline** braucht dafür `sh manager/build-wasm.sh`,
+das Panel **USB setup** die Dateien, die nur das Container-Image baut.
+
+Optionale Browser-Tests mit Chromium in der Projektumgebung aus
+`requirements.txt`. Beide Skripte starten einen temporären Manager auf
+localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nötig.
+
+```sh
+.venv/bin/python -m pip install playwright==1.66.1
+.venv/bin/python -m playwright install chromium
+.venv/bin/python tests/browser_device_test_retry.py
+.venv/bin/python tests/browser_firmware_download.py
+```
+
+## Ältere Firmware (vor 0.4.0)
+
+Firmware vor 0.4.0 kennt den Manager nicht. Sie erhält Freigaben und
+Firmware-Updates vom Linux-Editor im Wartungs-WLAN, und die Stände halten
+sich per ESP-NOW im Takt. Shows mit mehr als 35 Plätzen benötigen dort auf
+allen Teilnehmern Firmware ab 0.3.2. Für den Betrieb mit dem Manager jeden
+Stand per USB auf 0.4.0 oder neuer bringen
+(siehe [Show-Firmware per USB einrichten](#show-firmware-per-usb-einrichten)).
+
+### Einrichtungs-Hotspot und `enroll.py`
 
 Firmware vor `firmware/provision.py` öffnet ihren Einrichtungs-Hotspot mit
 BOOT (etwa fünf Sekunden) oder automatisch, wenn sie ohne freigegebene Show
@@ -533,18 +666,10 @@ Verschwinden. Pro Stand gibt es höchstens zwei Übermittlungen je Lauf.
 Mit Strg+C beenden; zum erneuten
 Versuch oder Wechsel des Zielnetzes neu starten. Bereits verbundene Stände
 zuerst mit BOOT in den Einrichtungsmodus versetzen. Die Bestätigung der
-Einrichtungsseite belegt die Übermittlung; den Beitritt im Reiter **Fleet**
-auf dem Zielnetz prüfen.
+Einrichtungsseite belegt die Übermittlung; den Beitritt im Editor-Reiter
+**Fleet** auf dem Zielnetz prüfen.
 
-## Show freigeben
-
-Ohne Hardware: **Fleet → Simulate 3 stands** öffnet einen separaten
-Übungsplan. Stand A, B und C jeweils einem Platz zuweisen, **Review release…**
-wählen und die Freigabe bestätigen. Die drei Leuchten zeigen die freigegebene
-Show. **Identify** lässt den gewählten Stand blinken. **Take offline** und
-**Bring online** simulieren
-einen Ausfall und Wiedereinstieg. **End simulation** stellt den ursprünglichen
-Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel.
+### Show mit dem Editor freigeben
 
 1. Im Reiter **Fleet** mit **Open fleet key…** den Schlüssel öffnen.
    Geräte melden sich etwa einmal je Sekunde. Platznummer und Stand auswählen.
@@ -573,46 +698,23 @@ Entwurf wieder her. Der Übungsmodus benötigt weder WLAN noch Flottenschlüssel
    Editor und Accesspoint abgeschaltet werden.
 
 Ein Stand mit gespeicherter Show startet sie beim Kaltstart am Anfang und
-spielt bei Funklücken lokal weiter. Jeder Stand erhält eine Freigabe nur
+spielt bei Funklücken lokal weiter. Diese Stände erhalten Freigaben nur
 direkt vom Editor.
 
-## Firmware-OTA und Abnahme
+### Firmware-OTA mit dem Editor
 
 Im Wartungs-WLAN unter **Fleet** den Flottenschlüssel öffnen und im Hauptmenü
 **Maintenance…** wählen. Mit **Choose image…** das reine App-Image
 `firmware/build/phosphor_phreak.bin` öffnen. Mit **Test firmware…** das
 Image zuerst auf einem Stand prüfen, der die freigegebene Show abspielt.
-Beim Update auf 0.3.3 überschreibt
-`idf.py -C firmware -DPROJECT_VER=0.3.3 build` eine im Build-Verzeichnis
-gespeicherte ältere Versionsnummer. Der Editor wartet auf eine neue Boot-ID, den
-erwarteten Firmware-Build und die Rückkehr zur freigegebenen Show.
-Erst dann bestätigt er den neuen OTA-Slot. Bleibt diese Bestätigung aus
-und existiert ein gültiger vorheriger Slot, startet das Gerät nach zwei
-Minuten wieder mit der alten Firmware.
+Eine im Build-Verzeichnis gespeicherte ältere Versionsnummer mit
+`idf.py -C firmware -DPROJECT_VER=… build` überschreiben. Der Editor wartet
+auf eine neue Boot-ID, den erwarteten Firmware-Build und die Rückkehr zur
+freigegebenen Show. Erst dann bestätigt er den neuen OTA-Slot. Bleibt diese
+Bestätigung aus und existiert ein gültiger vorheriger Slot, startet das Gerät
+nach zwei Minuten wieder mit der alten Firmware.
 **Roll out firmware…** erlaubt anschließend dasselbe Image für die weiteren
-Geräte, nacheinander. Beim ersten Fehler stoppt die Verteilung. USB bleibt
-der Rückweg für einen nicht mehr per WLAN erreichbaren Stand.
-
-Abnahme mit drei Geräten: alle vier Farbkanäle einzeln prüfen. Den lila
-Puls auf A-B-C spielen, C nach links versetzen und den neuen Raumplan
-freigeben. Bei ausgeschaltetem Laptop und Accesspoint muss die Reihenfolge
-C-A-B erhalten bleiben. Das Firmware-OTA einmal real durchführen. Beim
-Veranstaltungsaufbau auch einen harten Farbwechsel am entferntesten Platz
-prüfen. Softwaretests ersetzen diesen Funk- und Hardwaretest nicht.
-
-Lokale Tests (C-Compiler erforderlich):
-`sh editor/build-engine.sh && python3 -m unittest discover -s tests -v`.
-
-Optionale Browser-Tests mit Chromium in der Projektumgebung aus
-`requirements.txt`. Beide Skripte starten einen temporären Manager auf
-localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nötig.
-
-```sh
-.venv/bin/python -m pip install playwright==1.66.1
-.venv/bin/python -m playwright install chromium
-.venv/bin/python tests/browser_device_test_retry.py
-.venv/bin/python tests/browser_firmware_download.py
-```
+Geräte, nacheinander. Beim ersten Fehler stoppt die Verteilung.
 
 ## ESPHome als Hardware-Referenz
 
@@ -621,7 +723,7 @@ Regenbogen. Sie implementiert das Show-Protokoll des Editors nicht.
 
 Alle 35 Geräte verwenden dieselbe Firmware. Beim Start hängt jedes Gerät die letzten sechs Stellen seiner WLAN-MAC an den Namen an, z. B. `aufsteller-a1b2c3`. Ein Rechner mit ESPHome schiebt Updates ins lokale Netz; Home Assistant und Internetzugang am Veranstaltungsort sind dafür nicht nötig. Der erste Build benötigt Internet.
 
-## Ein Gerät per USB einrichten
+### Ein Gerät per USB einrichten
 
 Die Firmware verwendet das ESPHome-Profil `nologo_esp32c3_super_mini` für den ESP32-C3 Super Mini und geht von **4 MB Flash** aus. GPIO3 steuert den Dateneingang (DIN) eines Streifens mit zwölf SK6812-RGBW-Pixeln. Beim Start läuft ein Regenbogen mit 25 % Helligkeit. Als Kanalreihenfolge ist `GRBW` eingestellt.
 
@@ -642,7 +744,7 @@ esphome run aufsteller.yaml --device /dev/ttyACM0
 
 Den Port durch den tatsächlichen USB-Port ersetzen. Im seriellen Log die WLAN-IP ablesen, im Router den DHCP-Namen prüfen und den Namen auf dem Aufsteller notieren. `Strg+C` beendet die Loganzeige, das Gerät läuft weiter.
 
-## OTA nachweisen
+### OTA nachweisen
 
 1. In `aufsteller.yaml` die Projektversion von `0.1.0` auf `0.1.1` setzen. USB für die Loganzeige eingesteckt lassen.
 2. Per WLAN aktualisieren, dabei ausdrücklich die Geräteadresse angeben:
@@ -654,7 +756,7 @@ Den Port durch den tatsächlichen USB-Port ersetzen. Im seriellen Log die WLAN-I
 
 3. Mit `esphome logs aufsteller.yaml --device /dev/ttyACM0` das serielle Log öffnen und kurz Reset drücken. Projektversion `0.1.1` und erneute WLAN-Verbindung prüfen. Erst dann die restlichen Geräte einrichten. Falls `.local` nicht aufgelöst wird, die IP aus dem Router verwenden.
 
-## Weitere Versionen verteilen
+### Weitere Versionen verteilen
 
 Zuerst ein Testgerät wie oben aktualisieren und die Funktion prüfen. Für die anderen Geräte `flotte.example.txt` nach `flotte.txt` kopieren und je Zeile einen Hostnamen oder eine reservierte DHCP-IP eintragen. Dann mit aktivierter Python-Umgebung:
 
