@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager_releases import OPERATOR, SECOND, OperatorTest, place
 
-ENGINE = ctypes.CDLL(str(Path(__file__).resolve().parents[1] / "editor" / "libphosphor.so"))
+ENGINE = ctypes.CDLL(str(Path(__file__).resolve().parents[1] / "firmware" / "libphosphor.so"))
 ENGINE.pp_length.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
 ENGINE.pp_length.restype = ctypes.c_uint32
 ENGINE.pp_color.argtypes = [

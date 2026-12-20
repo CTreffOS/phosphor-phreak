@@ -1,13 +1,7 @@
 # Only what manager/Dockerfile copies; keeps keys, builds and venvs out of the context.
 *
 !manager/
-!editor/show.py
-!editor/plan.py
-!editor/presets.py
-!editor/stand_name.py
-!editor/phosphor-phreak.svg
-!editor/fonts/
-!editor/build-engine.sh
+!firmware/build-engine.sh
 !firmware/CMakeLists.txt
 !firmware/engine.rs
 !firmware/main/CMakeLists.txt

@@ -1,4 +1,4 @@
-from show import DEFAULT, DIRECTIONS
+from .show import DEFAULT, DIRECTIONS
 
 
 def fade(seconds, start, end):

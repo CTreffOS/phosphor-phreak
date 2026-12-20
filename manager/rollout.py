@@ -2,7 +2,7 @@
 
 from . import download, stands
 from .checks import is_count
-from stand_name import friendly_name
+from .stand_name import friendly_name
 
 ACTIVE_STATES = ("choosing", "running", "paused")
 FAILED_ATTEMPTS = {

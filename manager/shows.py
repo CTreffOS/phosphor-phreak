@@ -4,10 +4,9 @@ import base64
 import hashlib
 import json
 
-from plan import decode
-from show import DEFAULT, checked_reference, image, loop_ms, preview_image
-
 from .checks import is_count, is_int
+from .plan import validate_plan
+from .show import DEFAULT, checked_reference, image, loop_ms, preview_image
 from .stands import seen
 
 SCHEMA = """
@@ -52,16 +51,7 @@ def read_draft(db):
 
 def checked_places(places):
     """Places as the draft stores them: number, x, y, active, place name, stand number."""
-    if not isinstance(places, list):
-        raise ValueError("Places must be a list.")
-    if places:
-        nodes = [
-            {k: p.get(k) for k in ("x", "y", "active")} | {"id": p.get("number")}
-            if isinstance(p, dict)
-            else None
-            for p in places
-        ]
-        decode(json.dumps({"format": "fleet-room/1", "nodes": nodes}))
+    validate_plan(places)
     checked = []
     for p in places:
         name, stand = p.get("name", ""), p.get("stand")

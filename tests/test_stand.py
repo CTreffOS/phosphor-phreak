@@ -1,11 +1,8 @@
 import random
-import sys
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "editor"))
-from show import Renderer, image
+from manager.show import image
+from renderer import Renderer
 from stand_harness import Stand
 
 MAC = "b81f3f2d9588"

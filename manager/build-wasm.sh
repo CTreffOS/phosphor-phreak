@@ -3,4 +3,4 @@
 # Needs the wasm32-unknown-unknown target: rustup target add wasm32-unknown-unknown
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-sh "$here/../editor/build-engine.sh" "$here/static/engine.wasm" --target wasm32-unknown-unknown
+sh "$here/../firmware/build-engine.sh" "$here/static/engine.wasm" --target wasm32-unknown-unknown

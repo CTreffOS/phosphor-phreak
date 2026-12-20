@@ -14,18 +14,14 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-import show
-from presets import PRESETS
-from show import MAC
-
 from . import device_test, download, firmware, rollout, shows, stands
 from .checks import is_count, is_int
+from .presets import PRESETS
+from .show import MAC
 
 STATIC = Path(__file__).parent / "static"
-# Shared assets beside the show encoder.
-EDITOR = Path(show.__file__).parent
-FONTS = EDITOR / "fonts"
-ICON = EDITOR / "phosphor-phreak.svg"
+FONTS = Path(__file__).parent / "fonts"
+ICON = Path(__file__).with_name("phosphor-phreak.svg")
 
 
 def now_us():

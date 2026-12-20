@@ -11,8 +11,8 @@ stellst, wählst du im Plan Platz 3 aus und ordnest ihm Stand 7 zu.
 
 ## Erste Schritte
 
-- Ohne Hardware: [Im Linux-Editor drei Stände simulieren](docs/editor.md).
-  Projekte aus dem Editor musst du im Manager von Hand nachbauen.
+- Ohne Hardware: [Manager lokal starten](docs/entwicklung.md#manager-lokal-starten)
+  und die Show unter **Timeline** ausprobieren.
 - Mit Hardware: [Stände per USB einrichten und mit dem WLAN verbinden](docs/usb.md).
   Für die folgenden Schritte brauchst du Zugriff auf den Manager.
 - Für den eigenen Betrieb: [Manager auf dem VPS einrichten](docs/manager.md)
@@ -118,7 +118,7 @@ läuft die Offline-Animation. Nur dann zeigt das letzte Pixel den Status an:
 - [Manager sichern und wiederherstellen](docs/manager.md#sicherung)
 - [Firmware signieren und verteilen](docs/firmware.md) und
   [einen Stand per USB aufrüsten oder retten](docs/rettung.md)
-- [Firmware vor 0.4.0 mit dem Linux-Editor betreiben](docs/altgeraete.md)
+- [Stände mit Firmware vor 0.4.0 per USB für den Manager einrichten](docs/usb.md)
 - [ESPHome als separate Hardware-Referenz](docs/esphome.md)
 - [Begriffe](GLOSSARY.md) und Entscheidungen zu
   [Synchronisation](docs/adr/0001-stands-keep-in-step-by-clock.md),

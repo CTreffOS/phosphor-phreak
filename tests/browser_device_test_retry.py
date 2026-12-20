@@ -48,8 +48,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="device-test-browser-") as temp:
         folder = Path(temp)
         (folder / "fleet-key").write_text(KEY.hex() + "\n")
-        env = os.environ | {"PYTHONPATH": str(ROOT / "editor"),
-                            "MANAGER_DATABASE": str(folder / "manager.sqlite3"),
+        env = os.environ | {"MANAGER_DATABASE": str(folder / "manager.sqlite3"),
                             "MANAGER_FLEET_KEY": str(folder / "fleet-key")}
         python = os.environ.get("MANAGER_PYTHON", str(ROOT / ".venv/bin/python"))
         with (folder / "server.log").open("w+") as log:

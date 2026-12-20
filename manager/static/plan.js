@@ -1,17 +1,44 @@
-// The room plan's geometry and grid, shared by the Room and Timeline tabs:
-// the same as editor/room_map.py.
+// The room plan's geometry and grid, shared by the Room and Timeline tabs.
 
 const css = getComputedStyle(document.documentElement);
 export const color = (name) => css.getPropertyValue(name).trim();
-// Instrument colours on the ink plan, from editor/room_map.py.
+// Instrument colours on the ink plan.
 export const GRID = "#243B21";
 export const SCALE = "#87AB82";
 export const RING = "#7DAD82";
+const PICK_RADIUS = 24;
 
 export const clamp = (v) => Math.min(1, Math.max(0, v));
 
 export function size(canvas) {
   return { width: canvas.clientWidth, height: canvas.clientHeight };
+}
+
+// Where place i+1 goes when it's added.
+export function defaultSpot(i) {
+  const layer = Math.floor(i / 35);
+  const cell = i % 35;
+  const row = Math.floor(cell / 7);
+  const col = cell % 7;
+  const offsets = [0, -1 / 3, 1 / 3];
+  const dx = offsets[layer % 3];
+  const dy = offsets[Math.floor(layer / 3)];
+  return { x: (col + 0.5 + dx) / 7, y: (((row + col * 2) % 5) + 0.5 + dy) / 5 };
+}
+
+// The nearest place within reach; a tie goes to the lower place.
+export function pick(places, x, y, size) {
+  let best = null;
+  let bestDistance = Infinity;
+  places.forEach((place, i) => {
+    const [px, py] = point(place, size);
+    const distance = Math.hypot(px - x, py - y);
+    if (distance < bestDistance) {
+      best = i;
+      bestDistance = distance;
+    }
+  });
+  return bestDistance <= PICK_RADIUS ? best : null;
 }
 
 // Where a place (x and y from 0 to 1) sits on a plan of this size.
@@ -56,7 +83,7 @@ export function fit(canvas) {
 }
 
 // Draw the empty plan with its grid and, above it, the landmark its top edge
-// faces (as editor/editor.py marks it); returns what fit() returns.
+// faces; returns what fit() returns.
 export function drawPlan(canvas, reference = "") {
   const fitted = fit(canvas);
   if (!fitted) return null;

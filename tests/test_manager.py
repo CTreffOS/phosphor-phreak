@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "editor")]
+sys.path.insert(0, str(ROOT))
 from starlette.testclient import TestClient
 
 from manager.app import create_app

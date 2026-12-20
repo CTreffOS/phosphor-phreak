@@ -296,12 +296,12 @@ class WebShell(ManagerTest):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
 
-    def test_the_editors_fonts_are_served(self):
+    def test_the_bundled_fonts_are_served(self):
         for name in ("Hack-Regular.ttf", "Jersey10-Regular.ttf"):
             with self.subTest(font=name):
                 response = self.client.get(f"/fonts/{name}")
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.content, (ROOT / "editor" / "fonts" / name).read_bytes())
+                self.assertEqual(response.content, (ROOT / "manager" / "fonts" / name).read_bytes())
 
     def test_the_page_makes_no_third_party_requests(self):
         # Every file but the engine's wasm, if built: it's binary and imports nothing.

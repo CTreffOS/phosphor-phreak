@@ -1,10 +1,8 @@
-import sys
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "editor"))
-from presets import PRESETS
-from show import Renderer, preview_image
+from manager.presets import PRESETS
+from manager.show import preview_image
+from renderer import Renderer
 
 
 class TimelinePresets(unittest.TestCase):

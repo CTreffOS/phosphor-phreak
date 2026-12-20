@@ -5,8 +5,7 @@ import { placeLabel } from "./labels.js";
 import * as plan from "./plan.js";
 import { clamp, color, RING, SCALE } from "./plan.js";
 
-const MAX_PLACES = 255; // editor/plan.py
-const PICK_RADIUS = 24;
+const MAX_PLACES = 255; // manager/plan.py
 const NUDGE = 0.01;
 
 const canvas = document.getElementById("room-plan");
@@ -63,25 +62,10 @@ function places() {
   return draft.current()?.places ?? [];
 }
 
-// ---- The plan: the same geometry as editor/room_map.py. ----
+// ---- The plan. ----
 
 const size = () => plan.size(canvas);
 const point = (place) => plan.point(place, size());
-
-// The nearest place within reach; a tie goes to the lower place, as in room_map.py.
-function pick(x, y) {
-  let best = null;
-  let bestDistance = Infinity;
-  places().forEach((place, i) => {
-    const [px, py] = point(place);
-    const distance = Math.hypot(px - x, py - y);
-    if (distance < bestDistance) {
-      best = i;
-      bestDistance = distance;
-    }
-  });
-  return bestDistance <= PICK_RADIUS ? best : null;
-}
 
 const moved = (origin, dx, dy) => plan.moved(origin, dx, dy, size());
 
@@ -128,7 +112,7 @@ function pointer(event) {
 
 canvas.addEventListener("pointerdown", (event) => {
   const [x, y] = pointer(event);
-  const i = pick(x, y);
+  const i = plan.pick(places(), x, y, size());
   if (i === null) return;
   select(i);
   const place = places()[i];
@@ -231,24 +215,12 @@ function placeHolding(number, except) {
   return number == null ? null : places().find((p) => p !== except && p.stand === number);
 }
 
-// Where place i+1 goes when it's added, as editor/plan.py's extend() puts it.
-function defaultSpot(i) {
-  const layer = Math.floor(i / 35);
-  const cell = i % 35;
-  const row = Math.floor(cell / 7);
-  const col = cell % 7;
-  const offsets = [0, -1 / 3, 1 / 3];
-  const dx = offsets[layer % 3];
-  const dy = offsets[Math.floor(layer / 3)];
-  return { x: (col + 0.5 + dx) / 7, y: (((row + col * 2) % 5) + 0.5 + dy) / 5 };
-}
-
 function grow(total) {
   const index = places().length;
   if (!draft.current() || !Number.isInteger(total) || total <= index || total > MAX_PLACES) return;
   draft.change((d) => {
     for (let i = index; i < total; i++) {
-      d.places.push({ number: i + 1, ...defaultSpot(i), active: true, name: "", stand: null });
+      d.places.push({ number: i + 1, ...plan.defaultSpot(i), active: true, name: "", stand: null });
     }
   });
   select(index);

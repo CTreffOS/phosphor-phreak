@@ -3,7 +3,7 @@
 
 const PAGE = 65536;
 // Room for the largest PP01: 14 + 255 places × 8 + 32 cues × 13 bytes
-// (the wire layout in firmware/engine.rs; the limits in editor/plan.py and show.py).
+// (the wire layout in firmware/engine.rs; the limits in manager/plan.py and show.py).
 const MAX_IMAGE = 14 + 255 * 8 + 32 * 13;
 const OUT = 0; // the 4 RGBW bytes pp_color writes, then the image
 const IMAGE = 16;
@@ -70,7 +70,7 @@ export class Show {
   }
 }
 
-// RGBW as a screen colour, the way the editor's Renderer.rgb mixes in the white LED.
+// RGBW as a screen colour, mixing the white LED into the RGB channels.
 export function css([r, g, b, w]) {
   const mix = (c, tint) => Math.round(Math.min(255, c + w * tint));
   return `rgb(${mix(r, 1)}, ${mix(g, 0.88)}, ${mix(b, 0.65)})`;

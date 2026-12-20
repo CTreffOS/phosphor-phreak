@@ -5,9 +5,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_stand import MAC, MINUTE, MS, SECOND, START, Crystal, cue, release  # also puts editor/ on the path
+from test_stand import MAC, MINUTE, MS, SECOND, START, Crystal, cue, release
 
-from show import Renderer, image
+from manager.show import image
+from renderer import Renderer
 from stand_harness import Stand
 
 RED = (0, 0xFF, 0, 0x40)  # G, R, B, W

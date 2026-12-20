@@ -1,4 +1,4 @@
-"""Stable stand names shared by the editor and provisioning tools."""
+"""Stable stand names and the firmware's generated word tables."""
 
 import hashlib
 
@@ -25,31 +25,16 @@ Sprite Streak Sun Tide Torch Trail Wave Wisp
 """.split()
 
 
-def friendly_name(mac, *, legacy=False):
+def friendly_name(mac):
     digest = hashlib.sha256(mac.lower().encode("ascii")).digest()
-    color = COLORS[digest[0] % (8 if legacy else len(COLORS))]
-    light = LIGHTS[digest[1] % (8 if legacy else len(LIGHTS))]
+    color = COLORS[digest[0] % len(COLORS)]
+    light = LIGHTS[digest[1] % len(LIGHTS)]
     return f"{color} {light}"
 
 
-def network_name(mac, *, legacy=False):
-    words = friendly_name(mac, legacy=legacy).replace(" ", "-")
+def network_name(mac):
+    words = friendly_name(mac).replace(" ", "-")
     return f"Phosphor-{words}-{mac[-6:].upper()}"
-
-
-def stand_label(mac, version):
-    name = friendly_name(mac, legacy=version == "0.3.1")
-    if not version:
-        previous = friendly_name(mac, legacy=True)
-        if previous != name:
-            name = f"{name} / {previous}"
-    return f"{name} ({mac})"
-
-
-def setup_networks(mac):
-    current = network_name(mac)
-    previous = network_name(mac, legacy=True)
-    return (current,) if current == previous else (current, previous)
 
 
 if __name__ == "__main__":

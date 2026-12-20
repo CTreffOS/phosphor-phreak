@@ -1,7 +1,7 @@
 # Lokal entwickeln und testen
 
 Führe die Befehle im Projektverzeichnis aus. Für die Tests brauchst du
-Rust, einen C-Compiler und die Python-Pakete aus [requirements.txt](../requirements.txt).
+Rust, einen C-Compiler, Node.js und die Python-Pakete aus [requirements.txt](../requirements.txt).
 
 ```sh
 python3.13 -m venv .venv
@@ -9,22 +9,23 @@ python3.13 -m venv .venv
 ```
 
 Für den [lokalen Manager](#manager-lokal-starten) kannst du den folgenden
-Testlauf überspringen. Für die Tests baust du zuerst die native Vorschau:
+Testlauf überspringen. Für die Tests baust du zuerst die native Bibliothek:
 
 ```sh
-sh editor/build-engine.sh
+sh firmware/build-engine.sh
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Editor, Manager und Firmware verwenden dieselben [Effekte](../firmware/engine.rs).
-Nach Änderungen an den Effekten musst du die jeweilige Vorschau neu bauen.
+Manager und Firmware verwenden dieselben [Effekte](../firmware/engine.rs).
+Nach Änderungen an den Effekten musst du die native Bibliothek und die
+WebAssembly-Vorschau neu bauen.
 
 ## Kurzbefehle mit just
 
 Die häufigsten Abläufe stehen in `justfile` (setzt [just](https://just.systems/)
 voraus). `just --list` zeigt alle Rezepte:
 
-- `just engine` baut die Vorschau für den Editor, `just wasm` die Vorschau
+- `just engine` baut die native Testbibliothek, `just wasm` die Vorschau
   für den Manager. `just test` baut die native Bibliothek und startet die Tests.
 - `just firmware` baut die ESP32-C3-Firmware, `just firmware-signed` baut,
    signiert und prüft das signierte Image mit den Schlüsseln unter
@@ -53,7 +54,7 @@ rustup target add wasm32-unknown-unknown
 sh manager/build-wasm.sh
 test -f .venv/fleet.key || (umask 077; set -C; openssl rand -hex 32 > .venv/fleet.key)
 MANAGER_DATABASE=.venv/manager.sqlite3 MANAGER_FLEET_KEY=.venv/fleet.key \
-  PYTHONPATH=editor .venv/bin/uvicorn --factory manager.app:create_app --workers 1
+  .venv/bin/uvicorn --factory manager.app:create_app --workers 1
 ```
 
 Öffne <http://127.0.0.1:8000/>. Eine neue Datenbank enthält einen Entwurf
