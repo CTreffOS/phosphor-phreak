@@ -3,6 +3,7 @@
 import ctypes as c
 import hashlib
 import io
+import struct
 import unittest
 
 import espsecure
@@ -106,8 +107,41 @@ class StandFirmware(unittest.TestCase):
         image = sign(application(), key)
         expected = hashlib.sha256(image).hexdigest().encode()
         self.assertTrue(accept(image, len(image), expected, digest, verify))
+        first = application()[32:288]
+        second = b"PP-RECOVERY-PROTOCOL-4".ljust(24, b"\0")
+        header2 = bytearray(application()[:24])
+        header2[1] = 2
+        body = bytes(header2) + struct.pack("<II", 0x3c000020, len(first)) + first
+        body += struct.pack("<II", 0x3c010000, len(second)) + second
+        checksum = 0xef
+        for byte in first + second:
+            checksum ^= byte
+        body += bytes((15 - len(body) % 16) % 16) + bytes([checksum])
+        body += hashlib.sha256(body).digest()
+        second_segment = sign(body.ljust(4096, b"\xff"), key)
+        self.assertTrue(accept(second_segment, len(second_segment),
+                               hashlib.sha256(second_segment).hexdigest().encode(), digest, verify))
         legacy = sign(application(recovery=False), key)
         self.assertFalse(accept(legacy, len(legacy), hashlib.sha256(legacy).hexdigest().encode(), digest, verify))
+        padding = bytearray(application(size=2048, recovery=False).ljust(4096, b"\xff"))
+        padding[3000:3022] = b"PP-RECOVERY-PROTOCOL-4"
+        misplaced = sign(bytes(padding), key)
+        self.assertFalse(accept(misplaced, len(misplaced), hashlib.sha256(misplaced).hexdigest().encode(), digest, verify))
+        header = bytearray(application(recovery=False))
+        header[:22] = b"PP-RECOVERY-PROTOCOL-4"
+        malformed = []
+        for count, length in ((0, 4016), (17, 4016), (1, 0xffffffff),
+                              (1, 252), (1, 4017), (2, 4016)):
+            body = bytearray(application())
+            body[1] = count
+            struct.pack_into("<I", body, 28, length)
+            if count == 2:
+                struct.pack_into("<I", body, 4052, 0xffffffff)
+            malformed.append(bytes(body))
+        for body in [bytes(header), *malformed]:
+            invalid = sign(body, key)
+            self.assertFalse(accept(invalid, len(invalid), hashlib.sha256(invalid).hexdigest().encode(),
+                                    digest, verify))
         self.assertFalse(accept(image, len(image), b"0" * 64, digest, verify))
         altered = image[:100] + b"!" + image[101:]
         self.assertFalse(accept(altered, len(altered), hashlib.sha256(altered).hexdigest().encode(), digest, verify))

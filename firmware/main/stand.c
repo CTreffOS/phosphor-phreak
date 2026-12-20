@@ -36,8 +36,19 @@ bool stand_verify_download(const uint8_t *image, size_t size, const char *expect
       !stand_verify_firmware(image, size, verify)) return false;
   static const char recovery[] = "PP-RECOVERY-PROTOCOL-4";
   bool capable = false;
-  for (size_t i = 0; i + sizeof(recovery) - 1 <= size - 4096; i++)
-    if (!memcmp(image + i, recovery, sizeof(recovery) - 1)) { capable = true; break; }
+  size_t end = size - 4096, offset = 24;
+  if (!image[1] || image[1] > 16) return false;
+  for (unsigned segment = 0; segment < image[1]; segment++) {
+    if (offset > end || end - offset < 8) return false;
+    const uint8_t *header = image + offset;
+    uint32_t length = (uint32_t)header[4] | (uint32_t)header[5] << 8 |
+                      (uint32_t)header[6] << 16 | (uint32_t)header[7] << 24;
+    offset += 8;
+    if (length > end - offset || length % 4 || (!segment && length < 256)) return false;
+    for (size_t i = 0; i + sizeof(recovery) - 1 <= length; i++)
+      if (!memcmp(image + offset + i, recovery, sizeof(recovery) - 1)) capable = true;
+    offset += length;
+  }
   if (!capable || !sha256(image, size, digest)) return false;
   for (size_t i = 0; i < sizeof(digest); i++)
     if (expected[2 * i] != hex[digest[i] >> 4] || expected[2 * i + 1] != hex[digest[i] & 15])
