@@ -191,7 +191,7 @@ mkdir -p "$keys"
 
 `firmware-signing.pem` separat auf einem verschlüsselten Offline-Datenträger
 sichern und die Wiederherstellung prüfen. Den privaten Schlüssel nur lokal
-oder im unten beschriebenen GitLab Secrets Manager verwenden. Nie auf den
+oder in der unten beschriebenen geschützten GitLab-Variable verwenden. Nie auf den
 VPS, ins Repository, in Build-Artefakte oder Logs kopieren. Verwenden die
 Stände schon signierte Firmware, den bestehenden Schlüssel übernehmen:
 Ein Wechsel erfordert eine erneute USB-Installation.
@@ -206,26 +206,43 @@ gesperrt. Die Datenbank enthält die hochgeladenen Anwendungen.
 
 ### GitLab für Firmware-Signaturen einrichten
 
+GitLab CE hat weder Secrets Manager noch geschützte Umgebungen. Der Schlüssel
+liegt deshalb in geschützten CI/CD-Variablen, und die Rechte auf geschützte
+Branches und Tags entscheiden, wer an ihn herankommt (ADR 0004).
+
 1. Im GitLab-Projekt `v*` als geschützte Tags einrichten. Nur die für
-   Firmware-Releases zuständigen Personen dürfen diese Tags erstellen.
-   Den Default-Branch und Änderungen an `.gitlab-ci.yml` über Reviews schützen.
-2. Einen projektspezifischen, geschützten Docker-Runner (GitLab Runner 19.0
+   Firmware-Releases zuständigen Personen dürfen diese Tags erstellen; nur
+   sie dürfen damit auch den manuellen Signierjob starten.
+2. Den Default-Branch und alle anderen geschützten Branches schützen:
+   Pushen für niemanden, Mergen nur für Maintainer, Änderungen an
+   `.gitlab-ci.yml` über Reviews. Jede Pipeline auf einem geschützten Branch
+   oder Tag erhält die geschützten Variablen; wer dort eine geänderte
+   `.gitlab-ci.yml` laufen lassen kann, kann den Schlüssel auslesen. Die
+   Maintainer-Rolle deshalb nur an die für Firmware-Releases zuständigen
+   Personen vergeben.
+3. Einen projektspezifischen, geschützten Docker-Runner (GitLab Runner 18.4
    oder neuer) mit dem Tag `firmware-signing` registrieren. Keine Jobs ohne
    Tag, keine Merge Requests, keinen privilegierten Modus oder gemeinsam
    genutzte Arbeitsverzeichnisse für diesen Runner erlauben. Auf ihm laufen
    `firmware-build` und `firmware-sign`: Der Signierjob signiert die Ausgabe
    des Build-Jobs unverändert, deshalb darf auch der Build nicht auf einem
    gemeinsam genutzten Runner laufen.
-3. Die GitLab-Umgebung `firmware-signing` schützen und den manuellen Job
-   nur für die für Firmware-Releases zuständigen Personen freigeben.
-   Im [GitLab Secrets Manager](https://docs.gitlab.com/ci/secrets/secrets_manager/)
-   (Premium/Ultimate) die beiden **Projekt-Secrets** `firmware_signing_key`
-   (Inhalt von `firmware-signing.pem`) und `firmware_public_key` (Inhalt des
-   bereits für den Manager verwendeten `firmware_public.pem`) anlegen. Beide
-   auf die Umgebung `firmware-signing` einschränken und die Berechtigung
-   zum Lesen und Ändern der Secrets entsprechend beschränken.
-   Keine CI/CD-Variablen oder manuellen Job-Parameter für den privaten
-   Schlüssel anlegen und keine Debug-Traces für den Signierjob aktivieren.
+4. Unter **Settings → CI/CD → Variables** zwei Projektvariablen anlegen,
+   beide **Protected**:
+   - `FIRMWARE_SIGNING_KEY_B64`, Typ **Variable**, Sichtbarkeit
+     **Masked and hidden**: der private Schlüssel als eine Base64-Zeile,
+     erzeugt mit `base64 -w0 "$keys/firmware-signing.pem"` (unter macOS
+     `base64 -i …`). Hidden lässt sich nur beim Anlegen wählen und der Wert
+     danach in der Oberfläche nicht mehr anzeigen. Lehnt GitLab das Maskieren
+     ab, die Variable nur geschützt anlegen; dann ist sie für Maintainer in
+     den Einstellungen lesbar.
+   - `FIRMWARE_PUBLIC_KEY`, Typ **File**, sichtbar: Inhalt des bereits für
+     den Manager verwendeten `firmware_public.pem`.
+
+   Die Base64-Zeile nicht in der Shell-History oder Dateien liegen lassen
+   (zum Beispiel direkt in die Zwischenablage kopieren) und keine Debug-Traces
+   (`CI_DEBUG_TRACE`) für die Pipeline aktivieren. Kein Job außer
+   `firmware-sign` darf die Variable verwenden.
 
 Für einen Release einen geschützten Tag wie `v0.4.0` auf einem geprüften
 Commit des Default-Branches erstellen. `firmware-build` baut zuerst ohne

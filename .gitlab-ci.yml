@@ -95,25 +95,25 @@ firmware-sign:
   needs:
     - job: firmware-build
       artifacts: true
-  environment:
-    name: firmware-signing
+  # GitLab CE has no secrets manager: the key comes from protected project
+  # CI/CD variables (README). FIRMWARE_SIGNING_KEY_B64 is the private PEM as
+  # one base64 line, "Masked and hidden"; FIRMWARE_PUBLIC_KEY is a File.
   variables:
     GIT_STRATEGY: empty
-  secrets:
-    FIRMWARE_SIGNING_KEY:
-      gitlab_secrets_manager:
-        name: firmware_signing_key
-    FIRMWARE_PUBLIC_KEY:
-      gitlab_secrets_manager:
-        name: firmware_public_key
   script:
     - |
       set -eo pipefail
       umask 077
+      : "${FIRMWARE_SIGNING_KEY_B64:?Set the protected, masked and hidden variable FIRMWARE_SIGNING_KEY_B64.}"
+      : "${FIRMWARE_PUBLIC_KEY:?Set the protected File variable FIRMWARE_PUBLIC_KEY.}"
+      key=$(mktemp)
+      trap 'rm -f "$key"' EXIT
+      printf '%s' "$FIRMWARE_SIGNING_KEY_B64" | base64 -d > "$key"
       . /opt/esp/idf/export.sh
       cd "$CI_PROJECT_DIR/$FIRMWARE_BUILD"
       python -m espsecure sign_data --version 2 \
-        --keyfile "$FIRMWARE_SIGNING_KEY" --output signed.bin phosphor_phreak.bin
+        --keyfile "$key" --output signed.bin phosphor_phreak.bin
+      rm -f "$key"
       # The application slot (manager/firmware.py SLOT, partitions.csv).
       test "$(wc -c < signed.bin)" -le 1966080
       python -m espsecure verify_signature --version 2 \
