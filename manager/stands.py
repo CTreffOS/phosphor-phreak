@@ -3,6 +3,7 @@
 import hmac
 import json
 from functools import cache
+from ipaddress import ip_address
 
 from stand_name import friendly_name, network_name
 
@@ -161,6 +162,16 @@ def provision(db, mac, number=None, replace=False):
 REPORTED = ("network", "ipv4", "ipv6_global", "rssi", "free_heap", "clock")
 
 
+def reported_address(value, version):
+    if not isinstance(value, str) or "%" in value:
+        return None
+    try:
+        address = ip_address(value)
+    except ValueError:
+        return None
+    return str(address) if address.version == version and not address.is_unspecified else None
+
+
 def hotspot_password(key):
     """The WPA2 password of a stand's setup hotspot, from its key, as the
     firmware derives it (firmware/main/wifi_setup.c): 16 hex digits."""
@@ -244,6 +255,8 @@ def listing(db, polls, refusals, now, stand_key):
                 "state": stand_state,
                 "firmware": row["firmware"],
                 "build": row["build"],
+                "ipv4_address": reported_address(poll.get("ipv4_address"), 4),
+                "ipv6_address": reported_address(poll.get("ipv6_address"), 6),
                 "hotspot": {
                     "ssid": network_name(row["mac"]),
                     "password": hotspot_password(stand_key(row["mac"])),

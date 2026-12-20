@@ -337,8 +337,8 @@ bool stand_trial_switchable(const Stand *s, const StandTrial *offer, const Stand
 bool stand_trial_confirmable(const Stand *s, const StandTrial *trial,
                              const StandTrial *ack, int64_t local);
 
-/* What the shell adds to a poll body. Strings are NUL-terminated; a channel
- * of 0 means the stand isn't associated, so RSSI and BSSID are unknown. */
+/* What the shell adds to a poll body. Strings are NUL-terminated; an empty
+ * address is unknown. A channel of 0 means RSSI and BSSID are unknown. */
 typedef struct {
   const char *firmware, *build, *boot_id;
   uint32_t counter;
@@ -346,6 +346,7 @@ typedef struct {
   uint8_t bssid[6];
   uint8_t channel;
   uint32_t free_heap;
+  char ipv4_address[16], ipv6_address[40];
 } StandPollStatus;
 
 /* The JSON body of a poll sent at local time `local` (which is its t1) into

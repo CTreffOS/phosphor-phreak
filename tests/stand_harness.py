@@ -105,12 +105,16 @@ class PollStatus(c.Structure):
         ("bssid", c.c_uint8 * 6),
         ("channel", c.c_uint8),
         ("free_heap", c.c_uint32),
+        ("ipv4_address", c.c_char * 16),
+        ("ipv6_address", c.c_char * 40),
     ]
 
     @classmethod
-    def of(cls, firmware, build, boot_id, counter, rssi, bssid, channel, free_heap):
+    def of(cls, firmware, build, boot_id, counter, rssi, bssid, channel, free_heap,
+           ipv4_address="", ipv6_address=""):
         return cls(firmware.encode(), build.encode(), boot_id.encode(), counter, rssi,
-                   (c.c_uint8 * 6)(*bssid), channel, free_heap)
+                   (c.c_uint8 * 6)(*bssid), channel, free_heap, ipv4_address.encode(),
+                   ipv6_address.encode())
 
 
 class Stand:

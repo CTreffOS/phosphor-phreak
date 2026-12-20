@@ -1009,6 +1009,14 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
   add(&j, ",\"ipv4\":%s,\"ipv6_global\":%s,\"dns_source\":", f.ipv4 ? "true" : "false",
       f.ipv6_global ? "true" : "false");
   add_string(&j, dns[f.dns]);
+  if (f.ipv4 && status->ipv4_address[0]) {
+    add(&j, ",\"ipv4_address\":");
+    add_string(&j, status->ipv4_address);
+  }
+  if (f.ipv6_global && status->ipv6_address[0]) {
+    add(&j, ",\"ipv6_address\":");
+    add_string(&j, status->ipv6_address);
+  }
   add(&j, "}");
   return j.n < cap ? j.n : 0;
 }

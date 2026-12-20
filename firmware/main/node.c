@@ -242,12 +242,16 @@ static void wifi_event(void *a, esp_event_base_t base, int32_t id, void *d) {
 }
 /* Whether the station holds a global IPv6 address now: one from a router
  * advertisement goes when its lifetime ends, with no event. */
-static bool global_ipv6(void) {
+static bool global_ipv6(esp_ip6_addr_t *address) {
   esp_ip6_addr_t a[CONFIG_LWIP_IPV6_NUM_ADDRESSES];
   int n = associated ? esp_netif_get_all_ip6(station, a) : 0;
-  for (int i = 0; i < n; i++)
-    if (esp_netif_ip6_get_addr_type(&a[i]) == ESP_IP6_ADDR_IS_GLOBAL)
+  for (int i = 0; i < n; i++) {
+    if (esp_netif_ip6_get_addr_type(&a[i]) == ESP_IP6_ADDR_IS_GLOBAL) {
+      if (address)
+        *address = a[i];
       return true;
+    }
+  }
   return false;
 }
 /* Leave the current network or attempt and set up the station for `n`; the
@@ -353,7 +357,7 @@ static void network_task(void *arg) {
       dropped = false;
       join_at = t + REJOIN_US;
     }
-    bool ipv4 = has_ipv4, ipv6 = global_ipv6(), online = ipv4 || ipv6;
+    bool ipv4 = has_ipv4, ipv6 = global_ipv6(NULL), online = ipv4 || ipv6;
     stand_wifi_address(&wifi, online, t);
     StandNetwork next = stand_wifi_check(&wifi, t);
     if (scan_done) {
@@ -593,6 +597,12 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
     memcpy(status.bssid, ap.bssid, 6);
     status.channel = ap.primary;
   }
+  esp_netif_ip_info_t ip4;
+  if (has_ipv4 && esp_netif_get_ip_info(station, &ip4) == ESP_OK && ip4.ip.addr)
+    esp_ip4addr_ntoa(&ip4.ip, status.ipv4_address, sizeof(status.ipv4_address));
+  esp_ip6_addr_t ip6;
+  if (global_ipv6(&ip6))
+    snprintf(status.ipv6_address, sizeof(status.ipv6_address), IPV6STR, IPV62STR(ip6));
   xSemaphoreTake(mutex, portMAX_DELAY);
   bool ipv4 = stand.ipv4;
   xSemaphoreGive(mutex);

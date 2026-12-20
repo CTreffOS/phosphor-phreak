@@ -169,6 +169,8 @@ function card(stand, now) {
     ["Name", stand.name],
     ["MAC", macText(stand.mac)],
     ["Boot ID", stand.boot_id ?? "–"],
+    ["IPv4 address", addressText(stand.ipv4_address, stand.state)],
+    ["Global IPv6 address", addressText(stand.ipv6_address, stand.state)],
     // Hold BOOT about 4 s and release to open it.
     ["Setup hotspot", stand.hotspot.ssid],
     ["Hotspot password", stand.hotspot.password],
@@ -222,6 +224,11 @@ function networkText(stand) {
   const network = stand.network === "40C3" ? "40C3" : "test network";
   const families = [stand.ipv4 && "IPv4", stand.ipv6_global && "IPv6"].filter(Boolean);
   return `${network} · ${families.length ? families.join(" + ") : "no address"}`;
+}
+
+function addressText(address, state) {
+  if (!address) return "Not reported";
+  return state === "seen" ? address : `${address} (last reported)`;
 }
 
 function clockText(clock) {

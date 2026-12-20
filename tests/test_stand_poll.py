@@ -115,6 +115,27 @@ class PollBody(OperatorTest):
         self.assertIs(stand["ipv6_global"], False)
         self.assertEqual(stand["rssi"], -61)
         self.assertEqual(stand["free_heap"], 123456)
+        self.assertIsNone(stand["ipv4_address"])
+        self.assertIsNone(stand["ipv6_address"])
+
+    def test_details_show_the_latest_addresses_from_the_stand(self):
+        shell = Shell(self)
+        shell.core.addresses(True, True, Stand.DNS_DHCP)
+
+        response = shell.poll(ipv4_address="192.0.2.42",
+                              ipv6_address="2001:0db8:0000:0000:0000:0000:0000:002a")
+        self.assertEqual(response.status_code, 200)
+        (stand,) = self.client.get("/api/stands").json()["stands"]
+        self.assertEqual(stand["ipv4_address"], "192.0.2.42")
+        self.assertEqual(stand["ipv6_address"], "2001:db8::2a")
+
+        # A later report may lack an address or contain a malformed one.
+        shell.core.addresses(True, False, Stand.DNS_DHCP)
+        response = shell.poll(ipv4_address="invalid", ipv6_address="2001:db8::2a")
+        self.assertEqual(response.status_code, 200)
+        (stand,) = self.client.get("/api/stands").json()["stands"]
+        self.assertIsNone(stand["ipv4_address"])
+        self.assertIsNone(stand["ipv6_address"])
 
     def test_a_fresh_stand_reports_no_number_clock_or_release(self):
         body = json.loads(Shell(self).body())
