@@ -48,8 +48,10 @@ class CI(unittest.TestCase):
     def test_design_checks_run_before_image_builds(self):
         check = step(self.ci["jobs"]["tests"], "Check DESIGN.md and Manager styles")
         self.assertEqual(check["working-directory"], "manager/frontend")
-        self.assertIn("npm run --silent lint:design", check["run"])
-        self.assertIn("npm run lint", check["run"].splitlines())
+        self.assertIn("pnpm install --frozen-lockfile --ignore-scripts", check["run"])
+        self.assertIn("pnpm --silent run lint:design", check["run"])
+        self.assertIn("pnpm run lint", check["run"].splitlines())
+        self.assertIn("pnpm test", check["run"].splitlines())
         self.assertNotIn("continue-on-error", check)
 
     def test_only_tested_pushes_publish_images(self):

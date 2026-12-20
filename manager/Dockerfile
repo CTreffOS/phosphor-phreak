@@ -33,10 +33,10 @@ RUN bash -c '. /opt/esp/idf/export.sh && \
 
 FROM node:24-slim AS frontend
 WORKDIR /src/manager/frontend
-COPY manager/frontend/package*.json ./
-RUN npm ci --ignore-scripts
+COPY manager/frontend/package.json manager/frontend/pnpm-lock.yaml ./
+RUN corepack enable pnpm && pnpm install --frozen-lockfile --ignore-scripts
 COPY manager/frontend/ ./
-RUN npm test && npm run build
+RUN pnpm test && pnpm run build
 
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 

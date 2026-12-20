@@ -89,7 +89,7 @@ components; use `className` for placement and `cn` for conditional classes.
 
 When the Congress guide changes, compare its sRGB values and fonts with
 these tokens and the Manager stylesheet before updating them together. Run
-`npm run build` in `manager/frontend` for shadcn lint and type checking.
+`pnpm run build` in `manager/frontend` for shadcn lint and type checking.
 The Python suite checks these tokens against the Manager stylesheet.
 Inspect light and dark views at phone and desktop widths, including focus,
 disabled controls and errors.

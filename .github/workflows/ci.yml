@@ -27,11 +27,12 @@ jobs:
         working-directory: manager/frontend
         shell: bash
         run: |
-          npm ci --ignore-scripts
-          npm run --silent lint:design |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --silent run lint:design |
             jq -e '., (.summary.errors == 0 and .summary.warnings == 0)'
-          npm run lint
-          npm test
+          pnpm run lint
+          pnpm test
       - name: Install dependencies
         run: |
           rustup toolchain install 1.100.1 --profile minimal

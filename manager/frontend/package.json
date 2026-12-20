@@ -1,13 +1,14 @@
 {
   "name": "phosphor-manager",
   "private": true,
+  "packageManager": "pnpm@12.6.0",
   "type": "module",
   "scripts": {
     "lint": "oxlint --deny-warnings src tests",
     "lint:design": "design.md lint ../../DESIGN.md",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
-    "build": "npm run lint && npm run typecheck && vite build"
+    "build": "pnpm run lint && pnpm run typecheck && vite build"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
