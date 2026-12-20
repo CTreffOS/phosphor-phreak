@@ -33,6 +33,9 @@ its peers.
 The moment a **release** begins playing. It is the same for every **stand**; a **stand** that receives the **release** later joins at the matching position.
 _Avoid_: go-live, switch time
 
+**Firmware bundle**:
+A signed, versioned package for **USB setup**, **USB upgrade** and a **firmware rollout**. It is independent of show **releases**.
+
 **Firmware rollout**:
 An operator-controlled update of selected **stands** to one firmware image, starting with a visual check on the first updated **stand**. It is independent of show **releases**.
 
