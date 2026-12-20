@@ -26,8 +26,8 @@ Die [Python-Umgebung](entwicklung.md) enthält esptool 5.6.0.
 umask 077
 keys="$HOME/.config/phosphor-phreak"
 mkdir -p "$keys"
-.venv/bin/python -m espsecure generate-signing-key --version 2 "$keys/firmware-signing.pem"
-.venv/bin/python -m espsecure extract-public-key --version 2 \
+uv run --locked python -m espsecure generate-signing-key --version 2 "$keys/firmware-signing.pem"
+uv run --locked python -m espsecure extract-public-key --version 2 \
   --keyfile "$keys/firmware-signing.pem" "$keys/firmware_public.pem"
 ```
 
@@ -125,9 +125,9 @@ out="$PWD/firmware/build/signed"
 idf.py -C firmware -B "$out" -DSDKCONFIG="$out/sdkconfig" \
   -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.signed" \
   -DIDF_TARGET=esp32c3 -DPROJECT_VER=0.4.0 build
-.venv/bin/python -m espsecure sign-data --version 2 \
+uv run --locked python -m espsecure sign-data --version 2 \
   --keyfile "$keys/firmware-signing.pem" -o "$out/signed.bin" "$out/phosphor_phreak.bin"
-.venv/bin/python -m espsecure verify-signature --version 2 \
+uv run --locked python -m espsecure verify-signature --version 2 \
   --keyfile "$keys/firmware_public.pem" "$out/signed.bin"
 sha256sum "$out/signed.bin"
 ```

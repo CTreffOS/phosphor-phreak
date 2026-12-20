@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from esptool import FatalError
 
-from stand_harness import Stand, library
+from stand_harness import library
 from test_manager_firmware import application, sign
 from test_stand_playback import Crystal, MAC, SECOND, START, solid
 

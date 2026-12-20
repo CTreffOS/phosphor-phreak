@@ -37,14 +37,18 @@ RUN npm pack esptool-js@0.7.1 --ignore-scripts \
     && tar -xzf esptool-js-0.7.1.tgz package/bundle.js package/LICENSE \
     && mv package/bundle.js esptool.js && mv package/LICENSE ESPLICENSE
 
+FROM ghcr.io/astral-sh/uv:0.12.17 AS uv
+
 FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY manager/requirements.txt manager/
-RUN pip install --no-cache-dir -r manager/requirements.txt
+COPY pyproject.toml uv.lock ./
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    UV_PYTHON_DOWNLOADS=never uv sync --locked --no-default-groups --no-cache
+ENV PATH="/app/.venv/bin:$PATH"
 
 COPY manager/phosphor-phreak.svg manager/
 COPY manager/fonts manager/fonts

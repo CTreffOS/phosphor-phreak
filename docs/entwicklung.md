@@ -1,11 +1,14 @@
 # Lokal entwickeln und testen
 
 Führe die Befehle im Projektverzeichnis aus. Für die Tests brauchst du
-Rust, einen C-Compiler, Node.js und die Python-Pakete aus [requirements.txt](../requirements.txt).
+Rust, einen C-Compiler, Node.js und [uv](https://docs.astral.sh/uv/).
+uv richtet Python 3.14 und die Abhängigkeiten aus `uv.lock` in `.venv` ein.
+Falls du bereits einen lokalen Manager eingerichtet hast, beende ihn und
+kopiere `manager.sqlite3` und `fleet.key` aus `.venv` nach `.manager-local`,
+bevor du uv zum ersten Mal ausführst. uv kann eine alte `.venv` ersetzen.
 
 ```sh
-python3.13 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+uv sync --locked
 ```
 
 Für den [lokalen Manager](#manager-lokal-starten) kannst du den folgenden
@@ -13,7 +16,8 @@ Testlauf überspringen. Für die Tests baust du zuerst die native Bibliothek:
 
 ```sh
 sh firmware/build-engine.sh
-.venv/bin/python -m unittest discover -s tests
+uv run --locked ruff check
+uv run --locked python -m unittest discover -s tests
 ```
 
 Manager und Firmware verwenden dieselben [Effekte](../firmware/engine.rs).
@@ -52,9 +56,10 @@ Für einen lokalen Test mit eigener Datenbank und eigenem Flottenschlüssel:
 ```sh
 rustup target add wasm32-unknown-unknown
 sh manager/build-wasm.sh
-test -f .venv/fleet.key || (umask 077; set -C; openssl rand -hex 32 > .venv/fleet.key)
-MANAGER_DATABASE=.venv/manager.sqlite3 MANAGER_FLEET_KEY=.venv/fleet.key \
-  .venv/bin/uvicorn --factory manager.app:create_app --workers 1
+mkdir -p .manager-local
+test -f .manager-local/fleet.key || (umask 077; set -C; openssl rand -hex 32 > .manager-local/fleet.key)
+MANAGER_DATABASE=.manager-local/manager.sqlite3 MANAGER_FLEET_KEY=.manager-local/fleet.key \
+  uv run --locked uvicorn --factory manager.app:create_app --workers 1
 ```
 
 Öffne <http://127.0.0.1:8000/>. Eine neue Datenbank enthält einen Entwurf
@@ -62,18 +67,16 @@ ohne Plätze. Lege unter **Room** Plätze an und wähle in **Timeline** die
 Vorschau **Draft** und **Play**. Dafür brauchst du weder Stände noch
 Zugangsdaten zum VPS. Die Vorschau lädt
 `manager/static/engine.wasm`. Die Dateien für **USB setup** baut nur das
-[Container-Image](manager.md). Wenn du `.venv` löschst, entfernst du auch
-die lokale Datenbank und den Testschlüssel.
+[Container-Image](manager.md).
 
 ## Browser-Tests
 
-Optionale Browser-Tests mit Chromium in der Projektumgebung aus
-`requirements.txt`. Beide Skripte starten einen temporären Manager auf
+Optionale Browser-Tests mit Chromium. Beide Skripte starten einen temporären Manager auf
 localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nötig.
 
 ```sh
-.venv/bin/python -m pip install playwright==1.66.1
-.venv/bin/python -m playwright install chromium
-.venv/bin/python tests/browser_device_test_retry.py
-.venv/bin/python tests/browser_firmware_download.py
+sh manager/build-wasm.sh
+uv run --locked --group browser playwright install chromium --only-shell
+uv run --locked --group browser python tests/browser_device_test_retry.py
+uv run --locked --group browser python tests/browser_firmware_download.py
 ```

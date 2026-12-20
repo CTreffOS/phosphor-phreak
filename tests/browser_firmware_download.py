@@ -8,6 +8,7 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -78,7 +79,7 @@ def main():
                             "MANAGER_FLEET_KEY": str(folder / "fleet-key")}
         with (folder / "server.log").open("w+") as log:
             def start_manager():
-                return subprocess.Popen([os.environ.get("MANAGER_PYTHON", str(ROOT / ".venv/bin/python")),
+                return subprocess.Popen([os.environ.get("MANAGER_PYTHON", sys.executable),
                     "-m", "uvicorn", "--factory", "manager.app:create_app", "--workers", "1",
                     "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env,
                     stdout=log, stderr=subprocess.STDOUT)
