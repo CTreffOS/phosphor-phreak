@@ -40,8 +40,11 @@ voraus). `just --list` zeigt alle Rezepte:
   WebAssembly-Version; `just test` baut den nativen Engine und startet die
   Python-Testsuite.
 - `just firmware` baut die ESP32-C3-Firmware, `just firmware-signed` baut,
-  signiert und prüft das signierte Image mit den Schlüsseln unter
-  `~/.config/phosphor-phreak` und gibt den SHA-256 aus.
+   signiert und prüft das signierte Image mit den Schlüsseln unter
+   `~/.config/phosphor-phreak` und gibt den SHA-256 aus.
+   Der Standardpfad `~/code/esp/scripts/v5.5.7/idf.sh` ist ein lokaler Wrapper.
+   Bei einem anderen Setup `just idf=idf.py firmware` im aktivierten
+   ESP-IDF-Environment verwenden oder `IDF` auf den eigenen Wrapper setzen.
 - `just flash` richtet einen Stand per USB ein und flasht ihn. `just flash-loop`
   macht dasselbe nacheinander für mehrere Stände; `just flash-wifi` bzw.
   `just flash-loop-wifi` ersetzen zusätzlich einmalig das gespeicherte
@@ -170,7 +173,7 @@ Manager wie oben neu bereitstellen. Bei Wiederherstellung auch diesen
 `MANAGER_FIRMWARE_PUBLIC_KEY` setzen. Fehlt der Schlüssel, bleiben Uploads
 gesperrt. Die Datenbank enthält die hochgeladenen Anwendungen.
 
-Je Version einmal lokal bauen (ESP-IDF 5.5.6 und Rust wie unten; frisches
+Je Version einmal lokal bauen (ESP-IDF und Rust wie unten; frisches
 Build-Verzeichnis, Versionsnummer anpassen). Die zusätzliche Konfiguration
 aktiviert die Signaturprüfung bei Updates ohne Hardware Secure Boot.
 ESP-IDF verwendet dafür den öffentlichen Schlüssel im Signaturblock der
@@ -293,7 +296,8 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
 
 ## Show-Firmware per USB einrichten
 
-Voraussetzung: ESP-IDF 5.5.6 mit aktiviertem Build-Environment für ESP32-C3,
+Voraussetzung: aktiviertes ESP-IDF-Build-Environment für ESP32-C3 (zuletzt
+geprüft mit ESP-IDF 5.5.6; `idf.py --version` zeigt die aktive Version),
 Rust mit `rustup target add riscv32imc-unknown-none-elf` sowie die
 Python-Umgebung aus `requirements.txt` (`.venv`, mit esptool). Der Build geht
 von 4 MB Flash und einem SK6812-Streifen mit zwölf GRBW-Pixeln an GPIO3 aus.
@@ -457,6 +461,17 @@ prüfen. Softwaretests ersetzen diesen Funk- und Hardwaretest nicht.
 
 Lokale Tests (C-Compiler erforderlich):
 `sh editor/build-engine.sh && python3 -m unittest discover -s tests -v`.
+
+Optionale Browser-Tests mit Chromium in der Projektumgebung aus
+`requirements.txt`. Beide Skripte starten einen temporären Manager auf
+localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nötig.
+
+```sh
+.venv/bin/python -m pip install playwright==1.66.1
+.venv/bin/python -m playwright install chromium
+.venv/bin/python tests/browser_device_test_retry.py
+.venv/bin/python tests/browser_firmware_download.py
+```
 
 ## ESPHome als Hardware-Referenz
 

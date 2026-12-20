@@ -1110,8 +1110,7 @@ void app_main(void) {
   stand_boot_identity(&stand, provisioned, has_key, number, now_us());
   char device_name[32];
   wifi_device_name(mac, device_name);
-  /* The rollback check. Nothing installs an image on trial in
-   * stage 1. */
+  /* The bootloader marks a new trial image pending until it is confirmed. */
   esp_ota_img_states_t state;
   esp_err_t slot_state = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state);
   if (slot_state == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY)

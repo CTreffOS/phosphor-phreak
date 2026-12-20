@@ -273,7 +273,11 @@ typedef struct {
   char previous_hash[65];
 } StandTrialRecord;
 
-/* Reconcile a persisted trial against the verified running slot after reset. */
+/* Reconcile a persisted trial after reset. `previous` and `target` match the
+ * running hash to the record; `verified` is signature verification of that
+ * slot. `pending` and `valid` are bootloader states of the running slot,
+ * `rollback_possible` describes the bootloader fallback, and `new_boot`
+ * means the boot ID differs from the one that prepared the trial. */
 uint32_t stand_trial_recover(uint32_t phase, bool verified, bool previous, bool target,
                             bool pending, bool valid, bool rollback_possible, bool new_boot);
 /* Publish a recovered phase only after its complete record is persisted. */
@@ -292,6 +296,9 @@ bool stand_usb_erased(const uint8_t *bytes, size_t size);
 bool stand_usb_initial_selector(const uint8_t *bytes, size_t size);
 bool stand_usb_receipt_matches(const uint8_t *marker, size_t marker_size,
                                const uint8_t *receipt, size_t receipt_size);
+/* Finish a USB install only on verified ota_0 with initial selectors.
+ * A matching receipt can resume marker consumption without clearing trial
+ * state, provided `trial_state_clean` confirms both trial keys are absent. */
 int stand_usb_trial_bootstrap_v4(const uint8_t *marker, size_t size, bool verified, const char *running_hash,
                                  bool selectors_initial, bool running_ota0, bool receipt_match, bool trial_state_clean,
                                  bool (*erase)(void *, const char *), bool (*save_receipt)(void *, const uint8_t *, size_t),
@@ -307,6 +314,10 @@ int stand_trial_prepare(StandTrialRecord *record, const StandTrial *offer, const
                         bool eligible, bool (*save)(void *, const StandTrialRecord *), void *context);
 enum { TRIAL_RESTORE_WAIT, TRIAL_RESTORE_SELECT, TRIAL_RESTORE_MARK, TRIAL_RESTORE_CLEAR,
        TRIAL_RESTORE_RESCUE_PREVIOUS };
+/* Choose one restoration step. The running-slot flags combine signature
+ * verification and the recorded hashes; `previous_slot_verified` allows
+ * rescue from the target. `selected_running` and `selected_valid` describe
+ * the boot selector; `marked_this_boot` records a successful mark by the shell. */
 int stand_trial_restore_step(StandTrialRecord *record, const char *boot, bool running_previous_verified,
                              bool running_target_verified, bool previous_slot_verified,
                              bool selected_running, bool marked_this_boot,

@@ -6,7 +6,6 @@ import os
 import hashlib
 import sqlite3
 from unittest.mock import patch
-from pathlib import Path
 from starlette.testclient import TestClient
 
 from cryptography.hazmat.primitives import serialization
@@ -191,15 +190,9 @@ class Confirmation(OperatorTest):
     def test_host_reboot_quarantines_an_in_flight_switch_before_isolation(self):
         attempt, _ = self.start_trial()
         ticks = [100 * SECOND]
-        read_text = Path.read_text
-        def fake_read(path, *args, **kwargs):
-            if str(path) == "/proc/sys/kernel/random/boot_id":
-                return "new-host-boot"
-            return read_text(path, *args, **kwargs)
         with patch("manager.app.now_us", lambda: self.now), \
-             patch("manager.app.time.clock_gettime_ns", lambda _: ticks[0] * 1000), \
-             patch.object(Path, "read_text", fake_read):
-            self.client = TestClient(create_app(self.database, self.key_file))
+             patch("manager.app.host_boot_id", return_value="new-host-boot"):
+            self.client = TestClient(create_app(self.database, self.key_file, deadline_clock=lambda: ticks[0]))
             self.addCleanup(self.client.close)
             self.target.client = self.client
             self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "unknown")

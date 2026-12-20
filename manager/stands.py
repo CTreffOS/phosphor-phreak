@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS stands (
     build TEXT,
     boot_id TEXT,
     stored_revision INTEGER,
-    playing_revision INTEGER
+    playing_revision INTEGER,
+    adjustment INTEGER NOT NULL DEFAULT 100 CHECK (adjustment BETWEEN 0 AND 100)
 );
 """
 
@@ -125,7 +126,7 @@ def identify(db, mac):
 
 
 class Refused(Exception):
-    """A provisioning request the operator has to change."""
+    """An operator request conflicts with the current Manager or stand state."""
 
 
 def provision(db, mac, number=None, replace=False):

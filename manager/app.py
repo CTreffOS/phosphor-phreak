@@ -164,7 +164,7 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
     db.create_function("switch_isolation_ready", 0, lambda: deadline_now() >= isolation_after)
     # Outstanding unswitched work must be explicitly started again after restart.
     db.execute("UPDATE firmware_download SET state = 'cancelled', file = NULL WHERE file IS NOT NULL"
-               " AND state IN ('offered', 'downloading', 'verified')")
+               " AND state IN (?, ?, ?)", download.WITHDRAWABLE)
     db.execute("UPDATE firmware_rollout SET state = 'paused', reason = 'Manager restarted; resume manually.' WHERE state = 'running'")
     # Highest counter seen per (MAC, boot ID); in memory only, by design.
     counters = {}
@@ -400,13 +400,14 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
         return JSONResponse(firmware.listing(db))
 
     async def get_download(request):
+        include_history = request.query_params.get("history") != "0"
         with transaction(db):
             result = download.status(db, polls, manager_now(), request.query_params.get("sha256"),
-                                     deadline_now(), clock_epoch)
+                                     deadline_now(), clock_epoch, include_history=include_history)
             rollout.advance(db, polls, manager_now())
             result["rollout"] = rollout.status(db)
             result["history"] = [rollout.status(db, row["id"]) for row in
-                                 db.execute("SELECT id FROM firmware_rollout ORDER BY id DESC")]
+                                 db.execute("SELECT id FROM firmware_rollout ORDER BY id DESC")] if include_history else []
         return JSONResponse(result)
 
     @operator_change
@@ -414,7 +415,7 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
         try:
             with transaction(db):
                 active = rollout.current(db)
-                if active and active["state"] in ("choosing", "running", "paused"):
+                if active and active["state"] in rollout.ACTIVE_STATES:
                     raise stands.Refused("Finish or stop the current rollout first.")
                 download.issue(db, polls, body, manager_now())
         except ValueError as e:

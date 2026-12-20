@@ -13,7 +13,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC, KEY = "a0b1c2d3e4f5", bytes(range(32))
@@ -44,31 +44,32 @@ def main():
         with urllib.request.urlopen(urllib.request.Request(base + path, data=raw, headers=hdr, method=method), timeout=5) as response:
             return json.load(response)
 
-    counter = 0
+    counters = {}
     boot = "browser-boot"
-    def poll(**fields):
-        nonlocal counter
-        counter += 1
-        body = {"mac": MAC, "stand_number": 1, "boot_id": boot, "counter": counter,
-                 "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 4, "restore_rescue": 1,
-                "firmware_sha256": "1" * 64, "fallback": True, "display": "show"} | fields
-        raw = json.dumps(body).encode()
-        key = hmac.digest(KEY, MAC.encode(), "sha256")
-        return request("/stand/v1/poll", "POST", body,
-                       {"X-Stand-Signature": hmac.digest(key, raw, "sha256").hex()})
-
-    peer_counters = {}
-    def peer_poll(number, **fields):
-        mac = f"a0b1c2d3e4{number:02x}"
-        peer_counters[number] = peer_counters.get(number, 0) + 1
-        body = {"mac": mac, "stand_number": number, "boot_id": f"peer-{number}",
-                "counter": peer_counters[number], "test_seen": 0, "test_remaining": 0,
+    def poll(number=1, **fields):
+        mac = MAC if number == 1 else f"a0b1c2d3e4{number:02x}"
+        boot_id = boot if number == 1 else f"peer-{number}"
+        counter_key = (mac, boot_id)
+        counters[counter_key] = counters.get(counter_key, 0) + 1
+        body = {"mac": mac, "stand_number": number, "boot_id": boot_id,
+                "counter": counters[counter_key], "test_seen": 0, "test_remaining": 0,
                 "identify_seen": 0, "updater": 4, "restore_rescue": 1, "firmware_sha256": "1" * 64,
                 "fallback": True, "display": "show"} | fields
         raw = json.dumps(body).encode()
         key = hmac.digest(KEY, mac.encode(), "sha256")
         return request("/stand/v1/poll", "POST", body,
                        {"X-Stand-Signature": hmac.digest(key, raw, "sha256").hex()})
+
+    def confirm_trial(offer, version, image_hash, new_boot, revision):
+        nonlocal boot
+        previous_boot, boot = boot, new_boot
+        proof = {"playing": revision, "stored_revision": revision,
+                 "firmware_sha256": image_hash, "firmware": version,
+                 "trial_id": offer["id"], "trial_previous_boot": previous_boot,
+                 "trial_sha256": image_hash, "trial_revision": revision, "trial_state": "proof"}
+        assert poll(**proof)["firmware_confirm"]["id"] == offer["id"]
+        outcome = poll(**(proof | {"trial_state": "confirmed", "trial_boot": boot}))
+        assert outcome["firmware_outcome_ack"]["id"] == offer["id"]
 
     with tempfile.TemporaryDirectory(prefix="firmware-browser-") as temp:
         folder = Path(temp)
@@ -77,25 +78,29 @@ def main():
                             "MANAGER_DATABASE": str(folder / "manager.sqlite3"),
                             "MANAGER_FLEET_KEY": str(folder / "fleet-key")}
         with (folder / "server.log").open("w+") as log:
-            server = subprocess.Popen([os.environ.get("MANAGER_PYTHON", str(ROOT / ".venv/bin/python")),
-                "-m", "uvicorn", "--factory", "manager.app:create_app", "--workers", "1",
-                "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env,
-                stdout=log, stderr=subprocess.STDOUT)
-            try:
+            def start_manager():
+                return subprocess.Popen([os.environ.get("MANAGER_PYTHON", str(ROOT / ".venv/bin/python")),
+                    "-m", "uvicorn", "--factory", "manager.app:create_app", "--workers", "1",
+                    "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env,
+                    stdout=log, stderr=subprocess.STDOUT)
+
+            def wait_for_manager(server):
                 for _ in range(100):
                     try:
-                        draft = request("/api/draft")
-                        break
+                        return request("/api/draft")
                     except OSError:
                         if server.poll() is not None:
                             log.seek(0)
                             raise RuntimeError(log.read())
                         time.sleep(.1)
-                else:
-                    raise RuntimeError("Manager failed to start")
+                raise RuntimeError("Manager failed to start")
+
+            server = start_manager()
+            try:
+                draft = wait_for_manager(server)
                 poll()
-                peer_poll(2)
-                peer_poll(3)
+                poll(2)
+                poll(3)
                 draft["places"] = [{"number": n, "x": .2 * n, "y": .3, "active": True,
                                     "name": f"Test place {n}", "stand": n} for n in (1, 2, 3)]
                 draft = request("/api/draft", "PUT", draft)
@@ -110,7 +115,7 @@ def main():
                     db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("b" * 64, fixture_image()))
                 poll(playing=release["revision"], stored_revision=release["revision"])
                 for n in (2, 3):
-                    peer_poll(n, playing=release["revision"], stored_revision=release["revision"])
+                    poll(n, playing=release["revision"], stored_revision=release["revision"])
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(headless=True, args=["--no-sandbox"])
                     page = browser.new_page(viewport={"width": 390, "height": 844})
@@ -123,32 +128,28 @@ def main():
                     assert "browser-fixture" in page.locator("#download-image").inner_text()
                     assert "Stand 1" in page.locator("#download-stand").inner_text()
                     page.click("#download-start")
-                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('offered')")
+                    expect(page.locator("#download-status")).to_contain_text("Offered")
                     offer = poll(playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
                     poll(playing=release["revision"], stored_revision=release["revision"],
                          download_id=offer["id"], download_offset=4096, download_state="downloading")
                     page.wait_for_function("document.querySelector('#download-status').textContent.includes('4096 / 8192')")
                     page.click("#download-cancel")
-                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('cancelled')")
+                    expect(page.locator("#download-status")).to_contain_text("Download withdrawn")
                     poll(playing=release["revision"], stored_revision=release["revision"])
                     page.wait_for_function("!document.querySelector('#download-start').disabled")
                     page.click("#download-start")
-                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('offered')")
+                    expect(page.locator("#download-status")).to_contain_text("Offered")
                     offer = poll(playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
                     switch = poll(playing=release["revision"], stored_revision=release["revision"],
                                   download_id=offer["id"], download_offset=8192, download_state="verified")
                     assert switch["firmware_switch"]["id"] == offer["id"]
-                    boot = "browser-new-boot"
-                    proof = {"playing": release["revision"], "stored_revision": release["revision"],
-                             "firmware_sha256": "a" * 64, "firmware": "browser-fixture",
-                             "trial_id": offer["id"], "trial_previous_boot": "browser-boot",
-                             "trial_sha256": "a" * 64, "trial_revision": release["revision"],
-                             "trial_state": "proof"}
-                    assert poll(**proof)["firmware_confirm"]["id"] == offer["id"]
-                    assert poll(**(proof | {"trial_state": "confirmed", "trial_boot": boot}))["firmware_outcome_ack"]["id"] == offer["id"]
-                    page.wait_for_function("!document.querySelector('#firmware-visual').hidden")
+                    confirm_trial(offer, "browser-fixture", "a" * 64, "browser-new-boot", release["revision"])
+                    page.reload()
+                    expect(page.get_by_role("button", name="Approve lights")).to_be_visible(timeout=8000)
+                    expect(page.locator("#download-status")).to_contain_text("Awaiting visual approval")
+                    assert not page.locator("#firmware-library").evaluate("(library) => library.open")
                     page.click("#firmware-reject")
-                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('rejected')")
+                    expect(page.locator("#download-status")).to_contain_text("Lights rejected")
                     assert "separate eligible signed rollout or USB" in page.locator("#download-status").inner_text()
                     poll(playing=release["revision"], stored_revision=release["revision"], firmware_sha256="a" * 64)
                     page.select_option("#download-image", "b" * 64)
@@ -156,90 +157,81 @@ def main():
                     page.select_option("#download-stand", MAC)
                     page.wait_for_function("!document.querySelector('#download-start').disabled")
                     page.click("#download-start")
-                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('offered')")
+                    expect(page.locator("#download-status")).to_contain_text("Offered")
                     offer = poll(playing=release["revision"], stored_revision=release["revision"],
                                  firmware_sha256="a" * 64)["firmware_download"]
                     switch = poll(playing=release["revision"], stored_revision=release["revision"],
                                   firmware_sha256="a" * 64, download_id=offer["id"],
                                   download_offset=8192, download_state="verified")
                     assert switch["firmware_switch"]["id"] == offer["id"]
-                    previous_boot, boot = boot, "browser-third-boot"
-                    proof.update(firmware_sha256="b" * 64, firmware="browser-older", trial_id=offer["id"],
-                                 trial_previous_boot=previous_boot, trial_sha256="b" * 64)
-                    assert poll(**proof)["firmware_confirm"]["id"] == offer["id"]
-                    assert poll(**(proof | {"trial_state": "confirmed", "trial_boot": boot}))["firmware_outcome_ack"]["id"] == offer["id"]
+                    confirm_trial(offer, "browser-older", "b" * 64, "browser-third-boot", release["revision"])
                     page.wait_for_function("!document.querySelector('#firmware-visual').hidden")
                     page.click("#firmware-approve")
-                    page.wait_for_function("document.querySelector('#download-status').textContent.includes('approved')")
+                    expect(page.locator("#download-status")).to_contain_text("Lights approved")
                     page.wait_for_function("!document.querySelector('#rollout-selection').hidden && document.querySelectorAll('#rollout-choices input:not(:disabled)').length === 2")
                     page.locator("#rollout-choices input:not(:disabled)").first.check()
                     assert page.locator("#rollout-choices input:checked").count() == 1
                     page.click("#rollout-select-all")
                     assert page.locator("#rollout-choices input:checked").count() == 2
                     page.click("#rollout-start")
-                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('running')")
+                    expect(page.locator("#rollout-status")).to_contain_text("Running")
+                    page.reload()
+                    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=8000)
+                    assert not page.locator("#firmware-library").evaluate("(library) => library.open")
                     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
-                    second = peer_poll(2, playing=release["revision"], stored_revision=release["revision"])
-                    third = peer_poll(3, playing=release["revision"], stored_revision=release["revision"])
+                    second = poll(2, playing=release["revision"], stored_revision=release["revision"])
+                    third = poll(3, playing=release["revision"], stored_revision=release["revision"])
                     assert "firmware_download" in second and "firmware_download" not in third
                     assert "Stand 2" in page.locator("#rollout-queue").inner_text()
                     page.click("#rollout-pause")
-                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('paused')")
-                    peer_poll(2, playing=release["revision"], stored_revision=release["revision"],
+                    expect(page.locator("#rollout-status")).to_contain_text("Paused")
+                    poll(2, playing=release["revision"], stored_revision=release["revision"],
                               download_id=second["firmware_download"]["id"], download_offset=4096,
                               download_state="failed", download_error="write failed")
                     page.get_by_role("button", name="Retry Stand 2").wait_for()
                     server.terminate()
                     server.wait(timeout=10)
-                    server = subprocess.Popen([os.environ.get("MANAGER_PYTHON", str(ROOT / ".venv/bin/python")),
-                        "-m", "uvicorn", "--factory", "manager.app:create_app", "--workers", "1",
-                        "--host", "127.0.0.1", "--port", str(port)], cwd=ROOT, env=env,
-                        stdout=log, stderr=subprocess.STDOUT)
-                    for _ in range(100):
-                        try:
-                            request("/api/draft")
-                            break
-                        except OSError:
-                            if server.poll() is not None:
-                                log.seek(0)
-                                raise RuntimeError(log.read())
-                            time.sleep(.1)
-                    else:
-                        raise RuntimeError("Manager failed to restart")
+                    server = start_manager()
+                    wait_for_manager(server)
                     page.reload()
-                    page.locator("#firmware-library > summary").click()
-                    page.get_by_role("button", name="Retry Stand 2").wait_for()
-                    peer_poll(2, playing=release["revision"], stored_revision=release["revision"])
-                    peer_poll(3, playing=release["revision"], stored_revision=release["revision"])
+                    expect(page.get_by_role("button", name="Retry Stand 2")).to_be_visible(timeout=8000)
+                    assert not page.locator("#firmware-library").evaluate("(library) => library.open")
+                    poll(2, playing=release["revision"], stored_revision=release["revision"])
+                    poll(3, playing=release["revision"], stored_revision=release["revision"])
                     page.get_by_role("button", name="Retry Stand 2").click()
-                    page.wait_for_function("document.querySelector('#rollout-queue').textContent.includes('queued')")
+                    expect(page.locator("#rollout-queue")).to_contain_text("Queued")
                     page.click("#rollout-resume")
-                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('running')")
-                    retry = peer_poll(2, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
+                    expect(page.locator("#rollout-status")).to_contain_text("Running")
+                    retry = poll(2, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
                     assert retry["id"] != second["firmware_download"]["id"]
-                    peer_poll(2, playing=release["revision"], stored_revision=release["revision"],
+                    poll(2, playing=release["revision"], stored_revision=release["revision"],
                               download_id=retry["id"], download_offset=4096, download_state="failed")
+                    expect(page.locator("#rollout-status")).to_contain_text("Stand 2: Download failed.")
                     page.get_by_role("button", name="Skip Stand 2").click()
-                    page.wait_for_function("document.querySelector('#rollout-queue').textContent.includes('skipped')")
+                    expect(page.locator("#rollout-queue")).to_contain_text("Skipped (incomplete)")
                     page.click("#rollout-resume")
-                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('running')")
-                    third_offer = peer_poll(3, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
-                    assert "firmware_switch" in peer_poll(3, playing=release["revision"], stored_revision=release["revision"],
+                    expect(page.locator("#rollout-status")).to_contain_text("Running")
+                    third_offer = poll(3, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
+                    assert "firmware_switch" in poll(3, playing=release["revision"], stored_revision=release["revision"],
                               download_id=third_offer["id"], download_offset=8192, download_state="verified")
                     # Synthetic timeout: keep the trial record, but simulate an unknown outcome without waiting 75 seconds.
                     with sqlite3.connect(folder / "manager.sqlite3") as db:
                         db.execute("UPDATE firmware_download SET state = 'unknown' WHERE id = ?", (third_offer["id"],))
                     page.wait_for_function("!document.querySelector('#firmware-isolation').hidden")
-                    assert "unknown" in page.locator("#rollout-queue").inner_text()
+                    expect(page.locator("#rollout-status")).to_contain_text("Stand 3: Update outcome is unknown.")
+                    assert "Outcome unknown" in page.locator("#rollout-queue").inner_text()
                     assert page.get_by_role("button", name="Skip Stand 3").count() == 0
                     page.select_option("#isolation-kind", "powered_off")
                     page.fill("#isolation-note", "Unplugged Stand 3")
                     page.get_by_role("button", name="Record verification and withdraw").click()
                     page.get_by_role("button", name="Skip Stand 3").click()
-                    page.wait_for_function("document.querySelector('#rollout-queue').textContent.includes('Stand 3') && document.querySelector('#rollout-queue').textContent.includes('skipped')")
+                    expect(page.locator("#rollout-queue li").filter(has_text="Stand 3")).to_contain_text("Skipped (incomplete)")
                     page.click("#rollout-stop")
-                    page.wait_for_function("document.querySelector('#rollout-status').textContent.includes('stopped')")
-                    assert "sha256" not in peer_poll(3, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
+                    expect(page.locator("#rollout-status")).to_contain_text("Stopped")
+                    page.get_by_text("Firmware rollout history", exact=True).click()
+                    expect(page.locator("#rollout-history-list")).to_contain_text("Stand 3: Skipped (incomplete)")
+                    expect(page.locator("#isolation-history")).to_contain_text("Unplugged Stand 3")
+                    assert "sha256" not in poll(3, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
                     browser.close()
                 print("Synthetic phone-sized firmware rollout, sequential offers, pause and stop browser check passed")
             finally:

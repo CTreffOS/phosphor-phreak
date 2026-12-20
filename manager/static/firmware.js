@@ -12,16 +12,30 @@ const downloadStatus = document.getElementById("download-status");
 const exclusions = document.getElementById("download-exclusions");
 const cancel = document.getElementById("download-cancel");
 const visual = document.getElementById("firmware-visual");
+const history = document.getElementById("rollout-history");
 let activeDownload = null;
 let activeRollout = null;
 let selectionId = null;
-const targetState = target => target.state === "skipped" ? "skipped (incomplete)" : target.attempt_state === "approved" ? "confirmed" : target.attempt_state || target.state;
 let isolationTarget = null;
+let statusRequest = 0;
+const stateLabels = {
+  offered: "Offered", verified: "Download verified", rebooting: "Waiting for reboot",
+  confirming: "Waiting for confirmation", unknown: "Outcome unknown", awaiting_visual: "Awaiting visual approval",
+  approved: "Lights approved", rejected: "Lights rejected", rolled_back: "Returned to previous firmware",
+  rebooted: "Unexpected reboot", ineligible: "Stand became ineligible", cancelled: "Download withdrawn",
+  withdrawn: "Withdrawn after isolation", choosing: "Awaiting stand selection", running: "Running",
+  paused: "Paused", stopped: "Stopped", complete: "Complete", queued: "Queued", active: "In progress",
+  skipped: "Skipped (incomplete)", downloading: "Downloading", failed: "Download failed",
+};
+const stateLabel = state => stateLabels[state];
+const queueAttemptLabel = state => state === "approved" ? "Confirmed" : stateLabel(state);
+const targetLabel = target => target.state === "skipped" ? stateLabel("skipped") : queueAttemptLabel(target.attempt_state || target.state);
 
-library.addEventListener("toggle", refreshImages);
+library.addEventListener("toggle", () => {
+  if (library.open) refreshImages();
+});
 
 export async function refreshImages() {
-  if (!library.open) return;
   try {
     const images = await get(path);
     list.replaceChildren(...images.map(row));
@@ -37,11 +51,21 @@ export async function refreshImages() {
 }
 
 imageChoice.addEventListener("change", refreshDownload);
+history.addEventListener("toggle", () => {
+  if (history.open) refreshDownload();
+});
 
 export async function refreshDownload() {
-  if (!library.open) return;
+  const request = ++statusRequest;
+  const load = sha256 => get(`${path}/download?sha256=${encodeURIComponent(sha256)}&history=${history.open ? "1" : "0"}`);
   try {
-    const status = await get(`${path}/download?sha256=${encodeURIComponent(imageChoice.value)}`);
+    const image = activeRollout?.active ? activeRollout.sha256 : imageChoice.value;
+    let status = await load(image);
+    if (request !== statusRequest) return;
+    if (status.rollout?.active && status.rollout.sha256 !== image) {
+      status = await load(status.rollout.sha256);
+      if (request !== statusRequest) return;
+    }
     const old = standChoice.value;
     standChoice.replaceChildren(...status.targets.map(({ mac, number, name, reasons, trial_capable }) => {
       const option = new Option(`Stand ${number} · ${name}${reasons.length || !trial_capable ? " · ineligible" : ""}`, mac);
@@ -57,27 +81,29 @@ export async function refreshDownload() {
     activeDownload = status.attempt;
     activeRollout = status.rollout;
     const a = activeDownload;
-    const note = a?.state === "unknown" ? " · Outcome unknown; silence does not prove rollback." :
-      a?.state === "rejected" ? " · Lights rejected. Recover with a separate eligible signed rollout or USB." : "";
-    downloadStatus.textContent = a ? `Stand ${a.number} · ${a.name} · firmware ${a.version} · SHA-256 ${a.sha256} · ${a.state} · ${a.offset} / ${a.size} bytes${a.error ? ` · ${a.error}` : ""}${note}` : "No update started.";
+    const note = a?.state === "unknown" ? " · Silence does not prove rollback." :
+      a?.state === "rejected" ? " · Recover with a separate eligible signed rollout or USB." : "";
+    downloadStatus.textContent = a ? `Stand ${a.number} · ${a.name} · firmware ${a.version} · SHA-256 ${a.sha256} · ${stateLabel(a.state)} · ${a.offset} / ${a.size} bytes${a.error ? ` · ${a.error}` : ""}${note}` : "No update started.";
     cancel.hidden = !a?.file || !["offered", "downloading", "verified"].includes(a.state);
     visual.hidden = a?.state !== "awaiting_visual";
     const r = activeRollout;
     const unresolved = r?.targets.find(target => target.attempt_state === "unknown" && target.attempt === a?.id);
     isolationTarget = a?.state === "unknown" ? { attempt: a.id, rollout: unresolved ? r.id : null } : null;
     document.getElementById("firmware-isolation").hidden = !isolationTarget;
-    const busy = ["choosing", "running", "paused"].includes(r?.state);
+    const busy = !!r?.active;
+    if (busy) imageChoice.value = r.sha256;
     document.getElementById("download-start").disabled = busy || !!a?.file || !standChoice.value || standChoice.selectedOptions[0]?.disabled || !imageChoice.value;
-    if (busy && imageChoice.value !== r.sha256) {
-      imageChoice.value = r.sha256;
-      return refreshDownload();
-    }
     imageChoice.disabled = busy;
     renderRollout(r, status.targets);
+    if (!history.open) return;
     document.getElementById("rollout-history-list").replaceChildren(...status.history.map(entry => {
       const item = document.createElement("p");
-      const outcomes = entry.targets.map(target => `Stand ${target.number}: ${targetState(target)}${target.attempts.length ? ` [${target.attempts.map(attempt => `attempt ${attempt.id}: ${attempt.state === "approved" ? "confirmed" : attempt.state}${attempt.error ? ` (${attempt.error})` : ""}${attempt.verification ? ` · ${attempt.verification.replace("_", " ")}: ${attempt.note}` : ""}`).join(", ")}]` : ""}`).join(" · ");
-      item.textContent = `Rollout ${entry.id} · ${entry.first.version} · SHA-256 ${entry.sha256} · first Stand ${entry.first.number}: ${entry.first.state} · ${entry.state}${outcomes ? ` · ${outcomes}` : ""}`;
+      const outcomes = entry.targets.map(target => {
+        const attempts = target.attempts.map(attempt =>
+          `attempt ${attempt.id}: ${queueAttemptLabel(attempt.state)}${attempt.error ? ` (${attempt.error})` : ""}${attempt.verification ? ` · ${attempt.verification.replace("_", " ")}: ${attempt.note}` : ""}`);
+        return `Stand ${target.number}: ${targetLabel(target)}${attempts.length ? ` [${attempts.join(", ")}]` : ""}`;
+      }).join(" · ");
+      item.textContent = `Rollout ${entry.id} · ${entry.first.version} · SHA-256 ${entry.sha256} · first Stand ${entry.first.number}: ${stateLabel(entry.first.state)} · ${stateLabel(entry.state)}${outcomes ? ` · ${outcomes}` : ""}`;
       return item;
     }));
     document.getElementById("isolation-history").replaceChildren(...status.isolation_history.map(record => {
@@ -86,19 +112,19 @@ export async function refreshDownload() {
       return item;
     }));
   } catch (error) {
-    downloadStatus.textContent = `Can't load download status: ${error.message}`;
+    if (request === statusRequest) downloadStatus.textContent = `Can't load download status: ${error.message}`;
   }
 }
 
 function renderRollout(r, targets) {
   document.getElementById("firmware-rollout").hidden = !r;
   if (!r) return;
-  document.getElementById("rollout-status").textContent = `Rollout ${r.id} · SHA-256 ${r.sha256} · ${r.state}${r.reason ? ` · ${r.reason}` : ""}`;
+  document.getElementById("rollout-status").textContent = `Rollout ${r.id} · SHA-256 ${r.sha256} · ${stateLabel(r.state)}${r.reason ? ` · ${r.reason}` : ""}`;
   const choosing = r.state === "choosing";
   document.getElementById("rollout-selection").hidden = !choosing;
   for (const action of ["pause", "resume", "stop"]) {
     document.getElementById(`rollout-${action}`).hidden = action === "pause" ? r.state !== "running" :
-      action === "resume" ? r.state !== "paused" : !["choosing", "running", "paused"].includes(r.state);
+      action === "resume" ? r.state !== "paused" : !r.active;
   }
   const choices = document.getElementById("rollout-choices");
   if (choosing) {
@@ -118,11 +144,9 @@ function renderRollout(r, targets) {
   document.getElementById("rollout-queue").replaceChildren(...r.targets.map(target => {
     const li = document.createElement("li");
     const progress = target.offset == null ? "" : ` · ${target.offset} / ${target.size} bytes`;
-    li.textContent = `Stand ${target.number} · ${target.name} · ${targetState(target)}${progress}${target.error ? ` · ${target.error}` : ""}`;
-    const accounted = target.state === "failed" && ["failed", "ineligible", "rebooted", "rolled_back", "cancelled", "withdrawn"].includes(target.attempt_state);
-    const firstQueued = target.state === "queued" && !r.targets.some(t => ["active", "failed"].includes(t.state)) && r.targets.find(t => t.state === "queued") === target;
-    if (r.state === "paused" && (accounted || firstQueued)) {
-      for (const action of accounted ? ["retry", "skip"] : ["skip"]) {
+    li.textContent = `Stand ${target.number} · ${target.name} · ${targetLabel(target)}${progress}${target.error ? ` · ${target.error}` : ""}`;
+    if (r.recovery?.position === target.position) {
+      for (const action of r.recovery.can_retry ? ["retry", "skip"] : ["skip"]) {
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = `${action === "retry" ? "Retry" : "Skip"} Stand ${target.number}`;

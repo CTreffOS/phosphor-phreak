@@ -15,6 +15,12 @@ class TrialRecord(c.Structure):
                 ("trial", Trial), ("previous_hash", c.c_char * 65)]
 
 
+SaveTrial = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
+USBAction = c.CFUNCTYPE(c.c_bool, c.c_void_p)
+USBErase = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
+USBSaveReceipt = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
+
+
 class TrialRecovery(unittest.TestCase):
     def setUp(self):
         self.lib = library()
@@ -22,6 +28,18 @@ class TrialRecovery(unittest.TestCase):
         self.recover.argtypes = [c.c_uint32, c.c_bool, c.c_bool, c.c_bool,
                                  c.c_bool, c.c_bool, c.c_bool, c.c_bool]
         self.recover.restype = c.c_uint32
+        self.reconcile = self.lib.stand_trial_reconcile
+        self.reconcile.argtypes = [c.POINTER(TrialRecord), c.c_bool, c.c_char_p, c.c_bool,
+                                   c.c_bool, c.c_bool, c.c_char_p, SaveTrial, c.c_void_p]
+        self.reconcile.restype = c.c_bool
+        self.restore = self.lib.stand_trial_restore_step
+        self.restore.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool, c.c_bool,
+                                 c.c_bool, c.c_bool, SaveTrial, c.c_void_p, c.c_bool]
+        self.restore.restype = c.c_int
+        self.bootstrap = self.lib.stand_usb_trial_bootstrap_v4
+        self.bootstrap.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
+                                   c.c_bool, c.c_bool, USBErase, USBSaveReceipt, USBAction, USBAction, c.c_void_p]
+        self.bootstrap.restype = c.c_int
 
     def test_interrupted_trial_reports_only_verified_running_fallback(self):
         # PREPARED includes power loss before or after selecting the new slot;
@@ -58,16 +76,12 @@ class TrialRecovery(unittest.TestCase):
         mac = (c.c_uint8 * 6).from_buffer_copy(bytes.fromhex("a0b1c2d3e4f5"))
         trial = Trial(7, 42, mac, b"old-boot", b"trial-boot", b"a" * 64)
         record = TrialRecord(1, 3, trial, b"b" * 64)
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
         writes = []
-        @save_type
+        @SaveTrial
         def save(_, candidate):
             writes.append(candidate.contents.phase)
             return len(writes) > 1
-        reconcile = self.lib.stand_trial_reconcile
-        reconcile.argtypes = [c.POINTER(TrialRecord), c.c_bool, c.c_char_p, c.c_bool,
-                              c.c_bool, c.c_bool, c.c_char_p, save_type, c.c_void_p]
-        reconcile.restype = c.c_bool
+        reconcile = self.reconcile
         args = (c.byref(record), True, b"a" * 64, False, True, False, b"trial-boot", save, None)
         self.assertFalse(reconcile(*args))
         self.assertEqual(record.phase, 3)  # no unpersisted outcome may be reported
@@ -95,14 +109,13 @@ class TrialRecovery(unittest.TestCase):
     def test_timeout_persists_rollback_but_never_delays_safety_on_storage_failure(self):
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"new", b"a" * 64)
         record = TrialRecord(1, 2, trial, b"b" * 64)
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
         writes = []
-        @save_type
+        @SaveTrial
         def save(_, candidate):
             writes.append(candidate.contents.phase)
             return len(writes) > 1
         timeout = self.lib.stand_trial_timeout
-        timeout.argtypes = [c.POINTER(TrialRecord), c.c_bool, c.c_int64, save_type, c.c_void_p]
+        timeout.argtypes = [c.POINTER(TrialRecord), c.c_bool, c.c_int64, SaveTrial, c.c_void_p]
         timeout.restype = c.c_bool
         self.assertFalse(timeout(c.byref(record), True, 119_999_999, save, None))
         self.assertTrue(timeout(c.byref(record), True, 120_000_000, save, None))
@@ -120,14 +133,13 @@ class TrialRecovery(unittest.TestCase):
         mac = (c.c_uint8 * 6).from_buffer_copy(bytes.fromhex(MAC))
         trial = Trial(7, 1, mac, b"old", b"new", b"a" * 64)
         record = TrialRecord(1, 2, trial, b"b" * 64)
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
         fail = [True]
-        @save_type
+        @SaveTrial
         def save(_, candidate):
             return not fail[0]
         begin = self.lib.stand_trial_begin_confirmation
         begin.argtypes = [c.POINTER(TrialRecord), c.c_void_p, c.POINTER(Trial), c.c_bool,
-                          c.c_bool, c.c_int64, save_type, c.c_void_p]
+                          c.c_bool, c.c_int64, SaveTrial, c.c_void_p]
         begin.restype = c.c_bool
         args = (c.byref(record), stand.state, c.byref(trial), True, True, local + SECOND, save, None)
         self.assertFalse(begin(*args))
@@ -136,7 +148,7 @@ class TrialRecovery(unittest.TestCase):
         self.assertTrue(begin(*args))
         self.assertEqual(record.phase, 6)
         finish = self.lib.stand_trial_finish_confirmation
-        finish.argtypes = [c.POINTER(TrialRecord), c.c_bool, c.c_int64, save_type, c.c_void_p]
+        finish.argtypes = [c.POINTER(TrialRecord), c.c_bool, c.c_int64, SaveTrial, c.c_void_p]
         finish.restype = c.c_int
         fail[0] = True
         self.assertEqual(finish(c.byref(record), True, local + SECOND, save, None), 1)
@@ -151,30 +163,21 @@ class TrialRecovery(unittest.TestCase):
 
     def test_reset_after_marking_valid_without_saved_outcome_rolls_back(self):
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"trial-boot", b"a" * 64)
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
-        @save_type
+        @SaveTrial
         def save(_, candidate):
             return True
-        reconcile = self.lib.stand_trial_reconcile
-        reconcile.argtypes = [c.POINTER(TrialRecord), c.c_bool, c.c_char_p, c.c_bool,
-                              c.c_bool, c.c_bool, c.c_char_p, save_type, c.c_void_p]
-        reconcile.restype = c.c_bool
         for boot, expected in ((b"trial-boot", 4), (b"reset-boot", 5)):
             record = TrialRecord(1, 6, trial, b"b" * 64)
-            self.assertTrue(reconcile(c.byref(record), True, b"a" * 64, False, True,
-                                      True, boot, save, None))
+            self.assertTrue(self.reconcile(c.byref(record), True, b"a" * 64, False, True,
+                                           True, boot, save, None))
             self.assertEqual(record.phase, expected)
 
     def test_prepared_selector_retry_is_safe_and_can_make_progress(self):
-        retry = self.lib.stand_trial_restore_step
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
-        retry.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool, c.c_bool,
-                          c.c_bool, c.c_bool, save_type, c.c_void_p, c.c_bool]
-        retry.restype = c.c_int
+        retry = self.restore
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
         record = TrialRecord(1, 1, trial, b"b" * 64)
         allowed = [False]
-        @save_type
+        @SaveTrial
         def save(_, candidate):
             return allowed[0]
         self.assertEqual(retry(c.byref(record), b"old", True, False, False, False, False, save, None, True), 0)
@@ -199,12 +202,8 @@ class TrialRecovery(unittest.TestCase):
         self.assertEqual(record.phase, 5)
 
     def test_trial_booted_without_a_fallback_selector_repairs_the_previous_slot(self):
-        retry = self.lib.stand_trial_restore_step
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
-        retry.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool, c.c_bool,
-                          c.c_bool, c.c_bool, save_type, c.c_void_p, c.c_bool]
-        retry.restype = c.c_int
-        @save_type
+        retry = self.restore
+        @SaveTrial
         def save(_, candidate):
             return True
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
@@ -214,12 +213,8 @@ class TrialRecovery(unittest.TestCase):
         self.assertEqual(record.phase, 7)
 
     def test_prepared_previous_boot_with_missing_selector_restores_without_trial_reboot(self):
-        retry = self.lib.stand_trial_restore_step
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
-        retry.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool, c.c_bool,
-                          c.c_bool, c.c_bool, save_type, c.c_void_p, c.c_bool]
-        retry.restype = c.c_int
-        @save_type
+        retry = self.restore
+        @SaveTrial
         def save(_, candidate):
             return True
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
@@ -231,12 +226,8 @@ class TrialRecovery(unittest.TestCase):
         self.assertEqual(record.phase, 5)
 
     def test_restoration_does_not_clear_when_reselection_is_not_valid(self):
-        retry = self.lib.stand_trial_restore_step
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
-        retry.argtypes = [c.POINTER(TrialRecord), c.c_char_p, c.c_bool, c.c_bool, c.c_bool,
-                          c.c_bool, c.c_bool, save_type, c.c_void_p, c.c_bool]
-        retry.restype = c.c_int
-        @save_type
+        retry = self.restore
+        @SaveTrial
         def save(_, candidate):
             return True
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
@@ -268,15 +259,14 @@ class TrialRecovery(unittest.TestCase):
     def test_prepare_persists_identity_before_selector_can_be_written(self):
         trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
         record = TrialRecord()
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.POINTER(TrialRecord))
         persisted = []
-        @save_type
+        @SaveTrial
         def save(_, candidate):
             persisted.append((candidate.contents.phase, candidate.contents.trial.id))
             return True
         prepare = self.lib.stand_trial_prepare
         prepare.argtypes = [c.POINTER(TrialRecord), c.POINTER(Trial), c.c_char_p,
-                            c.c_bool, save_type, c.c_void_p]
+                            c.c_bool, SaveTrial, c.c_void_p]
         prepare.restype = c.c_int
         self.assertEqual(prepare(c.byref(record), c.byref(trial), b"b" * 64, False, save, None), 0)
         self.assertEqual(persisted, [])
@@ -285,29 +275,23 @@ class TrialRecovery(unittest.TestCase):
         self.assertEqual(record.previous_hash, b"b" * 64)
 
     def test_usb_bootstrap_clears_only_trial_state_after_verified_usb_install(self):
-        run = self.lib.stand_usb_trial_bootstrap_v4
-        callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
-        erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
-        run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
-                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
-        run.restype = c.c_int
+        run = self.bootstrap
         data = {"fw_trial": "trial", "ota_seed": "seed", "identity": "key",
                 "network": "wifi", "release": "show"}
         marker = b"PPR4" + b"a" * 64 + b"0" * 16
         consumed = []
-        @erase_type
+        @USBErase
         def erase(_, key):
             data.pop(key.decode(), None)
             return True
-        @save_type
+        @USBSaveReceipt
         def save(_, value, length):
             data["usb_done"] = c.string_at(value, length)
             return True
-        @callback
+        @USBAction
         def commit(_):
             return True
-        @callback
+        @USBAction
         def consume(_):
             consumed.append(True)
             return True
@@ -332,28 +316,22 @@ class TrialRecovery(unittest.TestCase):
         self.assertEqual(consumed, [True])
 
     def test_usb_bootstrap_retries_failed_nvs_or_marker_writes(self):
-        run = self.lib.stand_usb_trial_bootstrap_v4
-        callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
-        erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
-        run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
-                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
-        run.restype = c.c_int
+        run = self.bootstrap
         events = []
         failures = {"erase": True, "consume": True}
-        @erase_type
+        @USBErase
         def erase(_, key):
             events.append("erase:" + key.decode())
             return not failures["erase"]
-        @save_type
+        @USBSaveReceipt
         def save(_, value, length):
             events.append("receipt")
             return True
-        @callback
+        @USBAction
         def commit(_):
             events.append("commit")
             return True
-        @callback
+        @USBAction
         def consume(_):
             events.append("consume")
             return not failures["consume"]
@@ -391,30 +369,24 @@ class TrialRecovery(unittest.TestCase):
         self.assertFalse(check(bootloader[:31], 31))
 
     def test_torn_usb_marker_never_clears_a_trial_twice(self):
-        run = self.lib.stand_usb_trial_bootstrap_v4
-        callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
-        erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
-        run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
-                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
-        run.restype = c.c_int
+        run = self.bootstrap
         digest, nonce = b"a" * 64, b"0123456789abcdef"
         for torn in (0x50, 0x40, 0x10, 0):
             data = {"fw_trial": "trial", "ota_seed": "seed", "identity": "key", "network": "wifi"}
             events, receipt = [], []
-            @erase_type
+            @USBErase
             def erase(_, key):
                 events.append("erase:" + key.decode())
                 data.pop(key.decode(), None)
                 return True
-            @save_type
+            @USBSaveReceipt
             def save(_, value, length):
                 receipt.append(c.string_at(value, length))
                 return True
-            @callback
+            @USBAction
             def commit(_):
                 return True
-            @callback
+            @USBAction
             def consume(_):
                 return False
             marker = b"PPR4" + digest + nonce
@@ -423,7 +395,7 @@ class TrialRecovery(unittest.TestCase):
             self.assertEqual(receipt, [digest + nonce])
             first_events = list(events)
             marker = bytes([torn]) + marker[1:]
-            @callback
+            @USBAction
             def finish(_):
                 return True
             result = run(marker, len(marker), *args, True, True, erase, save, commit, finish, None)
@@ -441,30 +413,24 @@ class TrialRecovery(unittest.TestCase):
                 self.assertEqual(events, first_events)
 
     def test_usb_receipt_must_persist_before_marker_consumption(self):
-        run = self.lib.stand_usb_trial_bootstrap_v4
-        callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
-        erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
-        run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
-                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
-        run.restype = c.c_int
+        run = self.bootstrap
         marker = b"PPR4" + b"a" * 64 + b"0" * 16
         events = []
-        @erase_type
+        @USBErase
         def erase(_, key):
             events.append(key.decode())
             return True
         for failing in ("save", "commit"):
             events.clear()
-            @save_type
+            @USBSaveReceipt
             def save(_, value, length):
                 events.append("save")
                 return failing != "save"
-            @callback
+            @USBAction
             def commit(_):
                 events.append("commit")
                 return failing != "commit"
-            @callback
+            @USBAction
             def consume(_):
                 events.append("consume")
                 return True
@@ -484,27 +450,21 @@ class TrialRecovery(unittest.TestCase):
         self.assertFalse(match(marker, len(marker), b"a" * 64, 64))
 
     def test_legacy_torn_marker_resumes_consumption_without_clearing_again(self):
-        run = self.lib.stand_usb_trial_bootstrap_v4
-        callback = c.CFUNCTYPE(c.c_bool, c.c_void_p)
-        erase_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
-        save_type = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
-        run.argtypes = [c.c_char_p, c.c_size_t, c.c_bool, c.c_char_p, c.c_bool, c.c_bool,
-                        c.c_bool, c.c_bool, erase_type, save_type, callback, callback, c.c_void_p]
-        run.restype = c.c_int
+        run = self.bootstrap
         events = []
-        @erase_type
+        @USBErase
         def erase(_, key):
             events.append("erase")
             return True
-        @save_type
+        @USBSaveReceipt
         def save(_, value, length):
             events.append("save")
             return True
-        @callback
+        @USBAction
         def commit(_):
             events.append("commit")
             return True
-        @callback
+        @USBAction
         def consume(_):
             events.append("consume")
             return True

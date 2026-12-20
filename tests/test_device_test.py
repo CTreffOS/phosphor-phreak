@@ -199,18 +199,12 @@ class DeviceTest(OperatorTest):
     def test_host_reboot_conservatively_reserves_an_unacknowledged_offer(self):
         epoch = ["host-one"]
         ticks = [100 * SECOND]
-        read_text = Path.read_text
-        def fake_read(path, *args, **kwargs):
-            if str(path) == "/proc/sys/kernel/random/boot_id":
-                return epoch[0]
-            return read_text(path, *args, **kwargs)
         def start():
-            client = TestClient(create_app(self.database, self.key_file))
+            client = TestClient(create_app(self.database, self.key_file, deadline_clock=lambda: ticks[0]))
             self.addCleanup(client.close)
             return client
         with patch("manager.app.now_us", lambda: self.now), \
-             patch("manager.app.time.clock_gettime_ns", lambda _: ticks[0] * 1000), \
-             patch.object(Path, "read_text", fake_read):
+             patch("manager.app.host_boot_id", lambda: epoch[0]):
             self.client = start()
             self.target.poll(latency=0)
             self.peer.poll(latency=0)

@@ -139,6 +139,8 @@
       </form>
       <p id="firmware-result" role="status"></p>
       <ul id="firmware-images"></ul>
+    </details>
+    <section id="firmware-updates" aria-label="Firmware updates">
       <h3>Update one playing stand</h3>
       <p>Playback continues during download. The stand reboots after verification; watch its lights and approve or reject the exact image below. Older signed builds use the same checks.</p>
       <form id="firmware-download">
@@ -182,7 +184,7 @@
         <div id="isolation-history"></div>
       </details>
       <ul id="download-exclusions"></ul>
-    </details>
+    </section>
     <label for="fleet-brightness">Fleet brightness</label>
     <output id="fleet-level" for="fleet-brightness"></output>
     <input id="fleet-brightness" type="range" min="0" max="100" value="25" disabled
