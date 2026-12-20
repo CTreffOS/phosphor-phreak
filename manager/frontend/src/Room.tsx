@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import * as draft from "./draft";
 import { notify, post, message } from "./api";
@@ -119,9 +120,9 @@ export function Room({ stands, selected, select, compact }: Props) {
       />
       <aside className="side-panel grid gap-3" aria-label="Place">
         <div className="flex items-center gap-3">
-          <button id="place-add" disabled={full} onClick={() => grow(places.length + 1)}>
+          <Button id="place-add" disabled={full} onClick={() => grow(places.length + 1)}>
             Add place
-          </button>
+          </Button>
           <span className="summary" id="place-count">
             {places.filter((p) => p.active).length} included / {places.length} places
           </span>
@@ -148,9 +149,9 @@ export function Room({ stands, selected, select, compact }: Props) {
               defaultValue={places.length}
             />
           </label>
-          <button id="plan-grow-submit" disabled={full}>
+          <Button type="submit" id="plan-grow-submit" disabled={full}>
             Set plan size
-          </button>
+          </Button>
         </form>
         <label>
           Top edge faces
@@ -218,14 +219,14 @@ export function Room({ stands, selected, select, compact }: Props) {
                 )}
               </select>
             </label>
-            <button className="primary" id="place-identify" disabled={!stand || sending} onClick={identify}>
+            <Button variant="default" id="place-identify" disabled={!stand || sending} onClick={identify}>
               Identify this stand
-            </button>
+            </Button>
           </div>
         )}
-        <button id="draft-reset" onClick={reset}>
+        <Button id="draft-reset" onClick={reset}>
           Reset draft to current release
-        </button>
+        </Button>
       </aside>
     </div>
   );

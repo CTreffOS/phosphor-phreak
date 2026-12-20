@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { Fragment, useState, useRef, useEffect, type ReactNode } from "react";
 import { post, notify, message } from "./api";
 import { placeLabel, count, type Inventory, type Stand } from "./model";
@@ -119,14 +120,15 @@ function Card({ stand: s, now, refresh }: Refresh & { stand: Stand; now: number 
           {s.renumbered && <span className="badge">Renumbered</span>}
         </span>
       </div>
-      <button
-        className="identify primary"
+      <Button
+        variant="default"
+        className="identify"
         disabled={busy}
         aria-label={`Identify ${standName(s)}`}
         onClick={identify}
       >
         {Date.now() - sent < 6000 ? "Sent" : "Identify"}
-      </button>
+      </Button>
       <div className="plays">{playsText(s.plays)}</div>
       <Level stand={s} value={s.adjustment} refresh={refresh} />
       <div className="brightness">

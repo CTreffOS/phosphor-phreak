@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { get, message } from "./api";
 import { uploadImage, path, type Image } from "./firmwareApi";
@@ -162,7 +163,7 @@ export function UsbSetup({ refresh }: { refresh: () => void }) {
               with a USB setup or the stand's setup hotspot.
             </p>
           </fieldset>
-          <button className="primary">Choose USB port and write</button>
+          <Button type="submit" variant="default">Choose USB port and write</Button>
         </fieldset>
       </form>
       <p id="usb-setup-status" role="status">

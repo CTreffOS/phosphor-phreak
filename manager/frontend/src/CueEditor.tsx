@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useState, type RefObject } from "react";
 import { MAX_CUES, withRGB, withWhite, loopMs, cueMs, type Cue } from "./model";
 import { change } from "./draft";
@@ -111,26 +112,26 @@ export function CueEditor({ cues, index, select, selectRef }: Props) {
   return (
     <aside className="side-panel grid gap-3" id="cue-editor" aria-label="Cue">
       <div className="flex flex-wrap items-center gap-2">
-        <button
+        <Button
           id="cue-add"
           disabled={cues.length >= MAX_CUES}
           onClick={() => rearrange(cues.toSpliced(index + 1, 0, { ...cue }), index + 1)}
         >
           Add cue
-        </button>
-        <button
+        </Button>
+        <Button
           id="cue-remove"
           disabled={cues.length <= 1}
           onClick={() => rearrange(cues.toSpliced(index, 1), Math.min(index, cues.length - 2))}
         >
           Remove
-        </button>
-        <button id="cue-earlier" disabled={!index} onClick={() => move(-1)}>
+        </Button>
+        <Button id="cue-earlier" disabled={!index} onClick={() => move(-1)}>
           Earlier
-        </button>
-        <button id="cue-later" disabled={index >= cues.length - 1} onClick={() => move(1)}>
+        </Button>
+        <Button id="cue-later" disabled={index >= cues.length - 1} onClick={() => move(1)}>
           Later
-        </button>
+        </Button>
       </div>
       <span id="cue-count" className="summary">
         {cues.length} cues · {loopMs(cues) / 1000} s loop

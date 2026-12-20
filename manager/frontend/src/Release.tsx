@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { Fragment, useState, useRef, useEffect } from "react";
 import { get, post, usePoll, notify, message, clearNotice } from "./api";
 import { count, countdown, placeLabel, type Cue, type Place } from "./model";
@@ -152,17 +153,17 @@ function Restore({
         {error || problems.join(" ")}
       </p>
       <div className="row">
-        <button
+        <Button
           id="restore-approve"
-          className="primary"
+          variant="default"
           disabled={busy || !!error || !included.length || !!problems.length}
           onClick={approve}
         >
           Approve restore
-        </button>
-        <button id="restore-cancel" disabled={busy} onClick={close}>
+        </Button>
+        <Button id="restore-cancel" disabled={busy} onClick={close}>
           Cancel
-        </button>
+        </Button>
       </div>
     </dialog>
   );
@@ -215,9 +216,9 @@ function History({
           ))}
         </dl>
       </details>
-      <button disabled={disabled} onClick={review}>
+      <Button disabled={disabled} onClick={review}>
         Restore previous
-      </button>
+      </Button>
     </li>
   );
 }
@@ -303,8 +304,8 @@ export function Release() {
           <li key={i}>{p}</li>
         ))}
       </ul>
-      <button
-        className="primary"
+      <Button
+        variant="default"
         id="approve"
         aria-describedby="review-problems"
         disabled={busy || !review.approvable}
@@ -312,7 +313,7 @@ export function Release() {
         onClick={approve}
       >
         Approve release
-      </button>
+      </Button>
       <h3 className="section">History</h3>
       <p className="summary" id="history-summary">
         {history.length ? count(history.length, "release") : "Nothing approved yet."}

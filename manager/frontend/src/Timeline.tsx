@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { get, notify, message, clearNotice, usePoll } from "./api";
 import { change, useDraft, generation } from "./draft";
@@ -185,10 +186,10 @@ export function Timeline({ active }: { active: boolean }) {
       <div className="grid gap-2">
         <div className="toolbar">
           <div className="switch" role="group" aria-label="Preview">
-            <button id="view-draft" aria-pressed={!live} onClick={() => setLive(false)}>
+            <Button id="view-draft" aria-pressed={!live} onClick={() => setLive(false)}>
               Draft
-            </button>
-            <button
+            </Button>
+            <Button
               id="view-live"
               aria-pressed={live}
               onClick={() => {
@@ -197,10 +198,10 @@ export function Timeline({ active }: { active: boolean }) {
               }}
             >
               Live
-            </button>
+            </Button>
           </div>
-          <button
-            className="primary"
+          <Button
+            variant="default"
             id="play"
             disabled={!editable || !show}
             onClick={() => {
@@ -210,7 +211,7 @@ export function Timeline({ active }: { active: boolean }) {
             }}
           >
             {playing && editable ? "Pause" : "Play"}
-          </button>
+          </Button>
           <span className="summary" id="preview-status" ref={status} />
         </div>
         {!live && (
@@ -232,18 +233,18 @@ export function Timeline({ active }: { active: boolean }) {
             </label>
             {preset && (
               <>
-                <button
+                <Button
                   id="preset-append"
                   disabled={!fits}
                   aria-describedby={fits ? undefined : "preset-limit"}
                   onClick={() => apply(false)}
                 >
                   Append
-                </button>
-                <button id="preset-replace" onClick={() => apply(true)}>
+                </Button>
+                <Button id="preset-replace" onClick={() => apply(true)}>
                   Replace timeline
-                </button>
-                <button
+                </Button>
+                <Button
                   id="preset-end"
                   onClick={() => {
                     choose("");
@@ -251,7 +252,7 @@ export function Timeline({ active }: { active: boolean }) {
                   }}
                 >
                   End preview
-                </button>
+                </Button>
                 {!fits && (
                   <span className="summary" id="preset-limit">
                     A timeline can hold 32 cues.

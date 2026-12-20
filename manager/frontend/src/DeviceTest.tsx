@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { get, post, usePoll, clearNotice, notify, message } from "./api";
 import { useDraft } from "./draft";
@@ -48,13 +49,13 @@ export function DeviceBanner({ device: { test, unknown, sending, change } }: Pro
             ? `Stand ${test.number} · ${test.name} · Manager unreachable; test status unknown`
             : `Place ${test.place} on Stand ${test.number ?? "?"} · ${test.name} · ${test.ending ? "ending · " : ""}${test.state} · ${Math.ceil(test.remaining / 1e6)}s ${test.state === "pending" ? "to start" : "remaining"}`)}
       </span>
-      <button
+      <Button
         id="test-end"
         disabled={sending || test?.ending}
         onClick={() => test && change(`${api}/end`, { id: test.id })}
       >
         End test
-      </button>
+      </Button>
     </div>
   );
 }
@@ -105,9 +106,9 @@ export function DeviceTest({ device: { test, targets, sending, change } }: Props
           ))}
         </select>
       </label>
-      <button id="test-start" disabled={sending || !place || !stand || busy} onClick={start}>
+      <Button id="test-start" disabled={sending || !place || !stand || busy} onClick={start}>
         Test
-      </button>
+      </Button>
       <span id="test-hint" className="summary">
         {!place
           ? "Add a place in Room first."

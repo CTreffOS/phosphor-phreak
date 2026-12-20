@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import * as Tabs from "@radix-ui/react-tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/button";
 import { clearNotice, get, notice, notify, message, usePoll } from "./api";
 import { load } from "./draft";
 import { Room } from "./Room";
@@ -63,9 +64,9 @@ function Notice() {
       <span role="status" id="notice-text">
         {current?.text}
       </span>
-      <button id="notice-dismiss" onClick={() => notice.set(null)}>
+      <Button id="notice-dismiss" onClick={() => notice.set(null)}>
         Dismiss
-      </button>
+      </Button>
     </div>
   );
 }
@@ -91,10 +92,10 @@ function App() {
   const [selected, select] = useState(0);
   const room = <Room stands={inventory?.stands ?? []} selected={selected} select={select} compact={stands} />;
   return (
-    <Tabs.Root
+    <Tabs
       value={tab}
       onValueChange={(name) => {
-        location.hash = name;
+        if (typeof name === "string") location.hash = name;
       }}
     >
       <header className="mast">
@@ -103,13 +104,13 @@ function App() {
             <h1 className="display">Phosphor Phreak</h1>
             <Theme />
           </div>
-          <Tabs.List aria-label="Sections" className="flex max-sm:justify-between">
+          <TabsList aria-label="Sections" activateOnFocus className="max-sm:justify-between">
             {sections.map((label) => (
-              <Tabs.Trigger key={label} value={label.toLowerCase()}>
+              <TabsTrigger key={label} value={label.toLowerCase()}>
                 {label}
-              </Tabs.Trigger>
+              </TabsTrigger>
             ))}
-          </Tabs.List>
+          </TabsList>
         </div>
       </header>
       <DeviceBanner device={device} />
@@ -118,7 +119,7 @@ function App() {
         {sections.map((label) => {
           const name = label.toLowerCase();
           return (
-            <Tabs.Content key={name} value={name} forceMount hidden={name !== tab}>
+            <TabsContent key={name} value={name} keepMounted>
               <section id={name} className={name === "release" ? "max-w-[960px]" : undefined}>
                 <h2 className="section">{label}</h2>
                 {name === "room" && tab === "room" && room}
@@ -135,11 +136,11 @@ function App() {
                 )}
                 {name === "release" && tab === "release" && <Release />}
               </section>
-            </Tabs.Content>
+            </TabsContent>
           );
         })}
       </main>
-    </Tabs.Root>
+    </Tabs>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

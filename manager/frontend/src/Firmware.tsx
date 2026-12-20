@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { get, post, usePoll, message } from "./api";
 import {
@@ -65,9 +66,9 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
         }}
       >
         <input aria-label="Signed firmware image" type="file" name="image" accept=".bin" required />
-        <button className="primary" disabled={busy}>
+        <Button type="submit" variant="default" disabled={busy}>
           Validate and upload
-        </button>
+        </Button>
       </form>
       <p id="firmware-result" role="status">
         {status}
@@ -80,9 +81,9 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
             <li key={i.sha256}>
               Firmware {i.version} · {i.size.toLocaleString("en-US")} bytes · Signature verified on upload
               <code>SHA-256: {i.sha256}</code>
-              <button disabled={busy} onClick={() => remove(i)}>
+              <Button disabled={busy} onClick={() => remove(i)}>
                 Delete image
-              </button>
+              </Button>
             </li>
           ))
         ) : (
@@ -108,9 +109,9 @@ function Selection({ targets, id, act }: { targets: Target[]; id: number; act: A
         Choose the remaining stands for this rollout. The selection is fixed when started; later arrivals are
         not added.
       </p>
-      <button id="rollout-select-all" onClick={() => set(available)}>
+      <Button id="rollout-select-all" onClick={() => set(available)}>
         Select all eligible
-      </button>
+      </Button>
       <div id="rollout-choices">
         {targets.map((t) => (
           <label key={t.mac}>
@@ -129,9 +130,9 @@ function Selection({ targets, id, act }: { targets: Target[]; id: number; act: A
         ))}
       </div>
       {error && !checked.length && <p role="alert">{error}</p>}
-      <button
+      <Button
         id="rollout-start"
-        className="primary"
+        variant="default"
         onClick={() =>
           checked.length
             ? start(checked)
@@ -139,10 +140,10 @@ function Selection({ targets, id, act }: { targets: Target[]; id: number; act: A
         }
       >
         Start selected stands
-      </button>
-      <button id="rollout-finish" onClick={() => start([])}>
+      </Button>
+      <Button id="rollout-finish" onClick={() => start([])}>
         Finish with first stand only
-      </button>
+      </Button>
     </div>
   );
 }
@@ -171,7 +172,7 @@ function Queue({ r, targets, act }: { r: Rollout; targets: Target[]; act: Action
             {t.error && ` · ${t.error}`}
             {r.recovery?.position === t.position &&
               (r.recovery.can_retry ? ["Retry", "Skip"] : ["Skip"]).map((label) => (
-                <button
+                <Button
                   key={label}
                   onClick={() => {
                     if (confirm(`${label} Stand ${t.number}? Resume separately to continue.`))
@@ -183,13 +184,13 @@ function Queue({ r, targets, act }: { r: Rollout; targets: Target[]; act: Action
                   }}
                 >
                   {label} Stand {t.number}
-                </button>
+                </Button>
               ))}
           </li>
         ))}
       </ol>
       {actions.map((action) => (
-        <button
+        <Button
           key={action}
           id={`rollout-${action}`}
           onClick={() => {
@@ -198,7 +199,7 @@ function Queue({ r, targets, act }: { r: Rollout; targets: Target[]; act: Action
           }}
         >
           {action[0].toUpperCase() + action.slice(1)}
-        </button>
+        </Button>
       ))}
     </section>
   );
@@ -351,23 +352,24 @@ export function Firmware({ active }: { active: boolean }) {
                 ))}
               </select>
             </label>
-            <button
-              className="primary"
+            <Button
+              variant="default"
+              type="submit"
               id="download-start"
               disabled={
                 checkedImage !== sha || !!r?.active || !!a?.file || !mac || !sha || !!statusError || busy
               }
             >
               Start update
-            </button>
+            </Button>
             {a?.file && ["offered", "downloading", "verified"].includes(a.state) && (
-              <button
+              <Button
                 type="button"
                 id="download-cancel"
                 onClick={() => act("download/cancel", { id: a.id }, "Withdrawal failed")}
               >
                 Withdraw download
-              </button>
+              </Button>
             )}
           </form>
           <p id="download-status" role="status">
@@ -414,16 +416,16 @@ export function Firmware({ active }: { active: boolean }) {
               How was this verified?
               <input id="isolation-note" name="note" maxLength={500} required />
             </label>
-            <button>Record verification and withdraw</button>
+            <Button type="submit">Record verification and withdraw</Button>
           </form>
           <div id="firmware-visual" hidden={a?.state !== "awaiting_visual"}>
             <p>
               Does this stand display the correct colors? Approval applies only to this image and rollout.
             </p>
             {["Approve", "Reject"].map((label) => (
-              <button
+              <Button
                 key={label}
-                className={label === "Approve" ? "primary" : ""}
+                variant={label === "Approve" ? "default" : "outline"}
                 id={`firmware-${label.toLowerCase()}`}
                 onClick={() => {
                   if (
@@ -440,7 +442,7 @@ export function Firmware({ active }: { active: boolean }) {
                 }}
               >
                 {label} lights
-              </button>
+              </Button>
             ))}
           </div>
           {r && <Queue key={r.id} r={r} targets={targets.filter((t) => t.mac !== a?.mac)} act={act} />}
