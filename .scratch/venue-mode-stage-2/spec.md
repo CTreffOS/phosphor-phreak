@@ -75,7 +75,6 @@ Bootstrap each stand with the current recovery-capable updater and its verificat
 41. As a maintainer, I want to retain USB recovery and BOOT test-network setup, so that removing legacy enrollment preserves field recovery.
 42. As a maintainer, I want the Manager and firmware to build without the desktop editor, so that their dependencies are explicit.
 43. As a maintainer, I want hardware results recorded before removal, so that I can verify the replacement workflows on real stands.
-44. As a hardware contributor, I want the ESPHome example available separately, so that I can consult it without installing its tooling for normal show development.
 
 ## Implementation Decisions
 
@@ -128,7 +127,7 @@ Bootstrap each stand with the current recovery-capable updater and its verificat
 
 - Move show encoding, room planning, stand naming and licensed fonts into the Manager package. Use package imports without an editor search path. Preserve independent firmware generation of stand words. Move the native engine build script beside the shared renderer. Update native and WebAssembly builds, font serving, container inputs, ignore rules and tests.
 - Remove the editor directory, GTK UI, artwork, desktop packaging, simulation and legacy fleet and release tooling. Preserve the 40C3 palette and bundled fonts in the Manager.
-- Remove legacy enrollment and its exclusive helpers. Keep USB test-network provisioning, both current BOOT setup routes and hotspot tests. Retire the ESPHome fleet rollout script, inventory example and instructions. Keep the hardware YAML and secrets example. After checking remaining consumers, make ESPHome an optional installation documented in the reference; retain esptool.
+- Remove legacy enrollment and its exclusive helpers. Keep esptool, USB test-network provisioning, both current BOOT setup routes and hotspot tests.
 - Rewrite the German README as one checklist: deploy and back up the Manager, provision over USB, test on the travel router, check one stand on site, then operate the show. Use exact English UI labels and link existing deployment detail. Cover recovery, initial USB upgrade, signing key backup and signed rollout separately.
 - Replace GTK verification in the English agent instructions with the relocated engine build, full Python suite, WebAssembly build, affected browser controls and separate hardware checklist.
 
@@ -148,7 +147,7 @@ Test externally visible behavior: operator responses, signed exchanges, displaye
 - Replacing clock synchronization, changing the show format, direct stand-to-stand radio or automatic hotspots.
 - Live streaming of edits, concurrent device tests, historical assignment rollback by default or brightness embedded in releases.
 - Server-side firmware builds, permanent hardware Secure Boot, general semantic-version anti-rollback, automatic fleet enrollment in rollouts or unattended first-stand approval. The recovery-capability gates above are required even when an older version is otherwise allowed.
-- User roles, forgetting stands, importing GTK projects, restoring desktop simulation or redesigning the ESPHome hardware reference.
+- User roles, forgetting stands, importing GTK projects or restoring desktop simulation.
 - A new browser automation framework or a local replica of the venue network.
 
 ## Further Notes

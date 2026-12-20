@@ -62,10 +62,9 @@ assignments and Timeline playback after show changes. The browser tests in
 word tables without installing Manager dependencies.
 
 For hardware work, follow the show-firmware sections of [README.md](README.md).
-The ESPHome configuration is a separate hardware reference. Keep show releases
-independent of firmware updates, and verify a firmware image on one playing
-stand before fleet rollout. Keep fleet keys, Wi-Fi credentials, and provisioned
-firmware binaries out of Git.
+Keep show releases independent of firmware updates, and verify a firmware
+image on one playing stand before fleet rollout. Keep fleet keys, Wi-Fi
+credentials, and provisioned firmware binaries out of Git.
 
 ## Agent skills
 

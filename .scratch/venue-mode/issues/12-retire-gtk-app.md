@@ -5,7 +5,7 @@ Status: resolved
 
 ## Question
 
-The GTK app was never in use (see [Manager web app design](07-manager-web-app-design.md)), so what goes, and what do README and `AGENTS.md` say afterwards? Decide which of `editor/` goes (`editor.py`, `workbench.py`, `fleet.py`, `releases.py`, `simulation.py`, the Flatpak/bundle files) and which modules stay because the **Manager** imports them (`show.py`, `plan.py`, `stand_name.py`; see [Manager server design](03-manager-server-design.md)), and whether those move into `manager/`. Also `firmware/enroll.py`, hotspot enrollment in `wifi_setup.c` beyond the **test network** page, `rollout.sh`, `flotte.example.txt`, and the tests that cover removed code. Then how the README (German today) and the `AGENTS.md` verification steps describe the new flow: deploy the Manager, provision stands, test on the travel router, check on site.
+The GTK app was never in use (see [Manager web app design](07-manager-web-app-design.md)), so what goes, and what do README and `AGENTS.md` say afterwards? Decide which of `editor/` goes (`editor.py`, `workbench.py`, `fleet.py`, `releases.py`, `simulation.py`, the Flatpak/bundle files) and which modules stay because the **Manager** imports them (`show.py`, `plan.py`, `stand_name.py`; see [Manager server design](03-manager-server-design.md)), and whether those move into `manager/`. Also `firmware/enroll.py`, hotspot enrollment in `wifi_setup.c` beyond the **test network** page, and the tests that cover removed code. Then how the README (German today) and the `AGENTS.md` verification steps describe the new flow: deploy the Manager, provision stands, test on the travel router, check on site.
 
 ## Answer
 
@@ -18,7 +18,7 @@ Retire the old tools in a separate cleanup change after the operator signs off o
 - Retire all of `editor/` after moving `show.py`, `plan.py`, `stand_name.py` and the bundled fonts with their licenses into `manager/`. Use package imports; remove the `PYTHONPATH=editor` requirement. Update the firmware CMake step generating `stand_words.h` from `stand_name.py`. Keep it usable without starting the Manager.
 - Move `build-engine.sh` beside `firmware/engine.rs`, the shared renderer. Update native library and WebAssembly build paths, tests, font serving, Docker inputs and ignore rules. Preserve the 40C3 palette in Manager CSS. Remove GTK UI, artwork, desktop packaging, simulation and legacy fleet and release tooling. No GTK project migration.
 - Remove `firmware/enroll.py` and enrollment-only helpers such as `setup_networks()`. Keep USB provisioning including `--wifi`, the BOOT test-network page and hotspot tests. Both remaining routes in `wifi_setup.c` serve current setup.
-- Retire ESPHome fleet rollout (`rollout.sh`, `flotte.example.txt` and their instructions). Keep `aufsteller.yaml` and `secrets.example.yaml` as a separate hardware reference. Document ESPHome as optional there and remove it from default requirements after checking remaining consumers. Keep esptool for USB provisioning.
+- Keep esptool for USB provisioning.
 
 ### Documentation and verification
 

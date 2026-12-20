@@ -29,8 +29,7 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md)
   exports `pp_color` and `pp_length`.
 - **Python:** `/usr/bin/python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
   (Python 3.14 here; the container uses 3.12, and every pin declares support for 3.12, but they were only installed and tested on 3.14). Pinned: starlette 1.11.1,
-  uvicorn 0.58.0, httpx 0.29.0, esptool 5.6.0, which is the version esphome
-  2026.11.0 pins. `pip check` is clean. Starlette 1.11 shows a
+  uvicorn 0.58.0, httpx 0.29.0, esptool 5.6.0. `pip check` is clean. Starlette 1.11 shows a
   `StarletteDeprecationWarning` that recommends `httpx2` over `httpx` for
   `TestClient`. It still works.
 - **Tests:** `sh editor/build-engine.sh && .venv/bin/python -m unittest discover -s tests`
@@ -42,10 +41,7 @@ Spec: [venue mode, stage 1](../../venue-mode/spec.md)
   `/opt/esp/tools`, Python env in `/opt/esp/python_env`). In a fresh shell:
   `. /opt/esp/idf/export.sh` (interactive zsh does this from `~/.zshrc`), then
   `. ~/.cargo/env`.
-- **Firmware build:** `firmware/main/provision.h` is gitignored and must exist.
-  For a build check, generate it from throwaway values outside the repo:
-  `mkdir -p /tmp/x`, write `wifi_ssid`/`wifi_password` to `/tmp/x/secrets.yaml`, then run
-  `.venv/bin/python firmware/provision.py --channel 6 --secrets /tmp/x/secrets.yaml --key /tmp/x/fleet.key`.
-  After that, `idf.py -C firmware set-target esp32c3 && idf.py -C firmware build`
-  succeeds: `phosphor_phreak.bin` is 0xca440 bytes, with 58 % of the app
+- **Firmware build:** With a temporary `provision.h` for the original baseline,
+  `idf.py -C firmware set-target esp32c3 && idf.py -C firmware build`
+  succeeded: `phosphor_phreak.bin` was 0xca440 bytes, with 58 % of the app
   partition free. Never commit `provision.h`, `fleet.key` or the build output.

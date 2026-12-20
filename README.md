@@ -119,7 +119,6 @@ läuft die Offline-Animation. Nur dann zeigt das letzte Pixel den Status an:
 - [Firmware signieren und verteilen](docs/firmware.md) und
   [einen Stand per USB aufrüsten oder retten](docs/rettung.md)
 - [Stände mit Firmware vor 0.4.0 per USB für den Manager einrichten](docs/usb.md)
-- [ESPHome als separate Hardware-Referenz](docs/esphome.md)
 - [Begriffe](GLOSSARY.md) und Entscheidungen zu
   [Synchronisation](docs/adr/0001-stands-keep-in-step-by-clock.md),
   [Standschlüsseln](docs/adr/0002-manager-is-the-authority-stands-hold-own-key.md)

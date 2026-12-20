@@ -44,4 +44,3 @@ Options:
 - `firmware/setup_credentials.py`, `firmware/setup_password.py`, `firmware/main/provision.h`.
 - The `#include "provision.h"` and the `AP_SSID`/`AP_PASS`/`CHANNEL` network defaults in `node.c`. The 40C3 settings become plain constants in the firmware (they're public).
 - `fleet.key` on the laptop.
-- **Kept:** `secrets.example.yaml`, unchanged. The ESPHome reference (`aufsteller.yaml`) still reads `wifi_ssid`/`wifi_password` from it; only provisioning stops using it.
