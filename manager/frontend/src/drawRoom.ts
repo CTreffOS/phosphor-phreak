@@ -1,0 +1,39 @@
+import * as plan from "./plan";
+import { color, RING, SCALE } from "./plan";
+import type { Draft } from "./model";
+export function drawRoom(canvas: HTMLCanvasElement, draft: Draft | null, selected: number) {
+  const drawn = plan.drawPlan(canvas, draft?.top_edge);
+  if (!drawn) return;
+  const { ctx } = drawn;
+
+  draft?.places.forEach((place, i) => {
+    const [x, y] = plan.point(place, drawn);
+    const unassigned = place.active && place.stand == null;
+    plan.drawPlace(ctx, x, y, place.number, {
+      fill: place.active ? color("--leaf") : color("--rule"),
+      ring: unassigned ? color("--lilac") : place.active ? RING : color("--rule"),
+      ringWidth: unassigned ? 2 : 1,
+    });
+    ctx.font = "10px Hack, monospace";
+    ctx.fillStyle = unassigned ? color("--lilac") : SCALE;
+    const label = place.stand != null ? `Stand ${place.stand}` : place.active ? "no stand" : "";
+    ctx.fillText(label, x + 18, y + 17);
+
+    if (i === selected) {
+      ctx.strokeStyle = color("--leaf");
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (const [a, b] of [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ]) {
+        ctx.moveTo(x + a * 7, y + b * 16);
+        ctx.lineTo(x + a * 16, y + b * 16);
+        ctx.lineTo(x + a * 16, y + b * 7);
+      }
+      ctx.stroke();
+    }
+  });
+}

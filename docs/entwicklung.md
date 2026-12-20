@@ -51,6 +51,16 @@ Version und Schlüsselverzeichnis kannst du beim Aufruf setzen, etwa mit
 
 ## Manager lokal starten
 
+Baue die Weboberfläche mit Node.js 24. Das Container-Image erledigt
+diese Schritte selbst. Nach Änderungen an der Oberfläche führe
+`npm --prefix manager/frontend run build` erneut aus.
+
+```sh
+npm --prefix manager/frontend ci
+npm --prefix manager/frontend test
+npm --prefix manager/frontend run build
+```
+
 Für einen lokalen Test mit eigener Datenbank und eigenem Flottenschlüssel:
 
 ```sh

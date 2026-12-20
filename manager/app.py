@@ -520,7 +520,10 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
         return JSONResponse({"deleted": digest})
 
     async def page(request):
-        return FileResponse(STATIC / "index.html")
+        page = STATIC / "ui" / "index.html"
+        if not page.exists():
+            return Response("Manager UI unavailable. Build manager/frontend first.", status_code=503)
+        return FileResponse(page, headers={"Cache-Control": "no-cache"})
 
     async def favicon(request):
         return FileResponse(ICON, media_type="image/svg+xml")

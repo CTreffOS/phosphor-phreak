@@ -232,6 +232,23 @@ def main():
                     expect(page.locator("#rollout-history-list")).to_contain_text("Stand 3: Skipped (incomplete)")
                     expect(page.locator("#isolation-history")).to_contain_text("Unplugged Stand 3")
                     assert "sha256" not in poll(3, playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
+                    page.get_by_role("tab", name="Release").click()
+                    page.get_by_role("button", name="Restore previous").click()
+                    expect(page.locator("#restore")).to_be_visible()
+                    first = page.locator("#restore-places select").first
+                    first.select_option("2")
+                    expect(page.locator("#restore-problem")).to_contain_text("assigned twice")
+                    expect(page.locator("#restore-approve")).to_be_disabled()
+                    first.select_option("1")
+                    expect(page.locator("#restore-approve")).to_be_enabled()
+                    page.keyboard.press("Escape")
+                    expect(page.locator("#restore")).not_to_be_visible()
+                    page.get_by_role("button", name="Restore previous").click()
+                    page.click("#restore-approve")
+                    expect(page.locator("#release-headline")).to_contain_text("Release 2 starts in")
+                    page.get_by_role("tab", name="Timeline").click()
+                    page.click("#view-live")
+                    expect(page.locator("#preview-status")).to_contain_text("release 2 starts in")
                     browser.close()
                 print("Synthetic phone-sized firmware rollout, sequential offers, pause and stop browser check passed")
             finally:

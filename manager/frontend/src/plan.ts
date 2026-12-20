@@ -1,58 +1,55 @@
-// The room plan's geometry and grid, shared by the Room and Timeline tabs.
+// The room plan's geometry and grid, shared by Room and Timeline.
+type Size = { width: number; height: number };
 
-const css = getComputedStyle(document.documentElement);
-export const color = (name) => css.getPropertyValue(name).trim();
-// Instrument colours on the ink plan.
+let css: CSSStyleDeclaration | undefined;
+export const color = (name: string) =>
+  (css ??= getComputedStyle(document.documentElement)).getPropertyValue(name).trim();
 export const GRID = "#243B21";
 export const SCALE = "#87AB82";
 export const RING = "#7DAD82";
-const PICK_RADIUS = 24;
 
-export const clamp = (v) => Math.min(1, Math.max(0, v));
+export const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
-export function size(canvas) {
+export function size(canvas: HTMLCanvasElement) {
   return { width: canvas.clientWidth, height: canvas.clientHeight };
 }
 
-// Where place i+1 goes when it's added.
-export function defaultSpot(i) {
-  const layer = Math.floor(i / 35);
-  const cell = i % 35;
-  const row = Math.floor(cell / 7);
-  const col = cell % 7;
-  const offsets = [0, -1 / 3, 1 / 3];
-  const dx = offsets[layer % 3];
-  const dy = offsets[Math.floor(layer / 3)];
-  return { x: (col + 0.5 + dx) / 7, y: (((row + col * 2) % 5) + 0.5 + dy) / 5 };
-}
-
-// The nearest place within reach; a tie goes to the lower place.
-export function pick(places, x, y, size) {
-  let best = null;
-  let bestDistance = Infinity;
+// Keep the first place on ties.
+export function pick(places: { x: number; y: number }[], x: number, y: number, bounds: Size) {
+  let best = -1,
+    distance = Infinity;
   places.forEach((place, i) => {
-    const [px, py] = point(place, size);
-    const distance = Math.hypot(px - x, py - y);
-    if (distance < bestDistance) {
+    const [px, py] = point(place, bounds);
+    const d = Math.hypot(x - px, y - py);
+    if (d < distance) {
+      distance = d;
       best = i;
-      bestDistance = distance;
     }
   });
-  return bestDistance <= PICK_RADIUS ? best : null;
+  return distance <= 24 ? best : null;
 }
 
 // Where a place (x and y from 0 to 1) sits on a plan of this size.
-export function point(place, { width, height }) {
+export function point(place: { x: number; y: number }, { width, height }: Size) {
   return [52 + place.x * Math.max(1, width - 100), 58 + place.y * Math.max(1, height - 103)];
 }
 
 // Where a place at `origin` goes when dragged by (dx, dy) pixels.
-export function moved(origin, dx, dy, { width, height }) {
-  return [clamp(origin[0] + dx / Math.max(1, width - 100)), clamp(origin[1] + dy / Math.max(1, height - 103))];
+export function moved(origin: number[], dx: number, dy: number, { width, height }: Size) {
+  return [
+    clamp(origin[0] + dx / Math.max(1, width - 100)),
+    clamp(origin[1] + dy / Math.max(1, height - 103)),
+  ];
 }
 
 // A place at (x, y): a dot filled with `fill`, its ring, and its number beside it.
-export function drawPlace(ctx, x, y, number, { fill, ring, ringWidth = 1 }) {
+export function drawPlace(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  number: number,
+  { fill, ring, ringWidth = 1 }: { fill: string; ring: string; ringWidth?: number },
+) {
   ctx.fillStyle = fill;
   ctx.beginPath();
   ctx.arc(x, y, 10, 0, Math.PI * 2);
@@ -69,7 +66,7 @@ export function drawPlace(ctx, x, y, number, { fill, ring, ringWidth = 1 }) {
 
 // Size a canvas for the screen. Returns its 2D context, drawing in CSS pixels, and
 // its size, or null while the canvas is hidden.
-export function fit(canvas) {
+export function fit(canvas: HTMLCanvasElement) {
   const { width, height } = size(canvas);
   if (!width || !height) return null;
   const scale = devicePixelRatio || 1;
@@ -77,14 +74,14 @@ export function fit(canvas) {
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
   }
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d")!;
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   return { ctx, width, height };
 }
 
 // Draw the empty plan with its grid and, above it, the landmark its top edge
 // faces; returns what fit() returns.
-export function drawPlan(canvas, reference = "") {
+export function drawPlan(canvas: HTMLCanvasElement, reference = "") {
   const fitted = fit(canvas);
   if (!fitted) return null;
   const { ctx, width, height } = fitted;

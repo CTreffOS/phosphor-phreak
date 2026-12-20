@@ -1,0 +1,145 @@
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
+import * as Tabs from "@radix-ui/react-tabs";
+import { clearNotice, get, notice, notify, message, usePoll } from "./api";
+import { load } from "./draft";
+import { Room } from "./Room";
+import { Timeline } from "./Timeline";
+import { Stands } from "./Stands";
+import { Release } from "./Release";
+import { DeviceBanner, DeviceTest, useDeviceTest } from "./DeviceTest";
+import type { Inventory } from "./model";
+import "./manager.css";
+
+const sections = ["Room", "Timeline", "Stands", "Release"];
+function section() {
+  const name = location.hash.slice(1);
+  return sections.some((label) => label.toLowerCase() === name) ? name : "room";
+}
+function subscribe(change: () => void) {
+  window.addEventListener("hashchange", change);
+  return () => window.removeEventListener("hashchange", change);
+}
+const dark = matchMedia("(prefers-color-scheme: dark)");
+function Theme() {
+  const [choice, choose] = useState(() => document.documentElement.dataset.theme ?? "system");
+  useLayoutEffect(() => {
+    function apply() {
+      delete document.documentElement.dataset.systemDark;
+      document.documentElement.dataset.theme =
+        choice === "system" ? (dark.matches ? "dark" : "light") : choice;
+    }
+    apply();
+    dark.addEventListener("change", apply);
+    return () => dark.removeEventListener("change", apply);
+  }, [choice]);
+  return (
+    <label className="flex items-center gap-2">
+      <span className="max-sm:sr-only">Theme</span>
+      <select
+        value={choice}
+        onChange={(e) => {
+          const next = e.target.value;
+          choose(next);
+          try {
+            if (next === "system") localStorage.removeItem("manager.theme");
+            else localStorage.setItem("manager.theme", next);
+          } catch {
+            notify("Theme changed for this page. Browser storage is unavailable.");
+          }
+        }}
+      >
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  );
+}
+function Notice() {
+  const current = notice.useValue();
+  return (
+    <div id="notice" className="notice" hidden={!current}>
+      <span role="status" id="notice-text">
+        {current?.text}
+      </span>
+      <button id="notice-dismiss" onClick={() => notice.set(null)}>
+        Dismiss
+      </button>
+    </div>
+  );
+}
+function App() {
+  const tab = useSyncExternalStore(subscribe, section);
+  const [inventory, setInventory] = useState<Inventory>();
+  const device = useDeviceTest();
+  const stands = tab === "stands",
+    timeline = tab === "timeline";
+  const refresh = usePoll(
+    stands || tab === "room" ? tab : null,
+    stands ? 2000 : 0,
+    () => get<Inventory>("/api/stands"),
+    (data) => {
+      setInventory(data);
+      clearNotice("stands");
+    },
+    (error) => notify(`Can't load the stands: ${message(error)}`, "stands"),
+  );
+  useEffect(() => {
+    if (tab !== "release") void load().catch((e) => notify(`Can't load the draft: ${message(e)}`));
+  }, [tab]);
+  const [selected, select] = useState(0);
+  const room = <Room stands={inventory?.stands ?? []} selected={selected} select={select} compact={stands} />;
+  return (
+    <Tabs.Root
+      value={tab}
+      onValueChange={(name) => {
+        location.hash = name;
+      }}
+    >
+      <header className="mast">
+        <div className="mx-auto max-w-[1248px]">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h1 className="display">Phosphor Phreak</h1>
+            <Theme />
+          </div>
+          <Tabs.List aria-label="Sections" className="flex max-sm:justify-between">
+            {sections.map((label) => (
+              <Tabs.Trigger key={label} value={label.toLowerCase()}>
+                {label}
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+        </div>
+      </header>
+      <DeviceBanner device={device} />
+      <Notice />
+      <main className="mx-auto max-w-[1280px] px-4 pt-3 pb-8">
+        {sections.map((label) => {
+          const name = label.toLowerCase();
+          return (
+            <Tabs.Content key={name} value={name} forceMount hidden={name !== tab}>
+              <section id={name} className={name === "release" ? "max-w-[960px]" : undefined}>
+                <h2 className="section">{label}</h2>
+                {name === "room" && tab === "room" && room}
+                {name === "stands" && (
+                  <Stands active={stands} inventory={inventory} refresh={refresh}>
+                    {stands && room}
+                  </Stands>
+                )}
+                {name === "timeline" && (
+                  <>
+                    <DeviceTest device={device} />
+                    <Timeline active={timeline} />
+                  </>
+                )}
+                {name === "release" && tab === "release" && <Release />}
+              </section>
+            </Tabs.Content>
+          );
+        })}
+      </main>
+    </Tabs.Root>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
