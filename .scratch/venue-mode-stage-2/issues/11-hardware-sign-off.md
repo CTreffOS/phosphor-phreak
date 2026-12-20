@@ -8,6 +8,8 @@ Spec: [Stage 2](../spec.md), stories 1–39, 43; Testing Decisions, hardware gat
 
 **Status:** ready-for-agent
 
+**Deferred — do later:** All remaining verification and sign-off items below are deferred. They remain open, and ticket 12 cleanup stays blocked until the required hardware checks pass and the operator approves the tested build.
+
 - [ ] Record build identities, date, operator, stand numbers, setup, results and any failures. Rebuild the native engine, run the full Python suite, build WebAssembly and firmware, and check affected browser controls including phone-sized Stands.
 - [ ] On the travel-router test network use at least three real stands. Verify the USB upgrade, preserved identity, stored playback, test network and BOOT recovery. Check synchronized releases, late joining, outages, 240 fps clock spread (target ≤10 ms, hard limit 20 ms) and a two-hour soak with stable free heap.
 - [ ] Demonstrate device test and synchronized return, restore after hardware replacement with draft intact, fleet and individual brightness after offline reboot, and unaffected peers. Verify a restored release also takes priority during maintenance.
