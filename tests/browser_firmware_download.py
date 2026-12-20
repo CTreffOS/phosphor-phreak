@@ -74,8 +74,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="firmware-browser-") as temp:
         folder = Path(temp)
         (folder / "fleet-key").write_text(KEY.hex())
-        env = os.environ | {"PYTHONPATH": str(ROOT / "editor"),
-                            "MANAGER_DATABASE": str(folder / "manager.sqlite3"),
+        env = os.environ | {"MANAGER_DATABASE": str(folder / "manager.sqlite3"),
                             "MANAGER_FLEET_KEY": str(folder / "fleet-key")}
         with (folder / "server.log").open("w+") as log:
             def start_manager():

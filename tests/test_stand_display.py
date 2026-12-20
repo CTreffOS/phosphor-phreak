@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_stand import MAC, MINUTE, MS, SECOND, START, Crystal  # also puts editor/ on the path
+from test_stand import MAC, MINUTE, MS, SECOND, START, Crystal
 
 from stand_harness import Stand
 from test_stand_playback import solid

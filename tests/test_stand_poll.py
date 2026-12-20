@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager import stand_key
 from test_manager_releases import OPERATOR, OperatorTest, place
 
-from show import Renderer, image
+from manager.show import image
 from stand_harness import PollStatus, Stand
 
 SECOND = 1_000_000

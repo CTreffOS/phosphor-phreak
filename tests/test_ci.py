@@ -33,7 +33,7 @@ class CI(unittest.TestCase):
         self.assertEqual(self.ci["permissions"], {"contents": "read"})
         tests = self.ci["jobs"]["tests"]
         commands = step(tests, "Build preview engine and run tests")["run"]
-        self.assertIn("sh editor/build-engine.sh", commands)
+        self.assertIn("sh firmware/build-engine.sh", commands)
         self.assertIn(".venv/bin/python -m unittest discover -s tests", commands)
         image = self.ci["jobs"]["manager-image-check"]
         self.assertEqual(image["needs"], "tests")

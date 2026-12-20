@@ -14,9 +14,9 @@ signed_build := justfile_directory() / "firmware/build/signed"
 default:
     @just --list
 
-# Rebuild the native preview engine used by the editor and tests.
+# Rebuild the native engine for the tests.
 engine:
-    sh editor/build-engine.sh
+    sh firmware/build-engine.sh
 
 # Rebuild the Manager Timeline preview engine as WebAssembly.
 wasm:

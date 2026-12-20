@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "editor")]
+sys.path.insert(0, str(ROOT))
 import yaml
 from starlette.testclient import TestClient
 
@@ -18,12 +18,12 @@ from test_manager import ManagerTest, Stand
 
 def run_backup(database, key_file):
     env = os.environ | {
-        "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "editor")]),
         "MANAGER_DATABASE": str(database),
         "MANAGER_FLEET_KEY": str(key_file),
     }
     return subprocess.run(
         [sys.executable, "-m", "manager.backup"],
+        cwd=ROOT,
         env=env,
         capture_output=True,
         check=True,
@@ -120,7 +120,7 @@ class Image(unittest.TestCase):
         engine, *_, runtime = self.stages()
         self.assertTrue(
             any(
-                "editor/build-engine.sh" in line and "--target wasm32-unknown-unknown" in line
+                "firmware/build-engine.sh" in line and "--target wasm32-unknown-unknown" in line
                 for line in engine
                 if line.startswith("RUN")
             )
@@ -133,7 +133,7 @@ class Image(unittest.TestCase):
     def test_a_locally_built_engine_stays_out_of_the_build_context_and_git(self):
         ignored = (ROOT / ".dockerignore").read_text().splitlines()
         self.assertIn("manager/static/engine.wasm", ignored)
-        for needed in ("!firmware/engine.rs", "!editor/build-engine.sh"):
+        for needed in ("!firmware/engine.rs", "!firmware/build-engine.sh"):
             self.assertIn(needed, ignored)
         self.assertIn("manager/static/engine.wasm", (ROOT / ".gitignore").read_text().splitlines())
 

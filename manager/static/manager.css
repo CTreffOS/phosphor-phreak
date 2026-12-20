@@ -1,5 +1,4 @@
-/* The 40C3 style as the editor uses it: editor/studio.css, and
-   editor/studio-dark.css when the system prefers dark. */
+/* 40C3 palette and typography. */
 @font-face {
   font-family: "Hack";
   src: url("/fonts/Hack-Regular.ttf") format("truetype");
@@ -17,7 +16,7 @@
   --leaf: #75B54B;
   --rule: #3B5831;
   --lilac: #B78FBF;
-  /* Roles, as in editor/studio.css. */
+  /* Colour roles. */
   --workspace: var(--paper);
   --control: var(--paper);
   --foreground: var(--ink);
@@ -307,7 +306,7 @@ input[aria-invalid="true"] { border: 2px solid var(--lilac); }
 #restore-changes { border-left: 6px solid var(--lilac); padding-left: 26px; }
 #restore-problem { font-weight: bold; }
 
-/* Dark: as editor/studio-dark.css. */
+/* Dark palette. */
 @media (prefers-color-scheme: dark) {
   .switch button[aria-pressed="true"] { box-shadow: inset 0 -3px var(--leaf); }
   button.primary:focus-visible, .notice :focus-visible { outline-color: var(--ink); }

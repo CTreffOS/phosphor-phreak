@@ -7,11 +7,11 @@ import * as engine from "./engine.js";
 import * as plan from "./plan.js";
 import { color, RING } from "./plan.js";
 
-const MAX_CUES = 32; // editor/show.py
+const MAX_CUES = 32; // manager/show.py
 const PREVIEW_DELAY_MS = 150;
 const LIVE_REFRESH_MS = 5000;
 const STRIP_SAMPLES = 64;
-// The colour roles per effect, as the editor names them.
+// The colour roles per effect.
 const ROLES = {
   Solid: ["Color", "Unused color"],
   Fade: ["Start color", "End color"],
@@ -111,7 +111,7 @@ function roundHalfEven(v) {
   if (rest !== 0.5) return Math.round(v);
   return down % 2 === 0 ? down : down + 1;
 }
-// How long a cue plays: editor/show.py stores round(seconds × 10) tenths.
+// How long a cue plays: manager/show.py stores round(seconds × 10) tenths.
 const cueMs = (cue) => roundHalfEven(cue.seconds * 10) * 100;
 const loopMs = (all) => all.reduce((sum, cue) => sum + cueMs(cue), 0);
 const tenths = (ms) => String(ms / 1000);

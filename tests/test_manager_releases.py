@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager import ManagerTest, Stand
 
-from show import DEFAULT, image
+from manager.show import DEFAULT, image
 
 OPERATOR = {"X-Manager": "1"}
 SECOND = 1_000_000

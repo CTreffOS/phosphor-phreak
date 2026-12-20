@@ -8,9 +8,8 @@
 FROM rust:1.100.1-slim AS engine
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
-COPY firmware/engine.rs firmware/
-COPY editor/build-engine.sh editor/
-RUN sh editor/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
+COPY firmware/engine.rs firmware/build-engine.sh firmware/
+RUN sh firmware/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
 
 # The standard (unsigned) build for the Manager's USB setup. Signed release
 # images are built by .github/workflows/firmware.yml (keep both on the same ESP-IDF).
@@ -23,7 +22,7 @@ RUN rustup target add riscv32imc-unknown-none-elf
 # A release tag's version (without "v"); empty keeps firmware/CMakeLists.txt's.
 ARG FIRMWARE_VERSION=
 WORKDIR /src
-COPY editor/stand_name.py editor/
+COPY manager/stand_name.py manager/
 COPY firmware/CMakeLists.txt firmware/engine.rs firmware/partitions.csv \
      firmware/provision.py firmware/sdkconfig.defaults firmware/web_bundle.py firmware/
 COPY firmware/main firmware/main
@@ -41,16 +40,14 @@ RUN npm pack esptool-js@0.7.1 --ignore-scripts \
 FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/editor
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 COPY manager/requirements.txt manager/
 RUN pip install --no-cache-dir -r manager/requirements.txt
 
-# Shared show data, stand names, branding and fonts.
-COPY editor/show.py editor/plan.py editor/presets.py editor/stand_name.py editor/phosphor-phreak.svg editor/
-COPY editor/fonts editor/fonts
+COPY manager/phosphor-phreak.svg manager/
+COPY manager/fonts manager/fonts
 COPY manager/*.py manager/
 COPY manager/static manager/static
 COPY --from=engine /src/engine.wasm manager/static/engine.wasm

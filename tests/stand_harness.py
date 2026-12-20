@@ -25,8 +25,8 @@ def library():
             [
                 "cc", "-shared", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror",
                 str(ROOT / "firmware/main/stand.c"),
-                "-L" + str(ROOT / "editor"), "-lphosphor",
-                "-Wl,-rpath," + str(ROOT / "editor"),
+                "-L" + str(ROOT / "firmware"), "-lphosphor",
+                "-Wl,-rpath," + str(ROOT / "firmware"),
                 "-o", str(path),
             ],
             check=True,

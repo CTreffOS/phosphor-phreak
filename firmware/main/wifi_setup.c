@@ -136,7 +136,7 @@ invalid:
 }
 
 void wifi_device_name(const uint8_t mac[6], char name[32]) {
-  // Match editor/stand_name.py: hash the lowercase, unseparated station MAC.
+  // Match manager/stand_name.py: hash the lowercase, unseparated station MAC.
   char id[13];
   uint8_t hash[32];
   snprintf(id,sizeof(id),"%02x%02x%02x%02x%02x%02x",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);

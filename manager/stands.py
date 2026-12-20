@@ -5,9 +5,8 @@ import json
 from functools import cache
 from ipaddress import ip_address
 
-from stand_name import friendly_name, network_name
-
 from .checks import is_count, is_int
+from .stand_name import friendly_name, network_name
 
 # The stand shows its number in at most 6 bits.
 MAX_STAND_NUMBER = 63

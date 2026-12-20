@@ -134,7 +134,7 @@ def suite():
     env = dict(os.environ)
     env["PATH"] = f"{Path.home() / '.cargo/bin'}:{env['PATH']}"
     r = subprocess.run(
-        "sh editor/build-engine.sh && python3 -m unittest discover -s tests",
+        "sh firmware/build-engine.sh && python3 -m unittest discover -s tests",
         shell=True, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800,
     )
     return r.returncode == 0, (r.stdout + r.stderr)[-3000:]

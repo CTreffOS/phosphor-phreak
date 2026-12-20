@@ -1,12 +1,9 @@
-"""Portable show documents and the compact image played by both renderers."""
+"""Compact show images for stand playback and Timeline previews."""
 
-import ctypes
-import json
 import re
 import struct
-from pathlib import Path
 
-from plan import MAX_PLACES, decode
+from .plan import MAX_PLACES
 
 EFFECTS = ("Solid", "Fade", "Pulse")
 DIRECTIONS = ("Left to right", "Right to left", "Top to bottom", "Bottom to top")
@@ -81,27 +78,6 @@ def loop_ms(blob):
     )
 
 
-def document(text):
-    d = json.loads(text)
-    if not isinstance(d, dict):
-        raise TypeError("Expected a show project.")
-    if d.get("format") == "fleet-room/1":
-        return decode(text), [DEFAULT.copy()], ""
-    if d.get("format") != "phosphor-show/1":
-        raise ValueError("Unsupported project format.")
-    nodes = decode(json.dumps({"format": "fleet-room/1", "nodes": d.get("nodes")}))
-    for n in nodes:
-        if "device" in n and (
-            not isinstance(n["device"], str) or not MAC.fullmatch(n["device"])
-        ):
-            raise ValueError("Invalid device assignment.")
-    cues = d.get("cues")
-    if not isinstance(cues, list):
-        raise TypeError("Missing timeline.")
-    preview_image(cues)
-    return nodes, cues, checked_reference(d.get("top_edge", ""))
-
-
 def checked_reference(reference):
     """The landmark the room map's top edge faces, such as "Stage"; may be empty."""
     if not isinstance(reference, str) or len(reference) > 40 or not reference.isprintable():
@@ -112,27 +88,3 @@ def checked_reference(reference):
 def preview_image(cues):
     """Validate and compile a timeline without requiring provisioned stands."""
     return image([{"id": 1, "active": True, "x": 0, "y": 0}], cues, 1, True)
-
-
-class Renderer:
-    def __init__(self):
-        lib = ctypes.CDLL(str(Path(__file__).with_name("libphosphor.so")))
-        self.sample = lib.pp_color
-        self.sample.argtypes = [
-            ctypes.c_char_p,
-            ctypes.c_size_t,
-            ctypes.c_uint8,
-            ctypes.c_uint8,
-            ctypes.c_uint32,
-            ctypes.c_void_p,
-        ]
-        self.sample.restype = None
-        self.pixel = (ctypes.c_uint8 * 4)()
-
-    def rgb(self, blob, x, y, ms, brightness):
-        self.sample(blob, len(blob), round(x * 255), round(y * 255), ms, self.pixel)
-        r, g, b, w = self.pixel
-        return tuple(
-            min(255, c + w * t) / 255 * (brightness / 100) ** 0.45
-            for c, t in zip((r, g, b), (1, 0.88, 0.65))
-        )

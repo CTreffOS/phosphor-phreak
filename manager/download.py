@@ -2,7 +2,7 @@
 
 from . import device_test, firmware, shows, stands
 from .checks import is_count, is_int
-from stand_name import friendly_name
+from .stand_name import friendly_name
 
 WITHDRAWABLE = ("offered", "downloading", "verified")
 SWITCH_TTL = 5_000_000
