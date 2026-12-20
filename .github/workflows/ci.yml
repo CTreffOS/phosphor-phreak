@@ -20,6 +20,19 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.12.17'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Check DESIGN.md and Manager styles
+        working-directory: manager/frontend
+        shell: bash
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --silent run lint:design |
+            jq -e '., (.summary.errors == 0 and .summary.warnings == 0)'
+          pnpm run lint
+          pnpm test
       - name: Install dependencies
         run: |
           rustup toolchain install 1.100.1 --profile minimal

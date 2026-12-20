@@ -280,14 +280,18 @@ class Identify(OperatorTest):
 
 
 class WebShell(ManagerTest):
-    def test_the_page_has_the_four_tabs(self):
+    @unittest.skipUnless((STATIC / "ui/index.html").exists(), "build manager/frontend first")
+    def test_the_page_serves_the_production_entry_point(self):
         response = self.client.get("/")
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.headers["content-type"].startswith("text/html"))
-        tabs = re.findall(r'role="tab"[^>]*>([^<]+)<', response.text)
-        self.assertEqual(tabs, ["Room", "Timeline", "Stands", "Release"])
+        self.assertIn('id="root"', response.text)
+        self.assertRegex(response.text, r'src="/static/ui/assets/[^"]+\.js"')
+        self.assertRegex(response.text, r'href="/static/ui/assets/[^"]+\.css"')
+        self.assertEqual(response.headers["cache-control"], "no-cache")
 
+    @unittest.skipUnless((STATIC / "ui/index.html").exists(), "build manager/frontend first")
     def test_every_file_the_page_links_is_served(self):
         page = self.client.get("/").text
         linked = re.findall(r'(?:href|src)="(/[^"]*)"', page)
@@ -304,8 +308,9 @@ class WebShell(ManagerTest):
                 self.assertEqual(response.content, (ROOT / "manager" / "fonts" / name).read_bytes())
 
     def test_the_page_makes_no_third_party_requests(self):
-        # Every file but the engine's wasm, if built: it's binary and imports nothing.
-        files = [p for p in STATIC.rglob("*") if p.is_file() and p.suffix != ".wasm"]
+        # Check authored sources. React's bundle also contains documentation URLs.
+        frontend = ROOT / "manager" / "frontend"
+        files = [frontend / "index.html", *frontend.joinpath("src").glob("*.*")]
         self.assertTrue(files)
         for path in files:
             with self.subTest(file=path.name):

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Phosphor Phreak Manager</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <script>
+      try {
+        const theme = localStorage.getItem("manager.theme");
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+      } catch {}
+      if (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches)
+        document.documentElement.dataset.systemDark = "";
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </head>
+  <body><div id="root"></div></body>
+</html>

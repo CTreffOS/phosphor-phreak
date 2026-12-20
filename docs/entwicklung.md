@@ -51,6 +51,22 @@ Version und Schlüsselverzeichnis kannst du beim Aufruf setzen, etwa mit
 
 ## Manager lokal starten
 
+Für die lokale Weboberfläche brauchst du Node.js 24 und pnpm.
+Beim Bau des Container-Images führt Docker diese Schritte aus.
+
+```sh
+(
+  cd manager/frontend || exit 1
+  corepack enable pnpm
+  pnpm install --frozen-lockfile --ignore-scripts
+  pnpm test
+  pnpm run build
+)
+```
+
+Führe nach Änderungen an der Weboberfläche `pnpm run build` im Verzeichnis
+`manager/frontend` erneut aus.
+
 Für einen lokalen Test mit eigener Datenbank und eigenem Flottenschlüssel:
 
 ```sh

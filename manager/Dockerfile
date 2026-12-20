@@ -31,11 +31,12 @@ RUN bash -c '. /opt/esp/idf/export.sh && \
         ${FIRMWARE_VERSION:+-DPROJECT_VER=$FIRMWARE_VERSION} build && \
     python -m firmware.web_bundle firmware/build /usb'
 
-FROM node:24-slim AS usb-serial
-WORKDIR /usb
-RUN npm pack esptool-js@0.7.1 --ignore-scripts \
-    && tar -xzf esptool-js-0.7.1.tgz package/bundle.js package/LICENSE \
-    && mv package/bundle.js esptool.js && mv package/LICENSE ESPLICENSE
+FROM node:24-slim AS frontend
+WORKDIR /src/manager/frontend
+COPY manager/frontend/package.json manager/frontend/pnpm-lock.yaml ./
+RUN corepack enable pnpm && pnpm install --frozen-lockfile --ignore-scripts
+COPY manager/frontend/ ./
+RUN pnpm test && pnpm run build
 
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
@@ -53,10 +54,11 @@ ENV PATH="/app/.venv/bin:$PATH"
 COPY manager/phosphor-phreak.svg manager/
 COPY manager/fonts manager/fonts
 COPY manager/*.py manager/
-COPY manager/static manager/static
+COPY --from=frontend /src/manager/static/ui/ manager/static/ui/
 COPY --from=engine /src/engine.wasm manager/static/engine.wasm
 COPY --from=firmware /usb/ manager/static/usb/
-COPY --from=usb-serial /usb/esptool.js /usb/ESPLICENSE manager/static/usb/
+COPY --from=frontend /src/manager/frontend/node_modules/esptool-js/bundle.js manager/static/usb/esptool.js
+COPY --from=frontend /src/manager/frontend/node_modules/esptool-js/LICENSE manager/static/usb/ESPLICENSE
 
 # A fixed UID, so the fleet key file on the VPS can be owned by it (mode 0600).
 # A fresh named volume takes /data's owner from the image.

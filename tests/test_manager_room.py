@@ -1,19 +1,11 @@
 """The draft API as the Room tab uses it."""
 
-import shutil
-import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager_releases import OPERATOR, OperatorTest, place
-
-
-class RoomGeometry(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
-    def test_room_grid_and_drag_after_resize(self):
-        subprocess.run(["node", Path(__file__).with_name("room_geometry.mjs")], check=True)
 
 
 class RoomEdits(OperatorTest):

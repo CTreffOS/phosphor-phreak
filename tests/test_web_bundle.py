@@ -101,9 +101,8 @@ KEY = bytes(range(32))
 
 
 def browser_identity_record(number, key, wifi=None):
-    """identityRecord from the Manager's usb-stand.js, run under Node."""
     script = (
-        f"import {{ identityRecord, testNetwork }} from {json.dumps((ROOT / 'manager/static/usb-stand.js').as_uri())};"
+        f"import {{ identityRecord, testNetwork }} from {json.dumps((ROOT / 'manager/frontend/src/usb-stand.ts').as_uri())};"
         "const [number, key, ssid, password] = JSON.parse(process.argv[1]);"
         "const wifi = ssid === null ? null : testNetwork(ssid, password);"
         "process.stdout.write(Buffer.from(identityRecord(number, key, wifi)).toString('hex'));"
@@ -134,7 +133,6 @@ class IdentityRecord(unittest.TestCase):
 
 
 def browser_stand_choice(number_text, replace):
-    """standChoice from usb-stand.js: the provisioning body, or the error shown."""
     reply = usb_stand("standChoice", number_text, replace)
     return reply["value"] if "value" in reply else reply
 
@@ -167,9 +165,8 @@ def as_json(value):
 
 
 def usb_stand(call, *args):
-    """Call an export of usb-stand.js under Node. Bytes travel as hex both ways."""
     script = (
-        f"import * as usb from {json.dumps((ROOT / 'manager/static/usb-stand.js').as_uri())};"
+        f"import * as usb from {json.dumps((ROOT / 'manager/frontend/src/usb-stand.ts').as_uri())};"
         "const hex = (b) => Buffer.from(b).toString('hex');"
         "const bytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));"
         "const [call, raw] = JSON.parse(process.argv[1]);"
@@ -186,6 +183,19 @@ def usb_stand(call, *args):
         capture_output=True, text=True, check=True,
     )
     return json.loads(result.stdout)
+
+
+@unittest.skipUnless(NODE, "needs Node.js")
+class RolloutWarning(unittest.TestCase):
+    def test_warns_for_first_and_queued_stands_only_while_active(self):
+        rollout = {"active": True, "first": {"mac": "first"}, "targets": [{"mac": "queued"}]}
+        for mac in ("first", "queued"):
+            self.assertIn("running firmware rollout", usb_stand("rolloutWarning", mac, rollout)["value"])
+        self.assertEqual(usb_stand("rolloutWarning", "other", rollout)["value"], "")
+        rollout["active"] = False
+        self.assertEqual(usb_stand("rolloutWarning", "first", rollout)["value"], "")
+        self.assertEqual(usb_stand("rolloutWarning", "first", None)["value"], "")
+        self.assertIn("Could not check", usb_stand("rolloutWarning", "first")["value"])
 
 
 @unittest.skipUnless(NODE, "needs Node.js")

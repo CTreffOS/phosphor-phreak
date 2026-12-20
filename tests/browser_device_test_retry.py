@@ -15,11 +15,174 @@ import time
 import urllib.request
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC = "a0b1c2d3e4f5"
 KEY = bytes(range(32))
+
+
+def check_manager(page, base):
+    external = []
+    page.on("request", lambda r: external.append(r.url) if not r.url.startswith(base + "/") else None)
+    page.emulate_media(color_scheme="dark")
+    page.goto(base + "/#room")
+    expect(page.get_by_role("tab")).to_have_text(["Room", "Timeline", "Stands", "Release"])
+    theme = page.get_by_role("combobox", name="Theme")
+    root = page.locator("html")
+    expect(theme).to_have_value("system")
+    expect(root).to_have_css("color-scheme", "dark")
+    theme.select_option("light")
+    page.reload()
+    expect(root).to_have_css("color-scheme", "light")
+    theme.select_option("dark")
+    page.emulate_media(color_scheme="light")
+    expect(root).to_have_css("color-scheme", "dark")
+    theme.select_option("system")
+    expect(root).to_have_css("color-scheme", "light")
+    page.emulate_media(color_scheme="dark")
+    expect(root).to_have_css("color-scheme", "dark")
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        for scheme in ("dark", "light"):
+            page.emulate_media(color_scheme=scheme)
+            for name in ("Room", "Stands", "Release", "Timeline"):
+                page.get_by_role("tab", name=name).click()
+                expect(page.get_by_role("tabpanel", name=name)).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("tab", name="Timeline").press("ArrowLeft")
+    expect(page.locator("#room-plan")).to_be_visible()
+    check_drag(page)
+    page.click("#place-identify")
+    expect(page.locator("#notice-text")).to_contain_text("Stand 1 will identify")
+    page.click("#notice-dismiss")
+    page.get_by_role("tab", name="Stands").click()
+    identify = page.get_by_role("button", name="Identify Stand 1")
+    identify.click()
+    expect(identify).to_have_text("Sent")
+    page.route("**/static/usb/manifest.json", lambda route: route.fulfill(status=404))
+    page.locator("#usb-setup > summary").click()
+    expect(page.locator("#usb-setup-status")).to_contain_text("files unavailable")
+    page.unroute("**/static/usb/manifest.json")
+    page.locator("#usb-setup > summary").click()
+    check_usb_library(page)
+    check_brightness(page)
+    check_timeline(page, base)
+    assert not external, external
+
+
+def check_usb_library(page):
+    images = [{"version": "1.1", "sha256": "a" * 64, "size": 8192, "usb_recovery": True}]
+    page.route("**/api/firmware", lambda route: route.fulfill(json=images))
+    page.route("**/static/usb/manifest.json", lambda route: route.fulfill(json={"version": "1.0", "files": []}))
+    page.route("**/static/usb/esptool.js", lambda route: route.fulfill(
+        body="export class ESPLoader {}; export class Transport {}", content_type="text/javascript"))
+    page.locator("#usb-setup > summary").click()
+    expect(page.locator("#usb-setup button")).to_be_enabled()
+    expect(page.locator("#usb-image")).to_have_value(images[0]["sha256"])
+    images.clear()
+    page.locator("#firmware-library > summary").click()
+    expect(page.locator("#usb-image option:checked")).to_have_text("Choose another image")
+    expect(page.locator("#usb-setup button")).to_be_disabled()
+    page.select_option("#usb-image", "standard")
+    expect(page.locator("#usb-setup button")).to_be_enabled()
+    page.locator("#firmware-library > summary").click()
+    page.locator("#usb-setup > summary").click()
+    page.unroute("**/api/firmware")
+    page.unroute("**/static/usb/manifest.json")
+    page.unroute("**/static/usb/esptool.js")
+
+
+def check_drag(page):
+    canvas = page.locator("#room-plan")
+    bounds = canvas.bounding_box()
+    x = bounds["x"] + 53 + .2 * (bounds["width"] - 102)
+    y = bounds["y"] + 59 + .3 * (bounds["height"] - 105)
+    page.mouse.move(x, y)
+    writes = []
+    def record(request):
+        if request.method == "PUT":
+            writes.append(request)
+    page.on("request", record)
+    page.mouse.down()
+    page.mouse.move(x + 25, y + 20)
+    page.wait_for_timeout(750)
+    assert not writes, "The draft was saved before the drag ended"
+    with page.expect_response(lambda r: r.request.method == "PUT") as dragged:
+        page.mouse.up()
+    page.remove_listener("request", record)
+    assert dragged.value.ok and len(writes) == 1
+    with page.expect_response(lambda r: r.request.method == "PUT") as saved:
+        canvas.press("Shift+ArrowRight")
+    moved = saved.value.request.post_data_json["places"][0]
+    assert moved["x"] > .3 and moved["y"] > .3
+
+
+def check_brightness(page):
+    for slider in ("#fleet-brightness", f"#adjust-{MAC}"):
+        level = page.locator(slider)
+        old = int(level.input_value())
+        key = "ArrowLeft" if old else "ArrowRight"
+        page.route("**/api/stands", lambda route: route.abort())
+        with page.expect_response(lambda r: r.request.method == "POST") as saved:
+            level.press(key)
+        assert saved.value.ok
+        expect(page.locator("#notice-text")).to_contain_text("Can't load the stands")
+        expect(level).to_have_value(str(old - 1 if old else 1))
+        page.unroute("**/api/stands")
+        with page.expect_response(lambda r: r.request.method == "POST") as saved:
+            level.press("ArrowRight" if old else "ArrowLeft")
+        assert saved.value.ok
+        expect(level).to_have_value(str(old))
+        expect(page.locator("#notice")).to_be_hidden()
+    level = page.locator("#fleet-brightness")
+    old = level.input_value()
+    page.route("**/api/stands/brightness", lambda route: route.abort())
+    level.press("ArrowLeft" if int(old) else "ArrowRight")
+    expect(page.locator("#notice-text")).to_contain_text("Could not confirm brightness")
+    page.unroute("**/api/stands/brightness")
+    expect(page.locator("#fleet-level")).to_have_text(f"{old}% · Saved")
+    page.click("#notice-dismiss")
+
+
+def check_timeline(page, base):
+    page.get_by_role("tab", name="Room").click()
+    page.get_by_role("tab", name="Room").press("ArrowRight")
+    expect(page.locator("#play")).to_be_enabled()
+    page.click("#play")
+    expect(page.locator("#play")).to_have_text("Pause")
+    page.click("#play")
+    expect(page.locator("#play")).to_have_text("Play")
+    original = page.request.get(base + "/api/draft").json()
+    page.route("**/api/draft", lambda route: route.fulfill(status=409, json={"draft": original}))
+    page.fill("#cue-seconds", "77")
+    expect(page.locator("#notice-text")).to_contain_text("changed on another device")
+    expect(page.locator("#cue-seconds")).to_have_value(f'{original["cues"][0]["seconds"]:g}')
+    page.unroute("**/api/draft")
+    page.click("#notice-dismiss")
+    page.click("#cue-add")
+    expect(page.locator("#cue-select")).to_have_value("1")
+    page.get_by_role("tab", name="Stands").click()
+    expect(page).to_have_url(base + "/#stands")
+    page.go_back()
+    expect(page).to_have_url(base + "/#timeline")
+    expect(page.get_by_role("tabpanel")).to_have_count(1)
+    expect(page.get_by_role("tab", name="Timeline")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#cue-select")).to_have_value("1")
+    page.locator("#cue-strip").press("ArrowLeft")
+    expect(page.locator("#cue-select")).to_have_value("0")
+    page.locator("#cue-strip").press("ArrowRight")
+    expect(page.locator("#cue-select")).to_have_value("1")
+    page.click("#cue-remove")
+    expect(page.locator("#cue-remove")).to_be_disabled()
+    page.select_option("#preset-select", index=1)
+    expect(page.locator("#preview-plan")).to_be_visible()
+    page.click("#preset-end")
+    expect(page.locator("#cue-remove")).to_be_disabled()
+    page.click("#view-live")
+    expect(page.locator("#preview-status")).to_contain_text("no release plays yet")
+    page.click("#view-draft")
+    expect(page.locator("#play")).to_be_enabled()
 
 
 def main():
@@ -76,7 +239,8 @@ def main():
                     browser = pw.chromium.launch(headless=True, args=["--no-sandbox"])
                     page = browser.new_page()
                     page.on("dialog", lambda dialog: dialog.accept())
-                    page.goto(base + "/#timeline")
+                    check_manager(page, base)
+                    poll()
                     page.wait_for_function("document.querySelector('#test-start').disabled === false")
 
                     def abort_post(route):

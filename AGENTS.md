@@ -12,7 +12,7 @@
   white LED; preserve it when changing RGB.
 - Keep Manager assets self-hosted and UI text in English. Follow the
   [40C3 style guide](https://events.ccc.de/congress/2026/infos/styleguide/)
-  using the bundled fonts and the palette in `manager/static/manager.css`.
+  using the bundled fonts and the palette in `manager/frontend/src/manager.css`.
 
 ## Git workflow
 

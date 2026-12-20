@@ -13,6 +13,8 @@ __pycache__/
 firmware/libphosphor.so
 manager/static/engine.wasm
 manager/static/usb/
+manager/static/ui/
+manager/frontend/node_modules/
 /.idea/
 .env
 manager-*.tar
