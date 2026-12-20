@@ -180,9 +180,12 @@ function fillPanel() {
   panel.count.textContent = `${all.filter((p) => p.active).length} included / ${all.length} places`;
   panel.add.disabled = all.length >= MAX_PLACES;
   panel.size.disabled = panel.growSubmit.disabled = panel.add.disabled;
-  panel.size.min = String(all.length);
   panel.size.max = String(MAX_PLACES);
-  panel.size.value = String(all.length);
+  const total = String(all.length);
+  if (panel.size.min !== total) {
+    panel.size.min = total;
+    panel.size.value = total;
+  }
   panel.select.replaceChildren(
     ...all.map((place, i) => new Option(placeLabel(place), String(i), false, i === selected)),
   );

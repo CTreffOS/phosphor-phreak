@@ -22,9 +22,10 @@ from . import device_test, download, firmware, rollout, shows, stands
 from .checks import is_count, is_int
 
 STATIC = Path(__file__).parent / "static"
-# The editor's bundled fonts, next to the show module it shares.
-FONTS = Path(show.__file__).parent / "fonts"
-ICON = FONTS.parent / "phosphor-phreak.svg"
+# Shared assets beside the show encoder.
+EDITOR = Path(show.__file__).parent
+FONTS = EDITOR / "fonts"
+ICON = EDITOR / "phosphor-phreak.svg"
 
 
 def now_us():

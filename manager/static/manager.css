@@ -189,7 +189,10 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
 #stands-map #room-plan { height: clamp(240px, 42vh, 500px); }
 .collapsible-map > summary { cursor: pointer; font-weight: bold; padding: 8px 0; }
 @media (min-width: 761px) { .collapsible-map > summary { display: none; } }
-@media (max-width: 760px) { .stands-workspace { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  .stands-workspace { grid-template-columns: minmax(0, 1fr); }
+  #stands-map > h3 { display: none; }
+}
 
 /* Timeline: the preview plan and cue strip beside the cue editor. */
 .stage { display: grid; gap: 8px; min-width: 0; }

@@ -7,21 +7,22 @@ import * as timeline from "./timeline.js";
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 const views = { room, timeline, stands, release };
 const roomEditor = document.getElementById("room-editor");
-const roomTab = document.getElementById("room");
+const roomPanel = document.getElementById("room");
 const standsMap = document.getElementById("stands-map");
 const phone = matchMedia("(max-width: 760px)");
 const maps = document.querySelectorAll(".collapsible-map");
 
-function resizeMaps() {
-  for (const map of maps) map.open = !phone.matches;
-}
-
-phone.addEventListener("change", resizeMaps);
-resizeMaps();
+for (const map of maps) map.open = !phone.matches;
+phone.addEventListener("change", () => {
+  for (const map of maps) {
+    if (!phone.matches) map.dataset.phoneOpen = String(map.open);
+    map.open = !phone.matches || map.dataset.phoneOpen === "true";
+  }
+});
 
 function show(name) {
   if (!tabs.some((tab) => tab.getAttribute("aria-controls") === name)) name = "room";
-  if (name === "room") roomTab.append(roomEditor);
+  if (name === "room") roomPanel.append(roomEditor);
   if (name === "stands") standsMap.append(roomEditor);
   for (const tab of tabs) {
     const panel = tab.getAttribute("aria-controls");

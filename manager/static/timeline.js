@@ -213,6 +213,7 @@ function fillList() {
   ui.remove.disabled = all.length <= 1;
   ui.earlier.disabled = selected === 0;
   ui.later.disabled = selected >= all.length - 1;
+  updatePreviewControls();
   drawStrip();
 }
 
@@ -292,7 +293,7 @@ async function loadPresets() {
       ...Object.keys(presets).map((name) => new Option(name, name)),
     );
     clearNotice("presets");
-    if (running) draw();
+    if (running) updatePreviewControls();
   } catch (error) {
     if (running) notify(`Can't load timeline presets: ${error.message}`, "presets");
   }
@@ -303,6 +304,7 @@ function endPreset() {
   preset = null;
   ui.presetSelect.value = "";
   clearNotice("preset");
+  updatePreviewControls();
   animate();
 }
 
@@ -313,6 +315,7 @@ ui.presetSelect.addEventListener("change", async () => {
   preset = audition;
   ui.plan.closest("details").open = true;
   clearNotice("preset");
+  updatePreviewControls();
   animate();
   try {
     const show = await fetchShow(draft.current().places, audition.cues);
@@ -339,11 +342,15 @@ function applyPreset(replace) {
     list.push(...additions);
   }, replace ? 0 : count);
   if (replace) seek(0);
+  ui.select.focus();
 }
 
 ui.presetAppend.addEventListener("click", () => applyPreset(false));
 ui.presetReplace.addEventListener("click", () => applyPreset(true));
-ui.presetEnd.addEventListener("click", endPreset);
+ui.presetEnd.addEventListener("click", () => {
+  endPreset();
+  ui.presetSelect.focus();
+});
 
 // ---- The draft preview. ----
 
@@ -460,6 +467,7 @@ function setView(next) {
     clearTimeout(liveTimer);
     liveAsked += 1;
   }
+  updatePreviewControls();
   animate();
 }
 
@@ -477,6 +485,19 @@ function animate() {
 
 const clock = (ms) => (ms / 1000).toFixed(1);
 const presetMs = () => preset?.show ? (performance.now() - preset.startedAt) % preset.show.length : 0;
+
+function updatePreviewControls() {
+  ui.editor.hidden = view === "live" || Boolean(preset);
+  ui.strip.hidden = ui.presets.hidden = view === "live";
+  ui.strip.tabIndex = preset ? -1 : 0;
+  ui.presetSelect.disabled = !presets || !draft.current();
+  ui.presetAppend.hidden = ui.presetReplace.hidden = ui.presetEnd.hidden = !preset;
+  const fits = !preset || cues().length + preset.cues.length <= MAX_CUES;
+  ui.presetAppend.disabled = !fits;
+  ui.presetLimit.hidden = fits;
+  if (fits) ui.presetAppend.removeAttribute("aria-describedby");
+  else ui.presetAppend.setAttribute("aria-describedby", "preset-limit");
+}
 
 function countdown(us) {
   const seconds = Math.ceil(us / 1_000_000);
@@ -517,13 +538,6 @@ function draw() {
   ui.play.disabled = !editable;
   ui.scrub.disabled = !editable;
   ui.play.textContent = playing && editable ? "Pause" : "Play";
-  ui.editor.hidden = view === "live" || Boolean(preset);
-  ui.strip.hidden = ui.presets.hidden = view === "live";
-  ui.presetSelect.disabled = !presets || !draft.current();
-  ui.presetAppend.hidden = ui.presetReplace.hidden = ui.presetEnd.hidden = !preset;
-  const fits = !preset || cues().length + preset.cues.length <= MAX_CUES;
-  ui.presetAppend.disabled = !fits;
-  ui.presetLimit.hidden = fits;
   if (ui.status.textContent !== status) ui.status.textContent = status;
   drawPreview(scene);
   drawStrip();
