@@ -6,7 +6,7 @@ Spec: [Stage 2](../spec.md), stories 21–22, 41. ADRs 0002 and 0003.
 
 **Blocked by:** 05 (Signed image library)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Provide the one-time USB upgrade workflow for the intended build and public key. Preserve per-stand credentials, stand number, test network, stored show and settings. Keep USB recovery available without permanently enabling hardware Secure Boot.
 - [x] Demonstrate on the stand side that the trusted signed application passes verification and a changed or untrusted image fails. Never advertise installation support before the full update path is available.

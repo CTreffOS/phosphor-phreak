@@ -6,7 +6,7 @@ Spec: [Stage 2](../spec.md), stories 25–27, 31–34, 37–39.
 
 **Blocked by:** 08 (Confirm or roll back)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Require visual approval for this rollout and image. Offer individual selection and Select all eligible. Freeze the selection; returning or newly eligible stands never join automatically. Recheck each target before starting.
 - [x] Show queue position, transfer, reboot, confirmation, rollback and error details on phone-sized Stands. Persist selection, progress, approval and history. Prevent deletion of active images and retain history when unused images are deleted.
