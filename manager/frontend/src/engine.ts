@@ -2,17 +2,21 @@
 // PP01 images the Manager builds; the page never encodes a show itself.
 
 import type { Point } from "./plan";
+import { cueMs, type Cue } from "./model.ts";
 
 type RGBW = [number, number, number, number];
 
 const PAGE = 65536;
-const OUT = 0; // the 4 RGBW bytes pp_color writes, then the image
+const OUT = 0;
+const MAC = 4;
 const IMAGE = 16;
 
 type Engine = WebAssembly.Exports & {
   memory: WebAssembly.Memory;
   pp_max_image: () => number;
-  pp_assignment: (address: number, size: number, index: number) => number;
+  pp_place: (address: number, size: number, mac: number) => number;
+  pp_cue_ms: (address: number, size: number, index: number) => number;
+  pp_duration_ds: (seconds: number) => number;
   pp_length: (address: number, size: number) => number;
   pp_color: (address: number, size: number, x: number, y: number, ms: number, out: number) => void;
 };
@@ -36,25 +40,34 @@ export function load() {
   return loading;
 }
 
-// A show the engine plays, from PP01 bytes (a Uint8Array). Call after load().
+export type Timing = { length: number; durations: number[] };
+
+export function timing(cues: Cue[], show: Show | null): Timing {
+  if (show?.source === cues) return show;
+  const durations = cues.map((cue) =>
+    engine ? engine.exports.pp_duration_ds(cue.seconds) * 100 : cueMs(cue),
+  );
+  return { durations, length: durations.reduce((sum, ms) => sum + ms, 0) };
+}
+
 export class Show {
   pp01: Uint8Array;
   length: number;
-  spots = new Map<string, Point>();
-  constructor(pp01: Uint8Array) {
+  durations: number[] = [];
+  source?: Cue[];
+  spots = new Map<string, Point | null>();
+  constructor(pp01: Uint8Array, source?: Cue[]) {
     const { exports } = engine;
     if (pp01.length > exports.pp_max_image()) throw new Error("The show image is too large.");
     this.pp01 = pp01;
+    this.source = source;
     const address = this.hold();
     this.length = exports.pp_length(address, pp01.length);
     if (!this.length) throw new Error("The engine can't play this show.");
     for (let i = 0; ; i++) {
-      const at = exports.pp_assignment(address, pp01.length, i);
-      if (!at) break;
-      const mac = [...new Uint8Array(exports.memory.buffer, at, 6)]
-        .map((b) => b.toString(16).padStart(2, "0")).join("");
-      const [x, y] = new Uint8Array(exports.memory.buffer, at + 6, 2);
-      this.spots.set(mac, [x, y]);
+      const duration = exports.pp_cue_ms(address, pp01.length, i);
+      if (!duration) break;
+      this.durations.push(duration);
     }
   }
 
@@ -79,7 +92,21 @@ export class Show {
   // What the stand at `mac` shows `ms` into the loop, as a CSS colour; null if the
   // show gives that stand no place.
   light(mac: string, ms: number) {
-    const spot = this.spots.get(mac);
+    let spot = this.spots.get(mac);
+    if (spot === undefined) {
+      if (!/^[0-9a-f]{12}$/.test(mac)) return null;
+      const { exports, base } = engine;
+      const bytes = new Uint8Array(exports.memory.buffer, base + MAC, 6);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(mac.slice(2 * i, 2 * i + 2), 16);
+      const xy = exports.pp_place(this.hold(), this.pp01.length, base + MAC);
+      if (xy) {
+        const [x, y] = new Uint8Array(exports.memory.buffer, xy, 2);
+        spot = [x, y];
+      } else {
+        spot = null;
+      }
+      this.spots.set(mac, spot);
+    }
     return spot ? css(this.rgbw(spot[0], spot[1], ms)) : null;
   }
 }

@@ -324,7 +324,6 @@ void stand_download_cancel(Stand *s, uint32_t id) {
   }
 }
 
-/* Hue `n` (30° steps from red) at `level`, as R, G, B. */
 void stand_init(Stand *s, const uint8_t mac[6]) {
   memset(s, 0, sizeof(*s));
   memcpy(s->mac, mac, 6);
@@ -339,7 +338,7 @@ static uint64_t revision(const StandRelease *r) {
 
 /* This stand's x, y in release `r`, or NULL without a place. */
 static const uint8_t *place(const Stand *s, const StandRelease *r) {
-  return r && r->size ? pp_place(r->pp01, r->size, s->mac, false) : NULL;
+  return r && r->size ? pp_place(r->pp01, r->size, s->mac) : NULL;
 }
 
 static int64_t clock_at(const StandClock *c, int64_t local);
@@ -439,8 +438,10 @@ void stand_device_test(Stand *s, const char *boot, const char *offered_boot,
       local - t1 >= ttl || n > sizeof(s->test))
     return;
   uint32_t length = pp_length(pp01, n);
-  if (!length || !pp_place(pp01, n, s->mac, true))
+  const uint8_t *spot = length ? pp_test_place(pp01, n, s->mac) : NULL;
+  if (!spot)
     return;
+  memcpy(s->test_xy, spot, sizeof(s->test_xy));
   memcpy(s->test, pp01, n);
   s->test_size = n;
   s->test_length_ms = length;
@@ -775,8 +776,7 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
   uint8_t rgbw[4];
   if (test_remaining(s, local)) {
     uint32_t ms = ((local - s->test_from) / 1000) % s->test_length_ms;
-    const uint8_t *spot = pp_place(s->test, s->test_size, s->mac, true);
-    pp_color(s->test, s->test_size, spot[0], spot[1], ms, rgbw);
+    pp_color(s->test, s->test_size, s->test_xy[0], s->test_xy[1], ms, rgbw);
     for (int i = 0; i < STAND_PIXELS; i++)
       put(grbw + 4 * i, rgbw, s->level);
     return;

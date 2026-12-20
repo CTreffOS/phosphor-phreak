@@ -23,19 +23,30 @@ class Assignment(c.Structure):
     _fields_ = [("mac", c.c_uint8 * 6), ("x", c.c_uint8), ("y", c.c_uint8)]
 
 
+RGBW = c.c_uint8 * 4
+
+
+def rgbw(value):
+    if not re.fullmatch("[0-9a-fA-F]{8}", value):
+        raise ValueError
+    return RGBW.from_buffer_copy(bytes.fromhex(value))
+
+
 class Cue(c.Structure):
     _fields_ = [
         ("duration_ds", c.c_uint16),
         ("effect", c.c_uint8),
         ("direction", c.c_uint8),
         ("width", c.c_uint8),
-        ("base", c.c_uint8 * 4),
-        ("accent", c.c_uint8 * 4),
+        ("base", RGBW),
+        ("accent", RGBW),
     ]
 
 
 engine = c.CDLL(str(Path(__file__).resolve().parents[1] / "firmware/libphosphor.so"))
 engine.pp_max_image.restype = c.c_size_t
+engine.pp_duration_ds.argtypes = [c.c_double]
+engine.pp_duration_ds.restype = c.c_uint16
 engine.pp_encode.argtypes = [
     c.c_uint64, c.POINTER(Assignment), c.c_size_t, c.POINTER(Cue), c.c_size_t,
     c.POINTER(c.c_uint8), c.c_size_t,
@@ -71,21 +82,20 @@ def image(nodes, cues, revision, preview=False):
         if not isinstance(q, dict):
             raise TypeError("Invalid cue.")
         try:
-            duration = round(q["seconds"] * 10)
-            width = round(q["width"] * 255 / 100)
-            if not 1 <= duration <= 36000 or not 1 <= width <= 255:
+            if not isinstance(q["seconds"], (int, float)):
                 raise ValueError
-            for k in ("base", "accent"):
-                if not re.fullmatch("[0-9a-fA-F]{8}", q[k]):
-                    raise ValueError
+            duration = engine.pp_duration_ds(float(q["seconds"]))
+            width = round(q["width"] * 255 / 100)
+            if not duration or not 1 <= width <= 255:
+                raise ValueError
             timeline.append(
                 Cue(
                     duration,
                     EFFECTS.index(q["effect"]),
                     DIRECTIONS.index(q["direction"]),
                     width,
-                    (c.c_uint8 * 4).from_buffer_copy(bytes.fromhex(q["base"])),
-                    (c.c_uint8 * 4).from_buffer_copy(bytes.fromhex(q["accent"])),
+                    rgbw(q["base"]),
+                    rgbw(q["accent"]),
                 )
             )
         except (KeyError, ValueError, TypeError, OverflowError) as e:

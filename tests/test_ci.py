@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import tomllib
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -202,6 +203,8 @@ class CI(unittest.TestCase):
         build = self.firmware["jobs"]["firmware-build"]
         self.assertIn(f'FROM {build["container"]} AS firmware', dockerfile)
         rust = step(build, "Build unsigned application")["env"]["RUST_TOOLCHAIN"]
+        toolchain = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]
+        self.assertEqual(toolchain["channel"], rust)
         self.assertIn(f"FROM rust:{rust}-slim AS engine", dockerfile)
         self.assertEqual(
             self.firmware["jobs"]["firmware-sign"]["container"], build["container"]

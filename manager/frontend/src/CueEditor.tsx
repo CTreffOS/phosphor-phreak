@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { useState, type RefObject } from "react";
-import { MAX_CUES, directions, rgb, validRGBW, whitePercent, withRGB, withWhite, loopMs, cueMs, type Cue } from "./model";
+import { MAX_CUES, directions, rgb, validRGBW, whitePercent, withRGB, withWhite, type Cue } from "./model";
+import type { Timing } from "./engine";
 import { change } from "./draft";
 const roles = { Solid: ["Color"], Fade: ["Start color", "End color"], Pulse: ["Base color", "Pulse color"] };
 type Field<T> = { label: string; value: T; set: (value: T) => void };
@@ -90,11 +91,12 @@ function NumberField({
 }
 type Props = {
   cues: Cue[];
+  times: Timing;
   index: number;
   select: (i: number) => void;
   selectRef: RefObject<HTMLSelectElement | null>;
 };
-export function CueEditor({ cues, index, select, selectRef }: Props) {
+export function CueEditor({ cues, times, index, select, selectRef }: Props) {
   const cue = cues[index];
   function edit(fields: Partial<Cue>) {
     change({ cues: cues.with(index, { ...cue, ...fields }) });
@@ -134,14 +136,14 @@ export function CueEditor({ cues, index, select, selectRef }: Props) {
         </Button>
       </div>
       <span id="cue-count" className="summary">
-        {cues.length} cues · {loopMs(cues) / 1000} s loop
+        {cues.length} cues · {times.length / 1000} s loop
       </span>
       <label>
         Cue
         <select ref={selectRef} id="cue-select" value={index} onChange={(e) => select(+e.target.value)}>
           {cues.map((c, i) => (
             <option key={i} value={i}>
-              {i + 1}. {c.effect} ({cueMs(c) / 1000} s)
+              {i + 1}. {c.effect} ({times.durations[i] / 1000} s)
             </option>
           ))}
         </select>
@@ -161,7 +163,7 @@ export function CueEditor({ cues, index, select, selectRef }: Props) {
       <NumberField
         id="cue-seconds"
         label="Duration (s)"
-        value={cueMs(cue) / 1000}
+        value={times.durations[index] / 1000}
         set={(seconds) => edit({ seconds })}
         min={0.1}
         max={3600}
