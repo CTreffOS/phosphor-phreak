@@ -16,9 +16,10 @@ OPERATOR = {"X-Manager": "1"}
 SLOT = 1_966_080
 
 
-def application(project=b"phosphor_phreak", chip=5, size=4096, recovery=True, usb4=False, recovery_version=4):
+def application(project=b"phosphor_phreak", chip=5, size=4096, recovery=True, usb4=False, recovery_version=4,
+                version=b"0.4.0"):
     # ESP-IDF image header, one mapped segment with esp_app_desc_t, checksum and digest.
-    descriptor = struct.pack("<I12x32s32s", 0xABCD5432, b"0.4.0", project).ljust(256, b"\0")
+    descriptor = struct.pack("<I12x32s32s", 0xABCD5432, version, project).ljust(256, b"\0")
     segment = (descriptor + (f"PP-RECOVERY-PROTOCOL-{recovery_version}".encode() if recovery else b"") +
                (b"PP-USB-RECOVERY-PROTOCOL-4" if usb4 else b"")).ljust(size - 80, b"\0")
     header = struct.pack("<BBBBIB3xH9xBII", 0xE9, 1, 2, 0x20, 0x40380000, 0xEE,

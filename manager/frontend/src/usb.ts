@@ -1,4 +1,4 @@
-import { get, post } from "./api";
+import { get, post } from "./api.ts";
 import type { Status } from "./firmwareApi";
 import type { Inventory } from "./model";
 import {
@@ -12,19 +12,16 @@ import {
   testNetwork,
   upgradeFiles,
   usbPlan,
-} from "./usb-stand";
+} from "./usb-stand.ts";
 
 import type { FlashFile } from "./usb-stand";
 import type { ESPLoader, Transport } from "esptool-js";
 type Bundle = {
   version: string;
   fileArray: FlashFile[];
-  ESPLoader: typeof ESPLoader;
-  Transport: typeof Transport;
 };
-type ImageChoice =
-  | { signed: false; usbRecovery: false; label: string }
-  | { signed: true; usbRecovery: boolean; label: string; sha256: string };
+type UsbLibrary = { ESPLoader: typeof ESPLoader; Transport: typeof Transport };
+type ImageChoice = { signed: true; usbRecovery: boolean; label: string; sha256: string };
 const directory = "/static/usb/";
 const library = "/api/firmware";
 
@@ -53,19 +50,27 @@ async function fetchBytes(url: string, sha256: string) {
   return data;
 }
 
-export async function loadBundle(): Promise<Bundle> {
+export async function loadBundle(sha: string): Promise<Bundle> {
+  const root = `${library}/${sha}/bundle/`;
   const { version, files } = await get<{
     version: string;
-    files: { name: string; address: number; sha256: string }[];
-  }>(`${directory}manifest.json`);
+    files: { name: string; address: number; size: number; sha256: string }[];
+  }>(`${root}manifest.json`);
+  if (files.find(({ address }) => address === APP)?.sha256 !== sha) {
+    throw new Error("Firmware bundle does not match the selected application.");
+  }
   const fileArray = await Promise.all(
-    files.map(async ({ address, name, sha256 }) => ({
-      address,
-      data: await fetchBytes(directory + name, sha256),
-    })),
+    files.map(async ({ address, name, size, sha256 }) => {
+      const data = await fetchBytes(root + encodeURIComponent(name), sha256);
+      if (data.length !== size) throw new Error("Firmware file size changed while loading.");
+      return { address, data };
+    }),
   );
-  const { ESPLoader, Transport } = await import(/* @vite-ignore */ `${directory}esptool.js`);
-  return { version, fileArray, ESPLoader, Transport };
+  return { version, fileArray };
+}
+
+export async function loadUsbLibrary(): Promise<UsbLibrary> {
+  return import(/* @vite-ignore */ `${directory}esptool.js`);
 }
 
 async function write(
@@ -92,7 +97,7 @@ async function write(
 }
 
 export async function install(
-  bundle: Bundle,
+  usb: UsbLibrary,
   image: ImageChoice,
   form: HTMLFormElement,
   status: (text: string) => void,
@@ -106,11 +111,11 @@ export async function install(
 
     // The chooser must be called while the submit still has user activation.
     const port = await navigator.serial.requestPort();
-    const app = image.signed
-      ? await fetchBytes(`${library}/${image.sha256}`, image.sha256)
-      : bundle.fileArray.find(({ address }) => address === APP)!.data;
-    transport = new bundle.Transport(port);
-    loader = new bundle.ESPLoader({ transport, baudrate: 460800 });
+    status("Loading the selected firmware bundle…");
+    const bundle = await loadBundle(image.sha256);
+    const app = bundle.fileArray.find(({ address }) => address === APP)!.data;
+    transport = new usb.Transport(port);
+    loader = new usb.ESPLoader({ transport, baudrate: 460800 });
     status("Connecting to the stand…");
     await loader.main();
     const table = bundle.fileArray.find(({ address }) => address === PARTITION_TABLE)!.data;

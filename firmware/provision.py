@@ -2,7 +2,7 @@
 """Provision a stand over USB: register it with the Manager, then flash it.
 
 Reads the stand's MAC, gets its stand number and key from the Manager, and
-writes the firmware build plus an identity record in one esptool run. NVS
+writes a verified signed bundle plus an identity record in one esptool run. NVS
 (the stored release, test network and brightness) is never flashed. With
 --wifi the stand imports a new test network on first boot.
 """
@@ -23,7 +23,6 @@ import zlib
 from pathlib import Path
 
 DEFAULT_MANAGER = "https://manager.phosphor-phreak.de"
-DEFAULT_BUILD = Path(__file__).resolve().parent / "build"
 # The basicauth user in front of the Manager; the password is the operator's.
 MANAGER_USER = "operator"
 # Plain HTTP only to a Manager on this computer, for testing.
@@ -120,6 +119,22 @@ class Build:
         )
 
 
+class BundleBuild(Build):
+    """A verified bundle's fixed write plan, without artifact-supplied options."""
+
+    def __init__(self, bundle, directory):
+        self.chip, self.before, self.after, self.stub = "esp32c3", "default-reset", "hard-reset", True
+        self.write_flash_args = ["--flash-mode", "keep", "--flash-size", "keep", "--flash-freq", "keep"]
+        self.files = {}
+        for entry in bundle["manifest"]["files"]:
+            path = Path(directory) / entry["name"]
+            path.write_bytes(bundle["files"][entry["name"]])
+            self.files[entry["address"]] = path
+        marker = Path(directory) / "recovery.bin"
+        marker.write_bytes(b"\xff" * 4096)
+        self.files[0x12000] = marker
+
+
 def read_mac(esptool, build, port):
     output = esptool(build.connection_args(port) + ["--after", "no-reset", "read-mac"])
     for label in ("BASE MAC:", "MAC:"):
@@ -193,11 +208,17 @@ def register(manager, password, mac, number, replace):
 
 
 def provision_one(args, password, esptool, wifi):
-    build = Build(args.build)
-    mac = read_mac(esptool, build, args.port)
-    print(f"Stand MAC {mac}: registering with the Manager...", flush=True)
-    number, key = register(args.manager, password, mac, args.number, args.replace)
+    from firmware.bundle import load
+
+    try:
+        bundle = load(args.bundle, args.public_key.read_bytes())
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from None
     with tempfile.TemporaryDirectory() as folder:
+        build = BundleBuild(bundle, folder)
+        mac = read_mac(esptool, build, args.port)
+        print(f"Stand MAC {mac}: registering with the Manager...", flush=True)
+        number, key = register(args.manager, password, mac, args.number, args.replace)
         identity = Path(folder) / "identity.bin"
         with os.fdopen(os.open(identity, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
             f.write(identity_record(number, key, wifi))
@@ -219,8 +240,8 @@ def main(argv=None, *, esptool=run_esptool, ask=getpass.getpass, wait=input, env
                         help="provision one stand after another")
     parser.add_argument("--wifi", action="store_true",
                         help="prompt once to replace the saved WPA2 test network")
-    parser.add_argument("--build", type=Path, default=DEFAULT_BUILD,
-                        help="ESP-IDF build directory")
+    parser.add_argument("--bundle", type=Path, required=True, help="complete signed firmware bundle ZIP")
+    parser.add_argument("--public-key", type=Path, required=True, help="trusted RSA-3072 public PEM")
     args = parser.parse_args(argv)
     if args.replace and args.number is None:
         parser.error("--replace needs --number.")

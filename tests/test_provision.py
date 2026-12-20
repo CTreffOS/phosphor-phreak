@@ -12,7 +12,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
 from firmware import provision
+from test_firmware_bundle import bundle_files, make_bundle
 
 KEY = bytes(range(100, 132))
 PASSWORD = "correct horse battery staple"
@@ -94,8 +98,13 @@ class FakeEsptool:
             return f"Chip type: ESP32-C3\nMAC:                {mac}\nHard resetting...\n"
         if "write-flash" in args:
             tail = args[args.index("write-flash") + 1 :]
-            pairs = [a for a in tail if not a.startswith("--")]
-            pairs = [a for a in pairs if a not in ("dio", "4MB", "80m")]
+            items = iter(tail)
+            pairs = []
+            for item in items:
+                if item in ("--flash-mode", "--flash-size", "--flash-freq"):
+                    next(items)
+                else:
+                    pairs.append(item)
             self.written.append(
                 {int(o, 16): Path(f).read_bytes() for o, f in zip(pairs[::2], pairs[1::2])}
             )
@@ -104,6 +113,11 @@ class FakeEsptool:
 
 
 class ProvisionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bundle_key = rsa.generate_private_key(65537, 3072)
+        cls.bundle_files = bundle_files(cls.bundle_key)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -113,6 +127,11 @@ class ProvisionTest(unittest.TestCase):
             (self.build / name).parent.mkdir(parents=True, exist_ok=True)
             (self.build / name).write_bytes(bytes([len(name)]) * size)
         (self.build / "flasher_args.json").write_text(json.dumps(FLASHER_ARGS))
+        self.bundle_path = self.folder / "setup.zip"
+        self.bundle_path.write_bytes(make_bundle(self.bundle_key, self.bundle_files))
+        self.bundle_public = self.folder / "setup-public.pem"
+        self.bundle_public.write_bytes(self.bundle_key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
         self.manager = FakeManager()
         threading.Thread(target=self.manager.serve_forever, daemon=True).start()
         self.addCleanup(self.manager.server_close)
@@ -133,7 +152,8 @@ class ProvisionTest(unittest.TestCase):
 
     def run_script(self, *args, environ=None, manager=None):
         out = io.StringIO()
-        argv = ["--manager", manager or self.manager.url, "--build", str(self.build), *args]
+        argv = ["--manager", manager or self.manager.url,
+                "--bundle", str(self.bundle_path), "--public-key", str(self.bundle_public), *args]
         environ = {"MANAGER_PASSWORD": PASSWORD} if environ is None else environ
         with redirect_stdout(out):
             try:
@@ -153,8 +173,8 @@ class ProvisionTest(unittest.TestCase):
 class Upgrade(ProvisionTest):
     @classmethod
     def setUpClass(cls):
-        from cryptography.hazmat.primitives.asymmetric import rsa
-        cls.key = rsa.generate_private_key(65537, 3072)
+        super().setUpClass()
+        cls.key = cls.bundle_key
 
     def setUp(self):
         super().setUp()
@@ -227,7 +247,7 @@ class Upgrade(ProvisionTest):
         self.assertEqual(self.esptool.runs, [])
 
     def test_provision_cannot_accidentally_flash_unsigned_intermediate(self):
-        code, _ = self.run_script()
+        code, _ = self.run_script("--build", str(self.build))
         self.assertNotEqual(code, 0)
         self.assertEqual(self.manager.requests, [])
         self.assertEqual(self.esptool.runs, [])
@@ -295,10 +315,11 @@ class Provisioning(ProvisionTest):
         flash = [run for run in self.esptool.runs if "write-flash" in run]
         self.assertEqual(len(flash), 1)
         written = self.flashed()
-        self.assertEqual(sorted(written), [0x0, 0x8000, 0xF000, 0x11000, 0x20000])
-        self.assertEqual(written[0x0], (self.build / "bootloader/bootloader.bin").read_bytes())
-        self.assertEqual(written[0x20000], (self.build / "phosphor_phreak.bin").read_bytes())
-        self.assertEqual(written[0xF000], (self.build / "ota_data_initial.bin").read_bytes())
+        self.assertEqual(sorted(written), [0x0, 0x8000, 0xF000, 0x11000, 0x12000, 0x20000])
+        self.assertEqual(written[0x0], self.bundle_files["bootloader.bin"])
+        self.assertEqual(written[0x20000], self.bundle_files["application.bin"])
+        self.assertEqual(written[0xF000], self.bundle_files["ota-data.bin"])
+        self.assertEqual(written[0x12000], b"\xff" * 4096)
         for offset, data in written.items():
             self.assertFalse(offset < 0xF000 and offset + len(data) > 0x9000, hex(offset))
         run = flash[0]

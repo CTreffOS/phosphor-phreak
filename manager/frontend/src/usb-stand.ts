@@ -206,7 +206,7 @@ export async function inspectStand(loader: ESPLoader, table: Uint8Array) {
   return stand;
 }
 
-// A USB setup's writes: the standard bundle (bootloader, partition table,
+// A USB setup's writes: the selected bundle (bootloader, partition table,
 // boot selector, app), the chosen app in its place, the identity record, and
 // a cleared recovery marker so a signed app never finds a stale one.
 export function setupFiles(bundleFiles: FlashFile[], app: Uint8Array, identity: Uint8Array) {

@@ -1,6 +1,9 @@
 import { get, post } from "./api";
 import type { Device } from "./model";
-export type Image = { version: string; sha256: string; size: number; usb_recovery: boolean };
+export type Image = {
+  version: string; sha256: string; size: number; usb_recovery: boolean;
+  bundle?: boolean; bundle_id?: string; source_commit?: string;
+};
 export type Target = Device & { reasons: string[]; trial_capable: boolean };
 type AttemptState =
   | "offered" | "downloading" | "verified" | "rebooting" | "confirming" | "unknown"
@@ -90,12 +93,12 @@ export const targetLabel = (target: QueueItem) =>
     : queueAttemptLabel(target.attempt_state || target.state);
 
 export async function uploadImage(file: File) {
-  if (file.size > 1966080) throw new Error("Signed image exceeds the 1,966,080-byte slot.");
-  const image = await new Promise<string>((resolve, reject) => {
+  if (file.size > 3 * 1024 * 1024) throw new Error("Signed firmware bundle exceeds 3 MiB.");
+  const bundle = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-  return post<Image>(path, { image });
+  return post<Image>(path, { bundle });
 }

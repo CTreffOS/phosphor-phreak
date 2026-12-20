@@ -46,7 +46,7 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
       }}
     >
       <summary>Firmware images</summary>
-      <p>Upload a signed ESP32-C3 application (up to 1,966,080 bytes). Uploading never starts an update.</p>
+      <p>Import a signed ESP32-C3 firmware bundle (.zip, up to 3 MiB). Importing never starts an update.</p>
       <form
         id="firmware-upload"
         onSubmit={async (e) => {
@@ -66,7 +66,7 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
           }
         }}
       >
-        <input aria-label="Signed firmware image" type="file" name="image" accept=".bin" required />
+        <input aria-label="Signed firmware bundle" type="file" name="image" accept=".zip" required />
         <Button type="submit" variant="default" disabled={busy}>
           Validate and upload
         </Button>
@@ -81,6 +81,7 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
           images.map((i) => (
             <li key={i.sha256}>
               Firmware {i.version} · {i.size.toLocaleString("en-US")} bytes · Signature verified on upload
+              {i.bundle ? ` · Complete USB bundle · Source ${i.source_commit}` : " · Legacy image · Network updates only"}
               <code>SHA-256: {i.sha256}</code>
               <Button disabled={busy} onClick={() => remove(i)}>
                 Delete image

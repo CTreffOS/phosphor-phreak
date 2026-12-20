@@ -120,8 +120,8 @@ def operator_change(handler, *, firmware_upload=False):
                 # Bound even chunked uploads before decoding JSON/base64.
                 raw = bytearray()
                 async for chunk in request.stream():
-                    if len(raw) + len(chunk) > firmware.SLOT * 4 // 3 + 1024:
-                        return JSONResponse({"error": firmware.SIZE_ERROR}, status_code=413)
+                    if len(raw) + len(chunk) > firmware.MAX_BUNDLE_SIZE * 4 // 3 + 1024:
+                        return JSONResponse({"error": "Firmware bundle exceeds the 3 MiB limit."}, status_code=413)
                     raw.extend(chunk)
             else:
                 raw = await request.body()
@@ -413,6 +413,14 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             return JSONResponse({"error": "No such image."}, status_code=404)
         return Response(data, media_type="application/octet-stream")
 
+    async def get_bundle_file(request):
+        data = firmware.bundle_file(db, request.path_params["sha256"], request.path_params["name"])
+        if data is None:
+            return JSONResponse({"error": "No such bundle file."}, status_code=404)
+        if isinstance(data, dict):
+            return JSONResponse(data)
+        return Response(data, media_type="application/octet-stream")
+
     async def get_download(request):
         include_history = request.query_params.get("history") != "0"
         with transaction(db):
@@ -564,6 +572,7 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             Route("/api/firmware/rollout/start", start_rollout, methods=["POST"]),
             Route("/api/firmware/rollout/control", control_rollout, methods=["POST"]),
             Route("/api/firmware", operator_change(post_firmware, firmware_upload=True), methods=["POST"]),
+            Route("/api/firmware/{sha256}/bundle/{name}", get_bundle_file, methods=["GET"]),
             Route("/api/firmware/{sha256}", get_firmware_image, methods=["GET"]),
             Route("/api/firmware/{sha256}/delete", delete_firmware, methods=["POST"]),
         ]

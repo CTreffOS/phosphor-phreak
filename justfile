@@ -36,21 +36,21 @@ firmware-signed:
     {{python}} -m espsecure verify-signature --version 2 --keyfile {{keys}}/firmware_public.pem {{signed_build}}/signed.bin
     sha256sum {{signed_build}}/signed.bin
 
-# Provision and flash one stand over USB (pass --port, --number, --replace, --manager, ...).
+# USB setup from --bundle and --public-key (also --port, --number, --replace, --manager, ...).
 flash *args:
-    {{python}} firmware/provision.py {{args}}
+    {{python}} -m firmware.provision {{args}}
 
 # Flash stands one after another keeping the saved test network (--loop).
 flash-loop *args:
-    {{python}} firmware/provision.py --loop {{args}}
+    {{python}} -m firmware.provision --loop {{args}}
 
 # Flash one stand and prompt once for a new test network (--wifi).
 flash-wifi *args:
-    {{python}} firmware/provision.py --wifi {{args}}
+    {{python}} -m firmware.provision --wifi {{args}}
 
 # Flash stands one after another and set the same new test network on each (--loop --wifi).
 flash-loop-wifi *args:
-    {{python}} firmware/provision.py --loop --wifi {{args}}
+    {{python}} -m firmware.provision --loop --wifi {{args}}
 
 # Install the signed build on an existing provisioned stand over USB (needs its port).
 upgrade port:

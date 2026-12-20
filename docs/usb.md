@@ -8,11 +8,13 @@ kannst du ein Testnetz mit WPA2-Personal speichern.
 ## Im Manager
 
 Öffne **Stands → USB setup** in Chrome oder Edge über HTTPS oder auf
-`localhost`. Nur der [Manager im Container](manager.md) enthält die USB-Dateien.
+`localhost`. [Importiere ein vollständiges signiertes Firmware-Bundle](firmware.md#firmware-bundle-importieren).
+Der Manager braucht den öffentlichen Prüfschlüssel; USB-Dateien stammen aus dem
+gewählten Bundle, nicht aus einer Standard-Firmware im Container.
 
-1. Wähle die unsignierte Standard-Firmware oder ein [signiertes Image](firmware.md)
-   mit USB-Wiederherstellung. Eine lokale `signed.bin` lädt der Browser
-   zuerst zur Prüfung in die Bibliothek des Managers.
+1. Wähle ein signiertes Bundle aus der Bibliothek. Ein lokales Bundle lädt der
+   Browser zuerst zur vollständigen Prüfung in den Manager. Ohne Bundle zeigt
+   die Auswahl einen Importhinweis; die übrigen Manager-Funktionen bleiben nutzbar.
 2. Lass die Standnummer leer, außer du willst eine Nummer vergeben oder
    übernehmen. Für ein neues Testnetz gib SSID und WPA2-Passwort an.
    Nur **USB setup** schreibt diese Daten. Leere Felder behalten das Testnetz bei.
@@ -29,7 +31,7 @@ kannst du ein Testnetz mit WPA2-Personal speichern.
   Nummer des defekten Stands eintragen und **Take this number from the stand
   that has it** ankreuzen (wie `--number` und `--replace`).
 
-Ein Stand mit signierter Firmware erhält nie die unsignierte Standard-Firmware.
+Es gibt keine unsignierte Standard-Firmware zur Auswahl.
 Hardwaregesicherte Stände und fremde Partitionslayouts werden abgelehnt.
 Gehört der Stand zu einem laufenden Firmware-Rollout, warnt der Browser.
 Danach den Streifen kontrollieren und nach einem USB setup den Aufkleber mit
@@ -56,23 +58,31 @@ der Weg für signierte Stände:
 - [ ] Ablehnungen: signiert → unsigniert, eine Standnummer, die der Manager
       anders führt, und ein fremdes Layout.
 
-## Standard-Firmware auf der Kommandozeile
+<a id="standard-firmware-auf-der-kommandozeile"></a>
 
-Richte die [Python-Umgebung](entwicklung.md) ein und aktiviere ESP-IDF für
-ESP32-C3. Prüfe die Version mit `idf.py --version`. Die CI nutzt ESP-IDF 5.5.6.
-Installiere das Rust-Ziel mit `rustup target add riscv32imc-unknown-none-elf`.
-Führe die Befehle im Projektverzeichnis aus. Für signierte Firmware verwende
-den [USB-Upgrader](rettung.md).
+## Signiertes Bundle auf der Kommandozeile
 
-1. `idf.py -C firmware set-target esp32c3`, dann
-   `idf.py -C firmware -DPROJECT_VER=0.4.0 build`. Ein Build passt für alle
-   Stände und enthält kein Geheimnis.
-2. Stand per USB anschließen und
-   `uv run --locked python firmware/provision.py` starten. Das Skript liest die MAC,
+Richte die [Python-Umgebung](entwicklung.md) ein. Für ein bereits vorliegendes
+Bundle sind weder ESP-IDF noch ein laufender Firmware-Download vom Manager nötig.
+Die Registrierung für USB setup benötigt weiterhin den Manager. Für die
+vollständig netzunabhängige Rettung eines eingerichteten Stands verwende den
+[USB-Upgrader](rettung.md).
+
+1. Ein geprüftes Bundle und den öffentlichen Schlüssel aus eigener Sicherung
+   bereitlegen. Ein Bundle lässt sich auch [lokal zusammenstellen](firmware-bundle.md).
+2. Stand per USB anschließen und im Projektverzeichnis starten:
+
+   ```sh
+   uv run --locked python -m firmware.provision --bundle firmware-0.4.0.zip \
+     --public-key "$HOME/.config/phosphor-phreak/firmware_public.pem"
+   ```
+
+   Das Skript prüft zuerst sämtliche Bundle-Dateien und liest dann die MAC,
    meldet den Stand beim **Manager** an (Basicauth-Benutzer `operator`,
    Passwort aus `MANAGER_PASSWORD` oder einmalig abgefragt und nie
    gespeichert), erhält **Standnummer** und Standschlüssel und schreibt
-   Firmware und Identitätsdatensatz (0x11000) in einem esptool-Lauf. NVS mit
+   die vier Bundle-Dateien und den Identitätsdatensatz (0x11000) in einem
+   esptool-Lauf; der Wiederherstellungssektor (0x12000) wird geleert. NVS mit
    Show, Testnetz und Helligkeit bleibt erhalten. Ist der Manager nicht
    erreichbar, wird nichts geflasht.
 3. Das Skript meldet „Stand N: check the strip, put the sticker on“. Den
@@ -85,14 +95,22 @@ Optionen: `--loop` für mehrere Stände nacheinander (Passwort nur einmal),
 Ohne `--number` behält ein bekannter Stand seine Nummer. `--number` lässt
 sich nicht mit `--loop` kombinieren.
 
+Für die Entwicklung bleiben ESP-IDF 5.5.6 und das Rust-Ziel
+`riscv32imc-unknown-none-elf` nötig (`rustup target add riscv32imc-unknown-none-elf`).
+Das Setup-Skript akzeptiert ausschließlich `--bundle` zusammen mit `--public-key`,
+keinen unsignierten Build und keinen stillschweigenden Standardpfad. Lokales
+Signieren bleibt über [Bundle-Zusammenstellung](firmware-bundle.md) und den
+[USB-Upgrader](rettung.md) möglich.
+
 ## Einen Stand ersetzen
 
 Schalte den defekten Stand aus. Für Stand 7 trägst du im Browser `7` ein
 und wählst **Take this number from the stand that has it**. Prüfe, dass
-**USB setup** angezeigt wird. Für die Standard-Firmware geht das auch so:
+**USB setup** angezeigt wird. Auf der Kommandozeile:
 
 ```sh
-uv run --locked python firmware/provision.py --number 7 --replace
+uv run --locked python -m firmware.provision --bundle firmware-0.4.0.zip \
+  --public-key "$HOME/.config/phosphor-phreak/firmware_public.pem" --number 7 --replace
 ```
 
 Die Zuordnung im Raumplan gilt für die Standnummer. Sobald der Ersatzstand
@@ -105,7 +123,7 @@ umnummerieren musst, beachte die [Abnahme für signierte Images](#abnahme-für-s
 
 ## Testnetz per USB einstellen
 
-Mit `uv run --locked python firmware/provision.py --wifi` fragt das Skript einmal
+Mit zusätzlichem `--wifi` am obigen Bundle-Befehl fragt das Skript einmal
 nach SSID (1–32 UTF-8-Bytes) und verdeckt nach dem WPA2-Passwort (8–63
 UTF-8-Bytes). Mit `--loop` gelten beide Angaben für alle Stände des Laufs.
 Die Zugangsdaten gehen nur per USB an den Stand. Beim ersten Start ersetzt

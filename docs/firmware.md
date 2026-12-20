@@ -42,7 +42,9 @@ In `.env` `COMPOSE_FILE=compose.yaml:compose.firmware.yaml` ergänzen und den
 [Manager neu bereitstellen](manager.md#image-beziehen-und-starten). Bei Wiederherstellung auch diesen
 öffentlichen Schlüssel erneut installieren. Ohne Docker den Dateipfad mit
 `MANAGER_FIRMWARE_PUBLIC_KEY` setzen. Fehlt der Schlüssel, bleiben Uploads
-gesperrt. Die Datenbank enthält die hochgeladenen Anwendungen.
+gesperrt. Die Datenbank enthält die hochgeladenen Anwendungen und vollständigen
+Firmware-Bundles; die vorhandene Manager-Sicherung sichert beides. Den öffentlichen
+Prüfschlüssel nach einer Wiederherstellung erneut installieren.
 
 ## GitHub für Firmware-Signaturen einrichten
 
@@ -132,10 +134,38 @@ uv run --locked python -m espsecure verify-signature --version 2 \
 sha256sum "$out/signed.bin"
 ```
 
-## Image hochladen
+## Firmware-Bundle importieren
 
-Nur nach erfolgreicher Prüfung **Stands → Firmware images** öffnen,
-`signed.bin` wählen und **Validate and upload** drücken. Version und volle
+Für **USB setup** und **USB upgrade** ein vollständiges signiertes Firmware-Bundle
+im Manager unter **Stands** importieren. Ein Bundle enthält die signierte Anwendung,
+den zugehörigen Bootloader, die Partitionstabelle und die anfänglichen OTA-Daten.
+Der Manager prüft die signierte Dateiliste und jede Datei mit dem eingerichteten
+öffentlichen Schlüssel, bevor etwas gespeichert wird. Die ZIP-Datei darf höchstens
+3 MiB groß sein; für die signierte Anwendung gilt weiterhin das kleinere Slot-Limit.
+
+Versionen bleiben dauerhaft reserviert: dasselbe Bundle erneut zu importieren ist
+sicher, andere Inhalte unter derselben Version werden auch nach **Delete image**
+abgelehnt. Geänderte Bootloader oder Metadaten benötigen ebenfalls eine neue Version.
+Bestehende Image-Einträge und deren Rollout-Historie bleiben erhalten; ein Image
+ohne vollständiges Bundle ist nur für Netzwerk-Updates verfügbar. Historische
+doppelte Versionsnummern werden nicht umbenannt oder entfernt und verhindern einen
+damit kollidierenden Bundle-Import.
+
+Die USB-Auswahl verwendet ausschließlich die zusammengehörigen Dateien des
+gewählten Bundles, niemals eine unsignierte Standard-Anwendung oder Dateien aus
+einem anderen Bundle. Ohne Bundle kann weiter an Show und Raumplan gearbeitet
+werden; lediglich die USB-Installation benötigt erst einen Import.
+
+Ein Import startet **keinen Firmware-Rollout**. Vor Einsatz auf mehreren Ständen
+zuerst USB setup, USB upgrade, Wiedergabe und ein Netzwerk-Update auf echter
+Hardware prüfen. Softwaretests ersetzen diese Prüfung nicht; die bisherigen
+Einschränkungen für unbekannte oder ältere Bootloader gelten unverändert.
+
+### Bestehende Image-Einträge
+
+Früher importierte `signed.bin`-Dateien bleiben für Netzwerk-Updates verfügbar.
+Die bestehende Image-API bleibt kompatibel; die Browser-Auswahl importiert
+stattdessen vollständige Bundles. Version und volle
 SHA-256 mit dem lokalen Ergebnis vergleichen. Die Grenze von 1.966.080 Bytes
 schließt den Signatursektor ein. Dieselbe Datei für alle Stände aufbewahren:
 erneutes Signieren ändert den Hash. Auch ein älteres signiertes Netzwerkziel
