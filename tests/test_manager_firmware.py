@@ -62,7 +62,7 @@ class Firmware(ManagerTest):
         self.assertEqual(response.json(), identity)
         self.client = self.start()
         self.assertEqual(self.upload(self.image).status_code, 200)
-        self.assertEqual(self.client.get(API).json(), [identity])
+        self.assertEqual(self.client.get(API).json(), [identity | {"usb": False}])
         reply = self.stand("a0b1c2d3e4f5").poll().json()
         self.assertNotIn("firmware", reply)
 
@@ -109,10 +109,23 @@ class Firmware(ManagerTest):
             self.assertEqual(self.client.post(path, headers=OPERATOR, content=b"{}").status_code, 415)
         self.assertEqual(self.client.post(delete, headers=OPERATOR, json={}).status_code, 200)
         self.client = self.start()
-        self.assertEqual(self.client.get(API).json(), [second])
+        self.assertEqual(self.client.get(API).json(), [second | {"usb": False}])
         self.assertEqual(self.client.post(delete, headers=OPERATOR, json={}).status_code, 404)
         self.assertEqual(self.upload(self.image).json(), first)
-        self.assertEqual(self.client.get(API).json(), [first, second])
+        self.assertEqual(self.client.get(API).json(), [first | {"usb": False}, second | {"usb": False}])
+
+    def test_the_library_says_which_images_a_usb_upgrade_can_install_and_serves_them(self):
+        usb = sign(application(usb4=True), self.key)
+        self.upload(self.image)
+        self.upload(usb)
+        listed = {i["sha256"]: i["usb"] for i in self.client.get(API).json()}
+        self.assertEqual(listed, {hashlib.sha256(self.image).hexdigest(): False,
+                                  hashlib.sha256(usb).hexdigest(): True})
+        response = self.client.get(f"{API}/{hashlib.sha256(usb).hexdigest()}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "application/octet-stream")
+        self.assertEqual(response.content, usb)
+        self.assertEqual(self.client.get(f"{API}/{'0' * 64}").status_code, 404)
 
     def test_upload_fails_closed_without_a_public_key(self):
         for path in (self.folder / "missing", self.key_file):

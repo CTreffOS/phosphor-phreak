@@ -18,4 +18,4 @@ An OTA target, including an older version, must be signed and declare `PP-RECOVE
 
 Power loss during an update can leave the affected stand unusable and require USB firmware recovery; neither automatic power-failure recovery nor preservation of identity, configuration or show data is guaranteed. Unaffected stands continue playback. Ordinary failures still use local rollback within 120 seconds where viable. USB preservation remains unproven until hardware checks.
 
-The browser USB setup in the Manager installs only the unsigned standard build and refuses stands that already run signed firmware; signed stands keep using the USB upgrader.
+USB writes through the Manager trust the Manager: a **USB setup** or **USB upgrade** in the browser writes whatever image the Manager supplies, signed or not, without checking it against a key of its own. This is accepted because it reaches only the stand plugged into the operator's computer, one at a time; network updates are still verified by each stand. For independent verification, use the USB upgrader on the command line (`python -m firmware.upgrade --public-key`).

@@ -110,7 +110,17 @@ def upload(db, body, pem):
 
 
 def listing(db):
-    return [dict(row) for row in db.execute(
-        "SELECT sha256, version, size FROM firmware_images JOIN firmware_files USING (sha256)"
-        " ORDER BY firmware_files.rowid DESC"
-    )]
+    # `usb`: a USB upgrade can install it (it consumes the USB recovery marker).
+    return [
+        {"sha256": row["sha256"], "version": row["version"], "size": row["size"],
+         "usb": image_has_marker(row["image"], USB_RECOVERY_MARKER)}
+        for row in db.execute(
+            "SELECT sha256, version, size, image FROM firmware_images JOIN firmware_files USING (sha256)"
+            " ORDER BY firmware_files.rowid DESC"
+        )
+    ]
+
+
+def image(db, digest):
+    row = db.execute("SELECT image FROM firmware_files WHERE sha256 = ?", (digest,)).fetchone()
+    return row["image"] if row else None

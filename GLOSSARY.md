@@ -36,6 +36,14 @@ _Avoid_: go-live, switch time
 **Firmware rollout**:
 An operator-controlled update of selected **stands** to one firmware image, starting with a visual check on the first updated **stand**. It is independent of show **releases**.
 
+**USB setup**:
+Installing firmware on a **stand** over USB and registering it with the **Manager**, which gives it a **stand number**. It is not a **firmware rollout**.
+_Avoid_: provisioning, flashing
+
+**USB upgrade**:
+Replacing the firmware of a set-up **stand** over USB with a signed image, keeping its **stand number**, **test network** and stored **release**. It is not a **firmware rollout**.
+_Avoid_: reflash, flashing
+
 **Device test**:
 Temporary playback on one **stand** of a single **place** from a snapshot of the **draft**. The chosen **stand** can be a spare.
 

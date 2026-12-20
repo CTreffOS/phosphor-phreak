@@ -368,21 +368,52 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
 ### Im Manager
 
 Im Manager aus dem Container-Image **Stands → USB setup** in Chrome oder Edge
-über HTTPS öffnen (lokal geht auch `localhost`). Einen ESP32-C3-Stand mit 4 MB
-Flash anschließen und **Choose USB port and flash** wählen. Ohne Nummer
-behält ein bekannter Stand seine Standnummer, ein neuer erhält die kleinste
-freie. Für einen Ersatzstand die Nummer des defekten Stands eintragen und
-**Take this number from the stand that has it** ankreuzen (wie `--number`
-und `--replace` auf der Kommandozeile). Nach der Prüfung den Streifen kontrollieren
-und den Aufkleber mit der angezeigten Standnummer anbringen. Falls der
-Browser beim Verbinden scheitert, BOOT halten, Reset kurz drücken und den
-Port erneut auswählen.
+über HTTPS öffnen (lokal geht auch `localhost`). Ein Image wählen: die
+Standard-Firmware des Images (unsigniert) oder ein signiertes Image aus der
+Bibliothek mit USB-Wiederherstellung. Eine lokale `signed.bin` lädt das Feld
+darunter zuerst in die Bibliothek, wo der Manager sie prüft. Einen
+ESP32-C3-Stand mit 4 MB Flash anschließen und **Choose USB port and write**
+wählen. Der Browser liest den Stand und zeigt vor dem Schreiben, was er tut:
 
-Optional SSID und WPA2-Passwort des Testnetzes angeben. Der Browser schreibt
-beide nur über USB; leer gelassen bleibt das gespeicherte Testnetz erhalten.
-Das Web-Setup ist für die Standard-Firmware gedacht. Für Stände mit
-signierter Firmware gilt der USB-Upgrader (`python -m firmware.upgrade`,
-Aufrüstungs- und Rettungsablauf oben).
+- **USB upgrade**: Ein eingerichteter Stand erhält ein signiertes Image und
+  behält Standnummer, Testnetz und gespeicherte Show (wie
+  `python -m firmware.upgrade`). Der Manager muss für diese MAC dieselbe
+  Standnummer führen.
+- **USB setup** in allen anderen Fällen, auch mit eingetragener Nummer: Der
+  Stand wird beim Manager registriert und erhält einen neuen
+  Identitätsdatensatz. Ohne Nummer behält ein bekannter Stand seine
+  Standnummer, ein neuer erhält die kleinste freie. Für einen Ersatzstand die
+  Nummer des defekten Stands eintragen und **Take this number from the stand
+  that has it** ankreuzen (wie `--number` und `--replace`).
+
+Ein Stand mit signierter Firmware erhält nie die unsignierte Standard-Firmware.
+Hardwaregesicherte Stände und fremde Partitionslayouts werden abgelehnt.
+Gehört der Stand zu einem laufenden Firmware-Rollout, warnt der Browser.
+Danach den Streifen kontrollieren und nach einem USB setup den Aufkleber mit
+der angezeigten Standnummer anbringen. Falls der Browser beim Verbinden
+scheitert, BOOT halten, Reset kurz drücken und den Port erneut auswählen.
+
+Optional SSID und WPA2-Passwort des Testnetzes angeben; nur ein USB setup
+schreibt sie. Leer gelassen bleibt das gespeicherte Testnetz erhalten.
+
+Der Browser schreibt, was der Manager liefert, und prüft Signaturen nicht
+selbst (ADR 0004). Wer ein Image unabhängig vom Manager gegen den eigenen
+öffentlichen Schlüssel prüfen will, nutzt den USB-Upgrader auf der
+Kommandozeile.
+
+Signierte Images über den Browser erst bei der Veranstaltung verwenden, wenn
+alle Punkte je an einem Stand geprüft sind. Bis dahin bleibt der USB-Upgrader
+der Weg für signierte Stände:
+
+- [ ] USB setup mit signiertem Image an einem leeren Stand: startet, meldet
+      sich beim Manager, zeigt seine Nummer; ein späteres Netzwerk-Update wird
+      geprüft.
+- [ ] USB upgrade unsigniert → signiert: Standnummer, Testnetz und
+      gespeicherte Show bleiben, die Wiederherstellungsmarke wird verbraucht.
+- [ ] USB upgrade signiert → signiert, auch auf ein älteres Image mit
+      USB-Wiederherstellung.
+- [ ] Ablehnungen: signiert → unsigniert, eine Standnummer, die der Manager
+      anders führt, und ein fremdes Layout.
 
 ### Auf der Kommandozeile
 

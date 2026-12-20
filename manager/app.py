@@ -408,6 +408,13 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
     async def get_firmware(request):
         return JSONResponse(firmware.listing(db))
 
+    async def get_firmware_image(request):
+        # For a USB setup or USB upgrade in the operator's browser (ADR 0004).
+        data = firmware.image(db, request.path_params["sha256"])
+        if data is None:
+            return JSONResponse({"error": "No such image."}, status_code=404)
+        return Response(data, media_type="application/octet-stream")
+
     async def get_download(request):
         include_history = request.query_params.get("history") != "0"
         with transaction(db):
@@ -556,6 +563,7 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             Route("/api/firmware/rollout/start", start_rollout, methods=["POST"]),
             Route("/api/firmware/rollout/control", control_rollout, methods=["POST"]),
             Route("/api/firmware", operator_change(post_firmware, firmware_upload=True), methods=["POST"]),
+            Route("/api/firmware/{sha256}", get_firmware_image, methods=["GET"]),
             Route("/api/firmware/{sha256}/delete", delete_firmware, methods=["POST"]),
         ]
     )

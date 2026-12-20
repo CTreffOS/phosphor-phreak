@@ -165,5 +165,143 @@ class StandChoice(unittest.TestCase):
                 self.assertIn("error", browser_stand_choice(text, replace))
 
 
+def as_json(value):
+    if isinstance(value, bytes):
+        return {"bytes": value.hex()}
+    if isinstance(value, list):
+        return [as_json(v) for v in value]
+    if isinstance(value, dict):
+        return {k: as_json(v) for k, v in value.items()}
+    return value
+
+
+def usb_stand(call, *args):
+    """Call an export of usb-stand.js under Node. Bytes travel as hex both ways."""
+    script = (
+        f"import * as usb from {json.dumps((ROOT / 'manager/static/usb-stand.js').as_uri())};"
+        "const hex = (b) => Buffer.from(b).toString('hex');"
+        "const bytes = (h) => new Uint8Array(Buffer.from(h, 'hex'));"
+        "const [call, raw] = JSON.parse(process.argv[1]);"
+        "const revive = (a) => Array.isArray(a) ? a.map(revive) : a && typeof a === 'object'"
+        " ? ('bytes' in a ? bytes(a.bytes) : Object.fromEntries(Object.entries(a).map(([k, v]) => [k, revive(v)]))) : a;"
+        "const args = raw.map(revive);"
+        "const reply = (value) => JSON.stringify(value, (k, v) => v instanceof Uint8Array ? hex(v) : v);"
+        "try { process.stdout.write(reply({ value: usb[call](...args) })); }"
+        "catch (error) { process.stdout.write(reply({ error: error.message })); }"
+    )
+    result = subprocess.run(
+        [NODE, "--input-type=module", "-e", script,
+         json.dumps([call, [as_json(a) for a in args]])],
+        capture_output=True, text=True, check=True,
+    )
+    return json.loads(result.stdout)
+
+
+@unittest.skipUnless(NODE, "needs Node.js")
+class ReadIdentity(unittest.TestCase):
+    """The browser reads the stand number from an identity record provision.py wrote."""
+
+    def test_the_stand_number_is_read_with_or_without_a_test_network(self):
+        for record in (provision.identity_record(7, KEY),
+                       provision.identity_record(63, KEY, (b"Phosphor", b"password123"))):
+            with self.subTest(number=record[5]):
+                self.assertEqual(usb_stand("readIdentity", record), {"value": record[5]})
+
+    def test_a_blank_or_damaged_record_has_no_stand_number(self):
+        record = bytearray(provision.identity_record(7, KEY))
+        record[10] ^= 1
+        for name, data in [("blank", b"\xff" * 4096), ("damaged", bytes(record))]:
+            with self.subTest(name):
+                self.assertEqual(usb_stand("readIdentity", data), {"value": None})
+
+
+@unittest.skipUnless(NODE, "needs Node.js")
+class UpgradeFiles(unittest.TestCase):
+    """A USB upgrade writes what python -m firmware.upgrade writes, in the same two steps."""
+
+    def test_the_recovery_marker_goes_first_then_a_blank_selector_and_the_app(self):
+        image = bytes(range(256)) * 32
+        digest = hashlib.sha256(image).hexdigest()
+        nonce = bytes(range(16))
+        steps = usb_stand("upgradeFiles", image, digest, nonce)["value"]
+        # firmware/upgrade.py: b"PPR4" + the image's SHA-256 in hex + 16 random bytes.
+        marker = b"PPR4" + digest.encode("ascii") + nonce
+        self.assertEqual(steps, [
+            [{"address": 0x12000, "data": marker.hex()}],
+            [{"address": 0xF000, "data": (b"\xff" * 8192).hex()},
+             {"address": 0x20000, "data": image.hex()}],
+        ])
+
+
+@unittest.skipUnless(NODE, "needs Node.js")
+class SetupFiles(unittest.TestCase):
+    """A USB setup writes the bundle with the chosen app, the identity record and no stale marker."""
+
+    def test_the_chosen_app_replaces_the_bundled_one_and_identity_and_marker_are_added(self):
+        bundle = [{"address": a, "data": bytes([n]) * 16}
+                  for n, a in enumerate((0x0, 0x8000, 0xF000, 0x20000))]
+        identity = provision.identity_record(7, KEY)
+        signed = b"\xe9signed" * 100
+        self.assertEqual(usb_stand("setupFiles", bundle, signed, identity)["value"], [
+            {"address": 0x0, "data": (bytes([0]) * 16).hex()},
+            {"address": 0x8000, "data": (bytes([1]) * 16).hex()},
+            {"address": 0xF000, "data": (bytes([2]) * 16).hex()},
+            {"address": 0x11000, "data": identity.hex()},
+            {"address": 0x12000, "data": (b"\xff" * 4096).hex()},
+            {"address": 0x20000, "data": signed.hex()},
+        ])
+
+
+STANDARD = {"signed": False, "usb": False}
+SIGNED = {"signed": True, "usb": True}
+BLANK = {"secured": False, "layout": "blank", "signed": False, "number": None}
+UNSIGNED_7 = {"secured": False, "layout": "ours", "signed": False, "number": 7}
+SIGNED_7 = {"secured": False, "layout": "ours", "signed": True, "number": 7}
+
+
+def plan(stand, image, choice=None, manager_number=None):
+    return usb_stand("usbPlan", stand, image, choice or {}, manager_number)["value"]
+
+
+@unittest.skipUnless(NODE, "needs Node.js")
+class UsbPlan(unittest.TestCase):
+    """Which writes a stand gets: USB upgrade, USB setup, or a refusal (GLOSSARY.md)."""
+
+    def test_a_set_up_stand_choosing_a_signed_image_gets_a_usb_upgrade(self):
+        for stand in (UNSIGNED_7, SIGNED_7):
+            with self.subTest(signed=stand["signed"]):
+                self.assertEqual(plan(stand, SIGNED, manager_number=7), {"mode": "upgrade", "number": 7})
+
+    def test_a_usb_upgrade_needs_the_manager_to_hold_the_same_number(self):
+        for manager_number in (None, 8):
+            with self.subTest(manager_number=manager_number):
+                self.assertEqual(plan(SIGNED_7, SIGNED, manager_number=manager_number),
+                                 {"refused": "number"})
+
+    def test_an_entered_number_a_blank_stand_or_the_standard_firmware_means_a_usb_setup(self):
+        for name, stand, image, choice, expected in [
+            ("blank, standard", BLANK, STANDARD, {}, {"mode": "setup"}),
+            ("blank, signed", BLANK, SIGNED, {}, {"mode": "setup"}),
+            ("set up, standard", UNSIGNED_7, STANDARD, {}, {"mode": "setup"}),
+            ("number entered", SIGNED_7, SIGNED, {"number": 12},
+             {"mode": "setup", "number": 12}),
+            ("number taken over", UNSIGNED_7, STANDARD, {"number": 3, "replace": True},
+             {"mode": "setup", "number": 3, "replace": True}),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(plan(stand, image, choice, manager_number=7), expected)
+
+    def test_a_stand_that_cannot_be_written_safely_is_refused(self):
+        for name, stand, image, choice, reason in [
+            ("hardware-secured", BLANK | {"secured": True}, SIGNED, {}, "secured"),
+            ("foreign layout", BLANK | {"layout": "foreign"}, STANDARD, {}, "layout"),
+            ("signed to unsigned", SIGNED_7, STANDARD, {}, "unsigned"),
+            ("signed to unsigned with a number", SIGNED_7, STANDARD, {"number": 7}, "unsigned"),
+            ("no USB marker", BLANK, {"signed": True, "usb": False}, {}, "usb"),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(plan(stand, image, choice, manager_number=7), {"refused": reason})
+
+
 if __name__ == "__main__":
     unittest.main()

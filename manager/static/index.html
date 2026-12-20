@@ -155,22 +155,29 @@
       <div>
     <details id="usb-setup">
       <summary>USB setup</summary>
-      <p>Install standard firmware on one ESP32-C3 stand over USB. Stands with signed firmware need the USB upgrader (<code>python -m firmware.upgrade</code>).</p>
+      <p>Install firmware on one ESP32-C3 stand over USB. A set-up stand that gets a signed image keeps its stand number, test network and stored show (USB upgrade); otherwise the stand is set up and registered (USB setup). The mode is shown before anything is written.</p>
+      <p>The browser writes the image the Manager supplies. To check a signed image against your own public key instead, use the USB upgrader (<code>python -m firmware.upgrade</code>).</p>
       <form id="usb-setup-form" autocomplete="off">
         <fieldset id="usb-setup-fields" disabled>
+          <fieldset>
+            <legend>Firmware</legend>
+            <label>Image <select id="usb-image"></select></label>
+            <label>Or add a signed image to the library <input id="usb-upload" type="file" accept=".bin"></label>
+            <p>Only signed images with USB recovery can be installed. A stand with signed firmware never gets the unsigned standard firmware.</p>
+          </fieldset>
           <fieldset>
             <legend>Stand number</legend>
             <label>Number <input id="usb-number" type="text" inputmode="numeric" maxlength="2" size="3"></label>
             <label><input id="usb-replace" type="checkbox"> Take this number from the stand that has it</label>
-            <p>Leave the number blank: a known stand keeps its number, a new one gets the lowest free number. To replace a broken stand, enter its number and tick the box.</p>
+            <p>Leave the number blank: a set-up stand keeps its number, a new one gets the lowest free number. Entering a number always means a USB setup. To replace a broken stand, enter its number and tick the box.</p>
           </fieldset>
           <fieldset>
-            <legend>Optional WPA2 test network</legend>
+            <legend>Optional WPA2 test network (USB setup only)</legend>
             <label>SSID <input id="usb-ssid" type="text"></label>
             <label>Password <input id="usb-password" type="password" autocomplete="new-password"></label>
-            <p>Leave both fields blank to keep the saved test network.</p>
+            <p>Leave both fields blank to keep the saved test network. A USB upgrade always keeps it; change it with a USB setup or the stand's setup hotspot.</p>
           </fieldset>
-          <button type="submit" class="primary">Choose USB port and flash</button>
+          <button type="submit" class="primary">Choose USB port and write</button>
         </fieldset>
       </form>
       <p id="usb-setup-status" role="status"></p>
