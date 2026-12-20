@@ -37,11 +37,13 @@ voraus). `just --list` zeigt alle Rezepte:
    Der Standardpfad `~/code/esp/scripts/v5.5.7/idf.sh` ist ein lokaler Wrapper.
    Bei einem anderen Setup `just idf=idf.py firmware` im aktivierten
    ESP-IDF-Environment verwenden oder `IDF` auf den eigenen Wrapper setzen.
-- `just flash` richtet einen Stand per USB ein und flasht ihn. `just flash-loop`
+- `just flash --bundle firmware-0.4.0.zip --public-key /pfad/firmware_public.pem`
+  richtet einen Stand mit einem geprüften Bundle per USB ein. `just flash-loop`
   macht dasselbe nacheinander für mehrere Stände; `just flash-wifi` bzw.
   `just flash-loop-wifi` ersetzen zusätzlich einmalig das gespeicherte
   Testnetz. Zusätzliche Optionen wie `--port`, `--number` oder `--replace`
-  werden durchgereicht, z. B. `just flash-loop --port /dev/ttyACM0`.
+  werden durchgereicht. Alle `flash`-Rezepte benötigen `--bundle` und `--public-key`,
+  z. B. `just flash-loop --bundle firmware-0.4.0.zip --public-key /pfad/firmware_public.pem --port /dev/ttyACM0`.
 - `just upgrade /dev/ttyACM0` spielt den signierten Build per USB auf einen
   bereits eingerichteten Stand.
 

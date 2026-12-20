@@ -88,7 +88,7 @@ browser USB selection and offline tools. The format and assembly contract are in
 - `sh firmware/build-engine.sh`: pass.
 - `sh manager/build-wasm.sh`: pass.
 - `uv run --locked ruff check`: pass.
-- `uv run --locked python -m unittest discover -s tests`: **499 tests pass**.
+- `uv run --locked python -m unittest discover -s tests`: **500 tests pass**.
 - Frontend oxlint, TypeScript, six Node tests and Vite production build: pass.
 - Playwright `tests/browser_usb_bundles.py`: pass, including import, two-bundle
   switching, matching-file requests, setup/upgrade confirmation, partition refusal,
@@ -106,6 +106,12 @@ and `/tmp/opencode/firmware-bundles-test-tools/bin/uv`. Frontend commands used
 `corepack pnpm exec` because nested `pnpm run build` cannot find `pnpm` on PATH.
 Python tests emit existing connection ResourceWarnings; Vite emits dependency
 directive/runtime-font warnings, but all gates succeed.
+
+Independent review found no blocking defects. Its malformed-ZIP64-offset edge
+case was reproduced red (`OverflowError`), then fixed to reject as `ValueError`
+so operator import returns a validation error rather than HTTP 500. The focused
+regression is green. Stale development/agent USB guidance was updated, and bundle
+deletion now explains that the version remains reserved.
 
 **Hardware NOT tested:** USB transport in browser tests and esptool calls in
 offline tests are simulated. Real-device USB setup, USB upgrade, playback,

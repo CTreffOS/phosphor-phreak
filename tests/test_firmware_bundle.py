@@ -194,6 +194,22 @@ class BundleTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(bytes(data), self.pem)
 
+    def test_out_of_range_zip64_offsets_are_validation_errors(self):
+        from firmware.bundle import verify
+
+        data = bytearray(make_bundle(self.key, self.files))
+        central = data.index(b"PK\x01\x02")
+        name_size = struct.unpack_from("<H", data, central + 28)[0]
+        extra_at = central + 46 + name_size
+        struct.pack_into("<H", data, central + 30, 12)
+        struct.pack_into("<I", data, central + 42, 0xffffffff)
+        data[extra_at:extra_at] = struct.pack("<HHQ", 1, 8, 1 << 63)
+        end = data.rindex(b"PK\x05\x06")
+        directory_size = struct.unpack_from("<I", data, end + 12)[0]
+        struct.pack_into("<I", data, end + 12, directory_size + 12)
+        with self.assertRaises(ValueError):
+            verify(bytes(data), self.pem)
+
     def test_only_canonical_unambiguous_json_and_the_trusted_key_are_accepted(self):
         from firmware.bundle import verify
         valid = make_bundle(self.key, self.files)

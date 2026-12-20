@@ -91,7 +91,7 @@ def verify(data: bytes, pem: bytes) -> dict:
                         or not 0 < entry.file_size <= limits[entry.filename]):
                     raise ValueError("Invalid or oversized firmware bundle entry.")
             files = {entry.filename: archive.read(entry) for entry in entries}
-    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, zlib.error):
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, OverflowError, zlib.error):
         raise ValueError("Invalid firmware bundle archive.") from None
     encoded = files.pop("manifest.json")
     signature = files.pop("manifest.sig")

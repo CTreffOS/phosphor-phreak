@@ -26,7 +26,7 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
   const [busy, setBusy] = useState(false);
   const [status, report] = useState("");
   async function remove(i: Image) {
-    if (!confirm(`Delete firmware ${i.version} from the library?\nSHA-256: ${i.sha256}`)) return;
+    if (!confirm(`Delete firmware ${i.version} from the library?\nSHA-256: ${i.sha256}${i.bundle ? "\nThis version stays permanently reserved; only the identical bundle can be restored." : ""}`)) return;
     setBusy(true);
     try {
       await post(`${path}/${i.sha256}/delete`);
