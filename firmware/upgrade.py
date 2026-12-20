@@ -3,11 +3,12 @@
 import argparse
 import hashlib
 import json
+import secrets
 import tempfile
 from pathlib import Path
 
 from firmware.provision import run_esptool
-from manager.firmware import public_key, validate
+from manager.firmware import USB_RECOVERY_MARKER, image_has_marker, public_key, validate
 
 
 def main(argv=None, *, esptool=run_esptool):
@@ -28,14 +29,21 @@ def main(argv=None, *, esptool=run_esptool):
             parser.error("Build with sdkconfig.defaults and sdkconfig.signed.")
         image = (args.build / "signed.bin").read_bytes()
         version = validate(image, pem)
+        if not image_has_marker(image, USB_RECOVERY_MARKER):
+            parser.error("The signed image cannot consume the PPR4 USB recovery marker.")
         if image[:-4096] != (args.build / "phosphor_phreak.bin").read_bytes():
             parser.error("signed.bin does not match this build.")
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(f"Installing {version} SHA-256 {hashlib.sha256(image).hexdigest()}", flush=True)
-    # Keep Stage 1's rollback bootloader, partition table, identity and NVS.
+    # Keep the bootloader, partition table and identity. The verified image
+    # consumes this marker and clears only its trial-related NVS keys.
     # Clear both boot selectors so even a stand using ota_1 starts ota_0.
     with tempfile.TemporaryDirectory() as folder:
+        marker = Path(folder) / "recovery.bin"
+        marker.write_bytes(b"PPR4" + hashlib.sha256(image).hexdigest().encode("ascii") + secrets.token_bytes(16))
+        esptool(["--chip", "esp32c3", "--port", args.port, "--after", "no-reset",
+                 "write-flash", "0x12000", str(marker)])
         selector = Path(folder) / "otadata.bin"
         selector.write_bytes(b"\xff" * 8192)
         app = Path(folder) / "signed.bin"

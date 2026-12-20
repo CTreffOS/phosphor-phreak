@@ -33,7 +33,23 @@ bool stand_verify_download(const uint8_t *image, size_t size, const char *expect
   static const char hex[] = "0123456789abcdef";
   uint8_t digest[32];
   if (!expected || strlen(expected) != 64 || !sha256 ||
-      !stand_verify_firmware(image, size, verify) || !sha256(image, size, digest)) return false;
+      !stand_verify_firmware(image, size, verify)) return false;
+  static const char recovery[] = "PP-RECOVERY-PROTOCOL-4";
+  bool capable = false;
+  size_t end = size - 4096, offset = 24;
+  if (!image[1] || image[1] > 16) return false;
+  for (unsigned segment = 0; segment < image[1]; segment++) {
+    if (offset > end || end - offset < 8) return false;
+    const uint8_t *header = image + offset;
+    uint32_t length = (uint32_t)header[4] | (uint32_t)header[5] << 8 |
+                      (uint32_t)header[6] << 16 | (uint32_t)header[7] << 24;
+    offset += 8;
+    if (length > end - offset || length % 4 || (!segment && length < 256)) return false;
+    for (size_t i = 0; i + sizeof(recovery) - 1 <= length; i++)
+      if (!memcmp(image + offset + i, recovery, sizeof(recovery) - 1)) capable = true;
+    offset += length;
+  }
+  if (!capable || !sha256(image, size, digest)) return false;
   for (size_t i = 0; i < sizeof(digest); i++)
     if (expected[2 * i] != hex[digest[i] >> 4] || expected[2 * i + 1] != hex[digest[i] & 15])
       return false;
@@ -88,6 +104,193 @@ enum { HOTSPOT_HOLD_US = 4000000 };
 
 size_t stand_size(void) { return sizeof(Stand); }
 
+uint32_t stand_trial_recover(uint32_t phase, bool verified, bool previous, bool target,
+                            bool pending, bool valid, bool rollback_possible, bool new_boot) {
+  if ((phase == TRIAL_PREPARED || phase == TRIAL_PROOF || phase == TRIAL_CONFIRMING || phase == TRIAL_MARKING) &&
+      verified && previous && !pending && valid && new_boot)
+    return TRIAL_ROLLBACK;
+  if (phase == TRIAL_PREPARED && verified && target && pending && rollback_possible && new_boot)
+    return TRIAL_PROOF;
+  if (phase == TRIAL_CONFIRMING && verified && target && !pending && valid)
+    return TRIAL_CONFIRMED;
+  return phase;
+}
+
+bool stand_trial_reconcile(StandTrialRecord *record, bool verified, const char *running_hash,
+                           bool pending, bool valid, bool rollback_possible, const char *boot,
+                           bool (*save)(void *, const StandTrialRecord *), void *context) {
+  if (!record || !running_hash || !boot || !*boot || strlen(boot) > 16 || !save) return false;
+  uint32_t phase = stand_trial_recover(record->phase, verified,
+      !strcmp(running_hash, record->previous_hash), !strcmp(running_hash, record->trial.sha256),
+      pending, valid, rollback_possible, strcmp(boot, record->trial.previous_boot) != 0);
+  if (record->phase == TRIAL_MARKING && verified && !strcmp(running_hash, record->trial.sha256) &&
+      !pending && valid)
+    phase = strcmp(boot, record->trial.boot) ? TRIAL_ROLLBACK : TRIAL_CONFIRMED;
+  if (phase == record->phase) return true;
+  StandTrialRecord candidate = *record;
+  candidate.phase = phase;
+  if (phase == TRIAL_PROOF) strcpy(candidate.trial.boot, boot);
+  if (!save(context, &candidate)) return false;
+  *record = candidate;
+  return true;
+}
+
+bool stand_trial_rollback_needed(const StandTrialRecord *record, bool verified,
+                                 const char *running_hash, bool rollback_possible, bool fallback_verified) {
+  return record && record->phase == TRIAL_ROLLBACK && verified && running_hash &&
+         !strcmp(running_hash, record->trial.sha256) && rollback_possible && fallback_verified;
+}
+
+bool stand_trial_rollback_reportable(const StandTrialRecord *record, bool verified,
+                                     const char *running_hash, bool pending, bool valid, const char *boot) {
+  return record && record->phase == TRIAL_ROLLBACK && verified && running_hash &&
+         !strcmp(running_hash, record->previous_hash) && !pending && valid && boot && *boot &&
+         strcmp(boot, record->trial.previous_boot);
+}
+
+bool stand_trial_timeout(StandTrialRecord *record, bool pending, int64_t local,
+                         bool (*save)(void *, const StandTrialRecord *), void *context) {
+  if (!pending || !stand_trial_expired(local)) return false;
+  if (record && save && (record->phase == TRIAL_PROOF || record->phase == TRIAL_CONFIRMING ||
+                         record->phase == TRIAL_MARKING)) {
+    StandTrialRecord candidate = *record;
+    candidate.phase = TRIAL_ROLLBACK;
+    if (save(context, &candidate)) *record = candidate;
+  }
+  return true;
+}
+
+bool stand_usb_erased(const uint8_t *bytes, size_t size) {
+  if (!bytes || !size) return false;
+  for (size_t i = 0; i < size; i++) if (bytes[i] != 0xff) return false;
+  return true;
+}
+
+bool stand_usb_initial_selector(const uint8_t *bytes, size_t size) {
+  if (!bytes || size < 32) return false;
+  if (stand_usb_erased(bytes, size)) return true;
+  /* IDF 5.5 bootloader's first ota_0 entry after two erased sectors. */
+  static const uint8_t entry[32] = {
+    1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    2, 0, 0, 0, 0x9a, 0x98, 0x43, 0x47
+  };
+  return !memcmp(bytes, entry, sizeof(entry)) &&
+         (size == sizeof(entry) || stand_usb_erased(bytes + sizeof(entry), size - sizeof(entry)));
+}
+
+bool stand_usb_receipt_matches(const uint8_t *marker, size_t marker_size,
+                               const uint8_t *receipt, size_t receipt_size) {
+  return marker && receipt && marker_size == USB_TRIAL_MARKER_SIZE && receipt_size == USB_TRIAL_RECEIPT_SIZE &&
+         !memcmp(marker + 4, receipt, USB_TRIAL_RECEIPT_SIZE);
+}
+
+int stand_usb_trial_bootstrap_v4(const uint8_t *marker, size_t size, bool verified, const char *running_hash,
+                                 bool selectors_initial, bool running_ota0, bool receipt_match, bool trial_state_clean,
+                                 bool (*erase)(void *, const char *), bool (*save_receipt)(void *, const uint8_t *, size_t),
+                                 bool (*commit)(void *), bool (*consume)(void *), void *context) {
+  if (!marker || size != USB_TRIAL_MARKER_SIZE) return USB_TRIAL_BLOCKED;
+  if (marker[0] == 0) return USB_TRIAL_NONE;
+  if (marker[0] == 0xff) return stand_usb_erased(marker, size) ? USB_TRIAL_NONE : USB_TRIAL_BLOCKED;
+  bool legacy = !memcmp(marker + 1, "PR3", 3) && stand_usb_erased(marker + 68, 16);
+  if ((marker[0] != 'P' && marker[0] != 0x40 && marker[0] != 0x10) ||
+      (!legacy && memcmp(marker + 1, "PR4", 3)) ||
+      !verified || !running_hash || strlen(running_hash) != 64 || memcmp(marker + 4, running_hash, 64) ||
+      !selectors_initial || !running_ota0 || !erase || !save_receipt || !commit || !consume)
+    return USB_TRIAL_BLOCKED;
+  /* The legacy installer consumed the marker only after committing both erases. */
+  if (legacy && marker[0] != 'P') return consume(context) ? USB_TRIAL_DONE : USB_TRIAL_BLOCKED;
+  if (receipt_match) {
+    if (!trial_state_clean) return USB_TRIAL_BLOCKED;
+  } else {
+    if (marker[0] != 'P' || !erase(context, "fw_trial") || !erase(context, "ota_seed") ||
+        !save_receipt(context, marker + 4, USB_TRIAL_RECEIPT_SIZE) || !commit(context))
+      return USB_TRIAL_BLOCKED;
+  }
+  if (!consume(context))
+    return USB_TRIAL_BLOCKED;
+  return USB_TRIAL_DONE;
+}
+
+bool stand_trial_begin_confirmation(StandTrialRecord *record, const Stand *stand,
+                                    const StandTrial *ack, bool pending, bool rollback_possible,
+                                    int64_t local, bool (*save)(void *, const StandTrialRecord *), void *context) {
+  if (!record || !pending || !rollback_possible || !save ||
+      (record->phase != TRIAL_PROOF && record->phase != TRIAL_CONFIRMING && record->phase != TRIAL_MARKING) ||
+      !stand_trial_confirmable(stand, &record->trial, ack, local)) return false;
+  if (record->phase == TRIAL_MARKING) return true;
+  StandTrialRecord candidate = *record;
+  candidate.phase = TRIAL_MARKING;
+  if (!save(context, &candidate)) return false;
+  *record = candidate;
+  return true;
+}
+
+int stand_trial_finish_confirmation(StandTrialRecord *record, bool marked, int64_t local,
+                                    bool (*save)(void *, const StandTrialRecord *), void *context) {
+  if (!record || record->phase != TRIAL_MARKING || !marked || !save) return TRIAL_MARK_FAILED;
+  bool expired = stand_trial_expired(local);
+  StandTrialRecord candidate = *record;
+  candidate.phase = expired ? TRIAL_ROLLBACK : TRIAL_CONFIRMED;
+  if (save(context, &candidate)) *record = candidate;
+  return expired ? TRIAL_MARK_ROLLBACK : TRIAL_MARK_CONFIRMED;
+}
+
+int stand_trial_prepare(StandTrialRecord *record, const StandTrial *offer, const char *previous_hash,
+                        bool eligible, bool (*save)(void *, const StandTrialRecord *), void *context) {
+  if (!record || record->phase || !offer || !previous_hash || strlen(previous_hash) != 64 ||
+      !eligible || !save) return TRIAL_NOT_PREPARED;
+  record->version = 1;
+  record->phase = TRIAL_PREPARED;
+  record->trial = *offer;
+  memcpy(record->previous_hash, previous_hash, 65);
+  return save(context, record) ? TRIAL_PREPARE_SAVED : TRIAL_PREPARE_UNSAVED;
+}
+
+bool stand_trial_authorization_valid(int64_t ttl, int64_t request_start, int64_t local) {
+  return ttl > 0 && ttl <= 5000000 && request_start >= 0 && local >= request_start &&
+         local - request_start < ttl;
+}
+
+bool stand_trial_restart_authorized(bool switched, bool target_selected, int64_t ttl,
+                                    int64_t request_start, int64_t local) {
+  return switched && target_selected && stand_trial_authorization_valid(ttl, request_start, local);
+}
+
+int stand_trial_restore_step(StandTrialRecord *record, const char *boot, bool running_previous_verified,
+                             bool running_target_verified, bool previous_slot_verified,
+                             bool selected_running, bool marked_this_boot,
+                             bool (*save)(void *, const StandTrialRecord *), void *context, bool selected_valid) {
+  if (!record || !boot || !*boot || !save) return TRIAL_RESTORE_WAIT;
+  if (record->phase == TRIAL_RESTORING && running_target_verified && previous_slot_verified)
+    return TRIAL_RESTORE_RESCUE_PREVIOUS;
+  if (!running_previous_verified) return TRIAL_RESTORE_WAIT;
+  if (record->phase == TRIAL_PREPARED) {
+    StandTrialRecord candidate = *record;
+    candidate.phase = TRIAL_RESTORING;
+    if (!save(context, &candidate)) return TRIAL_RESTORE_WAIT;
+    *record = candidate;
+  }
+  if (record->phase != TRIAL_RESTORING) return TRIAL_RESTORE_WAIT;
+  if (!selected_running) return TRIAL_RESTORE_SELECT;
+  if (!marked_this_boot || !selected_valid) return TRIAL_RESTORE_MARK;
+  if (!strcmp(boot, record->trial.previous_boot)) return TRIAL_RESTORE_CLEAR;
+  StandTrialRecord candidate = *record;
+  candidate.phase = TRIAL_ROLLBACK;
+  if (save(context, &candidate)) *record = candidate;
+  return TRIAL_RESTORE_WAIT;
+}
+
+bool stand_trial_outcome_matches(const StandTrial *trial, const StandTrial *ack,
+                                 uint32_t phase, bool confirmed, const char *boot) {
+  return trial && ack && boot && *boot &&
+         phase == (confirmed ? TRIAL_CONFIRMED : TRIAL_ROLLBACK) &&
+         ack->id == trial->id && ack->revision == trial->revision &&
+         !memcmp(ack->mac, trial->mac, sizeof(trial->mac)) &&
+         !strcmp(ack->sha256, trial->sha256) &&
+         !strcmp(ack->previous_boot, trial->previous_boot) && !strcmp(ack->boot, boot);
+}
+
 bool stand_download_offer(Stand *s, const char *boot, const char *offered_boot,
                           uint32_t id, uint32_t size, int64_t local) {
   if (!boot || !offered_boot || strcmp(boot, offered_boot) || !id ||
@@ -101,13 +304,17 @@ bool stand_download_offer(Stand *s, const char *boot, const char *offered_boot,
   return true;
 }
 
+bool stand_download_expire(Stand *s, int64_t local) {
+  if (!s->downloading || local < s->download_progress_at ||
+      local - s->download_progress_at < 300000000) return false;
+  s->downloading = false;
+  return true;
+}
+
 bool stand_download_chunk(Stand *s, uint32_t id, uint32_t offset, uint32_t size,
                           int64_t local) {
-  if (!s->downloading || id != s->download_seen || local < s->download_progress_at ||
-      local - s->download_progress_at >= 300000000) {
-    if (s->downloading && local >= s->download_progress_at &&
-        local - s->download_progress_at >= 300000000)
-      s->downloading = false;
+  if (stand_download_expire(s, local) || !s->downloading || id != s->download_seen ||
+      local < s->download_progress_at) {
     return false;
   }
   if (!size || offset != s->download_offset || size > s->download_size - offset)

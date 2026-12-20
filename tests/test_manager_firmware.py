@@ -16,9 +16,11 @@ OPERATOR = {"X-Manager": "1"}
 SLOT = 1_966_080
 
 
-def application(project=b"phosphor_phreak", chip=5, size=4096):
+def application(project=b"phosphor_phreak", chip=5, size=4096, recovery=True, usb4=False, recovery_version=4):
     # ESP-IDF image header, one mapped segment with esp_app_desc_t, checksum and digest.
-    segment = struct.pack("<I12x32s32s", 0xABCD5432, b"0.4.0", project).ljust(size - 80, b"\0")
+    descriptor = struct.pack("<I12x32s32s", 0xABCD5432, b"0.4.0", project).ljust(256, b"\0")
+    segment = (descriptor + (f"PP-RECOVERY-PROTOCOL-{recovery_version}".encode() if recovery else b"") +
+               (b"PP-USB-RECOVERY-PROTOCOL-4" if usb4 else b"")).ljust(size - 80, b"\0")
     header = struct.pack("<BBBBIB3xH9xBII", 0xE9, 1, 2, 0x20, 0x40380000, 0xEE,
                          chip, 1, 0x3C000020, len(segment))
     checksum = 0xEF
@@ -90,6 +92,12 @@ class Firmware(ManagerTest):
         for oversized in (image + b"\0", sign(application(size=SLOT), self.key)):
             self.assertIn("1,966,080", self.upload(oversized).json()["error"])
         self.assertEqual(len(self.client.get(API).json()), 1)
+
+    def test_signed_legacy_image_cannot_be_used_as_an_ota_target(self):
+        for legacy in (application(recovery=False), application(recovery_version=3)):
+            response = self.upload(sign(legacy, self.key))
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("recovery", response.json()["error"].lower())
 
     def test_operator_can_delete_and_restore_exact_image_independently_of_version(self):
         self.assertEqual(self.upload(self.image, {}).status_code, 403)

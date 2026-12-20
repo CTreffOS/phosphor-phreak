@@ -39,6 +39,8 @@ def isolate(db, polls, attempt, body, now):
         raise ValueError("Record power-off or isolation and how it was verified.")
     if not attempt or attempt["state"] != "unknown":
         raise stands.Refused("This attempt is not awaiting isolation verification.")
+    if not db.execute("SELECT switch_isolation_ready()").fetchone()[0]:
+        raise stands.Refused("Wait for the previous switch authorization to expire.")
     db.execute("INSERT INTO firmware_isolation VALUES (?, ?, ?, ?)",
                (attempt["id"], body["verification"], body["note"].strip(), now))
     download.cancel(db, attempt, "withdrawn", "Operator verified " + body["verification"].replace("_", " ") + ".")
@@ -88,8 +90,6 @@ def start(db, polls, body, now):
         if not row or mac == first:
             raise stands.Refused("Choose remaining known stands.")
         reasons = download.exclusions(db, polls, row, rollout["sha256"], now)
-        if polls.get(mac, {}).get("updater") != 2:
-            reasons.append("Stand needs the trial-capable USB upgrade.")
         if reasons:
             raise stands.Refused(" ".join(reasons))
         db.execute("INSERT INTO firmware_rollout_target VALUES (?, ?, ?, 'queued', NULL)",
@@ -127,8 +127,6 @@ def advance(db, polls, now):
         db.execute("UPDATE firmware_rollout SET state = 'complete', file = NULL WHERE id = ?", (rollout["id"],))
         return
     try:
-        if polls.get(target["mac"], {}).get("updater") != 2:
-            raise stands.Refused("Stand needs the trial-capable USB upgrade.")
         download.issue(db, polls, {"mac": target["mac"], "sha256": rollout["sha256"]}, now)
     except stands.Refused as error:
         db.execute("UPDATE firmware_rollout SET state = 'paused', reason = ? WHERE id = ?", (str(error), rollout["id"]))
@@ -187,7 +185,7 @@ def action(db, polls, body, now):
         db.execute("UPDATE firmware_rollout SET state = 'paused', reason = 'Paused by operator.' WHERE id = ?", (row["id"],))
     else:
         attempt = download.latest(db)
-        if attempt and attempt["file"] and attempt["state"] in ("offered", "downloading", "verified"):
+        if attempt and attempt["file"] and attempt["state"] in download.WITHDRAWABLE:
             download.cancel(db, attempt)
         db.execute("UPDATE firmware_rollout SET state = 'stopped', file = NULL, reason = 'Stopped by operator.' WHERE id = ?", (row["id"],))
         advance(db, polls, now)
@@ -200,6 +198,6 @@ def show_approved(db):
         target = db.execute("SELECT * FROM firmware_rollout_target WHERE rollout = ? AND state = 'active'", (row["id"],)).fetchone()
         if target:
             attempt = db.execute("SELECT * FROM firmware_download WHERE id = ?", (target["attempt"],)).fetchone()
-            if attempt["state"] in ("offered", "downloading", "verified"):
+            if attempt["state"] in download.WITHDRAWABLE:
                 download.cancel(db, attempt)
                 db.execute("UPDATE firmware_rollout_target SET state = 'queued', attempt = NULL WHERE rollout = ? AND position = ?", (row["id"], target["position"]))

@@ -20,7 +20,7 @@ class Rollout(Confirmation):
         return attempt["id"], peers
 
     def peer_report(self, peer, **extra):
-        return peer.poll(**(dict(playing=self.revision, stored_revision=self.revision, updater=2,
+        return peer.poll(**(dict(playing=self.revision, stored_revision=self.revision, updater=4, restore_rescue=1,
                                  firmware_sha256="1" * 64, fallback=True, display="show",
                                  identify_seen=0, test_seen=0, test_remaining=0) | extra))
 
@@ -277,7 +277,7 @@ class Rollout(Confirmation):
         outcome = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
                    "trial_sha256": self.image_id, "trial_revision": self.revision,
                    "trial_state": "rollback", "firmware_sha256": "1" * 64}
-        self.assertNotIn("firmware_outcome_ack", self.peer_report(second, **outcome).json())
+        self.assertEqual(self.peer_report(second, **outcome).json()["firmware_outcome_ack"]["id"], attempt["id"])
         history = self.client.get("/api/firmware/download").json()["history"][0]
         target = history["targets"][0]
         self.assertEqual(target["state"], "skipped")
@@ -342,7 +342,7 @@ class Rollout(Confirmation):
         self.put_draft([place(n, stand=n) for n in (1, 2, 3)])
         release = self.approve().json()
         self.now, self.revision = release["start_time"] + SECOND, release["revision"]
-        fields = dict(playing=self.revision, stored_revision=self.revision, updater=2,
+        fields = dict(playing=self.revision, stored_revision=self.revision, updater=4, restore_rescue=1,
                       firmware_sha256="1" * 64, fallback=True, display="show",
                       identify_seen=0, test_seen=0, test_remaining=0)
         peer.poll(**fields)

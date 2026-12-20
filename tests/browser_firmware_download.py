@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Synthetic browser fixture for download selection and progress (no hardware)."""
 import hmac
+import hashlib
 import json
 import os
 import socket
 import sqlite3
+import struct
 import subprocess
 import tempfile
 import time
@@ -15,6 +17,19 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC, KEY = "a0b1c2d3e4f5", bytes(range(32))
+
+
+def fixture_image():
+    # A parseable synthetic image; the browser fixture does not test signatures.
+    segment = (struct.pack("<I12x32s32s", 0xABCD5432, b"0.4.0", b"phosphor_phreak").ljust(256, b"\0") +
+               b"PP-RECOVERY-PROTOCOL-4").ljust(4096 - 80, b"\0")
+    header = struct.pack("<BBBBIB3xH9xBII", 0xE9, 1, 2, 0x20, 0x40380000, 0xEE,
+                         5, 1, 0x3C000020, len(segment))
+    checksum = 0xEF
+    for byte in segment:
+        checksum ^= byte
+    body = header + segment + bytes(15) + bytes([checksum])
+    return body + hashlib.sha256(body).digest() + bytes(4096)
 
 
 def main():
@@ -35,7 +50,7 @@ def main():
         nonlocal counter
         counter += 1
         body = {"mac": MAC, "stand_number": 1, "boot_id": boot, "counter": counter,
-                "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 2,
+                 "test_seen": 0, "test_remaining": 0, "identify_seen": 0, "updater": 4, "restore_rescue": 1,
                 "firmware_sha256": "1" * 64, "fallback": True, "display": "show"} | fields
         raw = json.dumps(body).encode()
         key = hmac.digest(KEY, MAC.encode(), "sha256")
@@ -48,7 +63,7 @@ def main():
         peer_counters[number] = peer_counters.get(number, 0) + 1
         body = {"mac": mac, "stand_number": number, "boot_id": f"peer-{number}",
                 "counter": peer_counters[number], "test_seen": 0, "test_remaining": 0,
-                "identify_seen": 0, "updater": 2, "firmware_sha256": "1" * 64,
+                "identify_seen": 0, "updater": 4, "restore_rescue": 1, "firmware_sha256": "1" * 64,
                 "fallback": True, "display": "show"} | fields
         raw = json.dumps(body).encode()
         key = hmac.digest(KEY, mac.encode(), "sha256")
@@ -90,9 +105,9 @@ def main():
                     db.execute("UPDATE releases SET start_time = ? WHERE revision = ?",
                                (int(time.time() * 1_000_000) - 1_000_000, release["revision"]))
                     db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", ("a" * 64, "browser-fixture", 8192))
-                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("a" * 64, bytes(8192)))
+                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("a" * 64, fixture_image()))
                     db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", ("b" * 64, "browser-older", 8192))
-                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("b" * 64, bytes(8192)))
+                    db.execute("INSERT INTO firmware_files VALUES (?, ?)", ("b" * 64, fixture_image()))
                 poll(playing=release["revision"], stored_revision=release["revision"])
                 for n in (2, 3):
                     peer_poll(n, playing=release["revision"], stored_revision=release["revision"])

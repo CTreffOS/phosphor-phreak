@@ -67,3 +67,17 @@ class Download(unittest.TestCase):
         cancel.argtypes = [c.c_void_p, c.c_uint32]
         cancel(stand.state, 4)
         self.assertFalse(offer(stand.state, b"boot-1", b"boot-1", 4, 8192, 100))
+
+    def test_idle_download_expires_without_another_chunk(self):
+        stand = Stand("a0b1c2d3e4f5")
+        offer = stand.lib.stand_download_offer
+        offer.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p, c.c_uint32, c.c_uint32, c.c_int64]
+        offer.restype = c.c_bool
+        expire = stand.lib.stand_download_expire
+        expire.argtypes = [c.c_void_p, c.c_int64]
+        expire.restype = c.c_bool
+        self.assertTrue(offer(stand.state, b"boot", b"boot", 1, 8192, 100))
+        self.assertFalse(expire(stand.state, 300_000_099))
+        self.assertTrue(expire(stand.state, 300_000_100))
+        self.assertFalse(expire(stand.state, 300_000_101))
+        self.assertFalse(offer(stand.state, b"boot", b"boot", 1, 8192, 300_000_101))

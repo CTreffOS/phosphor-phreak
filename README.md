@@ -109,6 +109,14 @@ Bereitschaft prüfen, bevor Stände den Manager nutzen:
 
 ## Signierte Firmware für die Bildbibliothek
 
+**Risiko:** Ein Stromausfall während eines Firmware-Updates kann den betroffenen
+Stand unbrauchbar machen; eine Rettung per USB kann nötig sein. Automatische
+Wiederherstellung nach Stromausfall ist nicht garantiert. Andere Stände spielen
+unabhängig weiter. Die Erhaltung von Identität, Netz und Showdaten bei einer
+USB-Rettung ist erst nach Hardwareprüfung belegt, nicht vorausgesetzt. Bei
+gewöhnlichen Fehlern bleibt der lokale Rollback nach 120 Sekunden vorgesehen,
+sofern er möglich ist.
+
 Einmal auf dem Build-Rechner im Projektverzeichnis (Python-Umgebung aus
 `requirements.txt`, esptool 5.6.0): einen eigenen RSA-3072-Schlüssel für
 ESP-IDF-Signaturen v2 erzeugen. Der Flottenschlüssel bleibt ausschließlich
@@ -159,15 +167,32 @@ Nur nach erfolgreicher Prüfung **Stands → Firmware images** öffnen,
 `signed.bin` wählen und **Validate and upload** drücken. Version und volle
 SHA-256 mit dem lokalen Ergebnis vergleichen. Die Grenze von 1.966.080 Bytes
 schließt den Signatursektor ein. Dieselbe Datei für alle Stände aufbewahren:
-erneutes Signieren ändert den Hash. Auch ältere signierte Versionen können
-gespeichert werden. Ein Upload startet kein Update. **Delete image** entfernt
+erneutes Signieren ändert den Hash. Auch ein älteres signiertes Netzwerkziel
+muss die Wiederherstellungskennung `PP-RECOVERY-PROTOCOL-4` tragen; ohne sie
+lehnt der Manager den Upload beziehungsweise ein bereits gespeichertes Ziel ab.
+Der Manager prüft sie in einem Anwendungssegment, der Stand im signierten
+Image. Die Kennung ist eine Zusicherung des Build-Verantwortlichen, kein
+Beweis für korrektes Verhalten.
+Ein Upload startet kein Update. **Delete image** entfernt
 ungenutzte Dateien; die Identität bleibt für die Historie erhalten.
 Der Build allein rüstet vorhandene Stände nicht nach.
 
-### Bestehenden Stage-1-Stand einmalig per USB aufrüsten oder retten
+### Jeden Stand vor Netzwerk-Updates per USB aufrüsten oder retten
 
 Nur für bereits eingerichtete ESP32-C3 mit der unveränderten
 Stage-1-Partitionstabelle (`firmware/partitions.csv`) und Rollback-Bootloader.
+**Auch ein bereits über USB installierter älterer Updater muss einmalig auf
+diesen recovery-fähigen Build aufgerüstet werden.** Die Wiederherstellung nach
+einem Rollback läuft in der bisherigen Firmware; alte Builds können den neuen
+Zustand nicht nachträglich verstehen. Der Manager benötigt auf dem laufenden
+Stand Updater-Protokoll 4 **und** die Meldung `restore_rescue: 1`; frühere
+Updater-4-Builds ohne diese Erweiterung benötigen ebenfalls den USB-Schritt.
+Dies ist eine Standfähigkeit und nicht die Image-Kennung oben. Vor der Aufrüstung den Manager mit
+dieser Prüfung bereitstellen und alte Manager abschalten: Ein alter Manager
+kann die neue Sperre nicht durchsetzen. Erst nach dieser Aufrüstung und einer
+erfolgreichen Prüfung eines einzelnen Teststands Netzwerk-Updates einsetzen.
+Vor der Bestätigung muss auch das gestartete Ziel Updater 4 und
+`restore_rescue: 1` melden. Meldet es das nicht, wird es nicht bestätigt.
 Zuerst einen einzelnen Teststand wählen. MAC, Standnummer, laufende Release
 und Helligkeit festhalten. Einen bekannten funktionierenden signierten
 Build samt `config/sdkconfig.json`, `phosphor_phreak.bin`, `signed.bin`,
@@ -182,25 +207,63 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
      --public-key "$keys/firmware_public.pem" --port /dev/ttyACM0
    ```
 
-   Das Skript prüft Profil, Build und Signatur vor dem ersten USB-Zugriff.
-   Es schreibt die signierte Anwendung einschließlich öffentlichem Schlüssel
+   Das Skript prüft Profil, Build und Signatur vor dem ersten USB-Zugriff. Es
+   verlangt zusätzlich die gesonderte Image-Kennung
+   `PP-USB-RECOVERY-PROTOCOL-4` für den USB-Marker; sie ist weder die OTA-
+   Image-Kennung noch die gemeldete Updater-Fähigkeit des laufenden Stands.
+   Es schreibt zuerst einen an den signierten Image-Hash und eine einmalige
+   Installationskennung gebundenen
+   Wiederherstellungsmarker in den freien Sektor 0x12000, dann die signierte
+   Anwendung einschließlich öffentlichem Schlüssel
    nach `ota_0` (0x20000) und setzt die Bootauswahl zurück (0xf000–0x10fff).
-   Bootloader, Partitionstabelle, Identität, NVS mit Testnetz, Release und
-   Einstellungen sowie `ota_1` bleiben erhalten. Keine Manager-Anmeldung,
+    Bootloader, Partitionstabelle, Identität, Testnetz, Release und Einstellungen
+    sowie `ota_1` werden nicht gezielt überschrieben; ihre Erhaltung ist ohne
+    Hardwareprüfung nicht garantiert. Nach erfolgreichem USB-Start und Prüfung von
+   Hash und initialer Bootauswahl (leer oder vom Bootloader als gültiges `ota_0`
+   eingetragen) löscht die Firmware ausschließlich `fw_trial` und `ota_seed`
+   aus NVS und speichert eine Installationsquittung `usb_done`, bevor sie den
+   Marker verbraucht. Ein unterbrochener Marker-Schreibvorgang wird anhand der
+   Quittung fortgesetzt, ohne einen späteren Trial erneut zu löschen. Bereits
+   teilweise verbrauchte Marker des vorigen Installers werden ebenfalls ohne
+   erneutes Löschen zu Ende verarbeitet. Ein zuvor unbekannter Manager-Rollout muss weiterhin
+   ausdrücklich behandelt werden. Keine Manager-Anmeldung,
    keine eFuses, kein Hardware Secure Boot. Kein `erase-flash`, `idf.py flash`
    oder `provision.py` verwenden: das Zwischenprodukt ist unsigniert.
 2. Version und SHA-256 abgleichen. Nach Reset im USB-Log bei 115200 Baud
    `Running application signature verified` prüfen. Ohne Netz gespeicherte
    Show und Helligkeit prüfen, dann am Reiserouter in **Stands** dieselbe MAC,
    Standnummer, Release, Testnetz und neue Version bestätigen. BOOT-Hotspot
-   separat testen. Ergebnisse für Ticket 11 festhalten. Diese Version prüft
-   Signaturen; sie bietet noch keine Installation über den Manager an.
+   separat testen. Ergebnisse für Ticket 11 festhalten. Der signierte Build
+   unterstützt anschließend Firmware-Rollouts über den Manager; sie sind
+   unabhängig von diesem USB-Rettungsvorgang.
 3. Bei Abbruch, falschem Build oder fehlgeschlagener Prüfung den Stand
    isolieren. BOOT halten, Reset kurz drücken, BOOT loslassen, Port erneut
-   prüfen und denselben Befehl mit dem gesicherten Build und passendem
-   öffentlichen Schlüssel wiederholen. Danach normal zurücksetzen und
+   prüfen und denselben Befehl mit einem gesicherten recovery-fähigen Build und
+   passendem öffentlichen Schlüssel wiederholen. Ein älteres inkompatibles Image
+   kann nicht per OTA installiert werden; der mitgelieferte USB-Upgrader lehnt
+   es ebenfalls ab. Ein anderer USB-Rettungsweg müsste vor einem solchen
+   Downgrade gesondert entwickelt und auf Hardware geprüft werden; für ihn gibt
+   es hier keine Zusage zur Erhaltung von Identität oder gespeicherten Daten.
+   Danach normal zurücksetzen und
    Schritt 2 wiederholen. USB setzt die Bootauswahl zurück; für diesen
    Vorgang gibt es keinen automatischen Rücksprung zur vorigen Anwendung.
+   Lässt sich die bisherige Anwendung bei einem unterbrochenen Rollback nicht
+   verifizieren, bleibt das Update gesperrt; den Stand isoliert per USB retten.
+    Ein Reset während der noch nicht dauerhaft gespeicherten Bestätigung soll
+    vorsichtshalber ebenfalls einen Rollback auslösen, sofern möglich, auch wenn
+    der neue Slot schon als gültig markiert wurde. Der Erfolg ist nicht garantiert.
+   Nach einer fehlgeschlagenen oder abgelaufenen Schaltfreigabe versucht der
+   Stand, die bisherige Bootauswahl wiederherzustellen, und startet nicht
+   selbständig in das Versuchsziel neu. Bootet bei einem Stromausfall während
+   der Wiederherstellung dennoch das Versuchsziel, soll es den verifizierten
+   bisherigen Slot erneut auswählen; bootet der bisherige Slot ohne gültigen
+   Selektor, soll er diesen neu anlegen. Diese Abläufe sind bislang nur mit
+   einem IDF-Quellcode-gestützten Flash-Modell für Unterbrechungen an
+   Schreibpräfixen getestet, nicht an Hardware oder bei beliebiger Flash-Korruption.
+   Wenn NVS oder Flash diese Wiederherstellung dauerhaft
+   verweigert, kann die Bootauswahl ungewiss bleiben: Stand isolieren und per
+   USB retten; ein Stromausfall in diesem Zustand ist nicht softwareseitig
+   auszuschließen.
 
 ## Show-Firmware per USB einrichten
 

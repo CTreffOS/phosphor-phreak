@@ -1,10 +1,12 @@
 import base64
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager_releases import OPERATOR, OperatorTest, place
 from test_stand_poll import MAC, SECOND, RED, Shell, solid
+from test_manager import create_app, TestClient
 
 PEER = "a0b1c2d3e4f6"
 WHITE = "000000ff"
@@ -166,6 +168,66 @@ class DeviceTest(OperatorTest):
         self.assertIsNone(self.status())
         self.assertEqual(self.issue(PEER).status_code, 200)
         self.assertEqual(len(self.client.get("/api/releases").json()), 1)
+
+    def test_wall_clock_jump_and_restart_do_not_free_a_playing_stand(self):
+        wall_offset = [0]
+        def start():
+            client = TestClient(create_app(self.database, self.key_file,
+                lambda: self.now + wall_offset[0], deadline_clock=lambda: self.now))
+            self.addCleanup(client.close)
+            return client
+        self.client = start()
+        self.target.poll(latency=0)
+        self.peer.poll(latency=0)
+        self.assertEqual(self.issue().status_code, 200)
+        self.target.poll(latency=0)
+        self.assertEqual(self.target.core.frame(self.target.local())[0], (0, 0, 0, 63))
+        wall_offset[0] += 500 * SECOND
+        self.peer.poll(latency=0)
+        self.assertEqual(self.issue(PEER).status_code, 409)
+        self.client = start()
+        self.peer.poll(latency=0)
+        self.assertEqual(self.issue(PEER).status_code, 409)
+        self.now += 119 * SECOND
+        self.peer.poll(latency=0)
+        self.assertEqual(self.issue(PEER).status_code, 409)
+        self.assertEqual(self.target.core.frame(self.target.local())[0], (0, 63, 0, 16))
+        self.now += 16 * SECOND
+        self.peer.poll(latency=0)
+        self.assertEqual(self.issue(PEER).status_code, 200)
+
+    def test_host_reboot_conservatively_reserves_an_unacknowledged_offer(self):
+        epoch = ["host-one"]
+        ticks = [100 * SECOND]
+        read_text = Path.read_text
+        def fake_read(path, *args, **kwargs):
+            if str(path) == "/proc/sys/kernel/random/boot_id":
+                return epoch[0]
+            return read_text(path, *args, **kwargs)
+        def start():
+            client = TestClient(create_app(self.database, self.key_file))
+            self.addCleanup(client.close)
+            return client
+        with patch("manager.app.now_us", lambda: self.now), \
+             patch("manager.app.time.clock_gettime_ns", lambda _: ticks[0] * 1000), \
+             patch.object(Path, "read_text", fake_read):
+            self.client = start()
+            self.target.poll(latency=0)
+            self.peer.poll(latency=0)
+            self.assertEqual(self.issue().status_code, 200)
+            self.target.poll(latency=0)
+            epoch[0], ticks[0] = "host-two", 0
+            self.client = start()
+            self.peer.poll(latency=0)
+            self.assertEqual(self.issue(PEER).status_code, 409)
+            self.now += 134 * SECOND
+            ticks[0] += 134 * SECOND
+            self.peer.poll(latency=0)
+            self.assertEqual(self.issue(PEER).status_code, 409)
+            self.now += SECOND
+            ticks[0] += SECOND
+            self.peer.poll(latency=0)
+            self.assertEqual(self.issue(PEER).status_code, 200)
 
     def test_unsaved_snapshot_isolated_from_edits_and_releases(self):
         self.put_draft(self.places, [solid(RED)])

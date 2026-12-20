@@ -3,7 +3,11 @@
 import base64
 import ctypes as c
 import os
+import hashlib
+import sqlite3
 from unittest.mock import patch
+from pathlib import Path
+from starlette.testclient import TestClient
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -12,6 +16,7 @@ from test_manager_firmware import application, sign
 from test_manager_releases import OperatorTest, OPERATOR, SECOND, place
 from test_stand_firmware import Trial
 from stand_harness import Stand as NativeStand
+from manager.app import create_app
 
 
 class Confirmation(OperatorTest):
@@ -37,7 +42,7 @@ class Confirmation(OperatorTest):
         self.report()
 
     def report(self, **fields):
-        values = dict(playing=self.revision, stored_revision=self.revision, updater=2,
+        values = dict(playing=self.revision, stored_revision=self.revision, updater=4, restore_rescue=1,
                       firmware_sha256="1" * 64, fallback=True, display="show",
                       identify_seen=0, test_seen=0, test_remaining=0)
         return self.target.poll(**(values | fields))
@@ -56,9 +61,64 @@ class Confirmation(OperatorTest):
         attempt, response = self.start_trial()
         self.assertEqual(response["firmware_switch"], {
             "id": attempt["id"], "boot_id": self.target.boot_id,
-            "sha256": self.image_id, "revision": self.revision,
+            "sha256": self.image_id, "revision": self.revision, "ttl": 5 * SECOND,
         })
         self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "rebooting")
+
+    def test_old_updater_requires_usb_bootstrap(self):
+        for updater in (1, 2, 3):
+            with self.subTest(updater=updater):
+                self.report(updater=updater)
+                target = self.client.get("/api/firmware/download").json()["targets"][0]
+                self.assertIn("USB", " ".join(target["reasons"]))
+                response = self.client.post("/api/firmware/download", headers=OPERATOR,
+                                            json={"mac": self.target.mac, "sha256": self.image_id})
+                self.assertEqual(response.status_code, 409)
+                self.assertIn("USB", response.json()["error"])
+        for missing in (None, 0, True):
+            self.report(updater=4, restore_rescue=missing)
+            response = self.client.post("/api/firmware/download", headers=OPERATOR,
+                                        json={"mac": self.target.mac, "sha256": self.image_id})
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("USB", response.json()["error"])
+
+    def test_target_must_report_the_restoration_capability_before_confirmation(self):
+        attempt, _ = self.start_trial()
+        self.target.boot_id, self.target.counter = "target-boot", 0
+        outcome = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
+                   "trial_sha256": self.image_id, "trial_revision": self.revision,
+                   "trial_state": "proof", "firmware_sha256": self.image_id,
+                   "firmware": "0.4.0"}
+        for bad in ({"updater": 3}, {"restore_rescue": 0}, {"restore_rescue": None}):
+            self.assertNotIn("firmware_confirm", self.report(**(outcome | bad)).json())
+        self.assertIn("firmware_confirm", self.report(**outcome).json())
+
+    def test_existing_legacy_image_cannot_be_used_for_a_downgrade(self):
+        for binary in (application(recovery=False), application(recovery_version=3)):
+            legacy = sign(binary, self.key)
+            digest = hashlib.sha256(legacy).hexdigest()
+            with sqlite3.connect(self.database) as db:
+                db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", (digest, "legacy", len(legacy)))
+                db.execute("INSERT INTO firmware_files VALUES (?, ?)", (digest, legacy))
+            self.report()
+            response = self.client.post("/api/firmware/download", headers=OPERATOR,
+                                        json={"mac": self.target.mac, "sha256": digest})
+            self.assertEqual(response.status_code, 409)
+            self.assertIn("recovery", response.json()["error"].lower())
+
+    def test_existing_image_with_marker_outside_its_segments_is_not_recovery_capable(self):
+        legacy = application(recovery=False)
+        marker = b"PP-RECOVERY-PROTOCOL-4"
+        image = sign(legacy[:-len(marker)] + marker, self.key)
+        digest = hashlib.sha256(image).hexdigest()
+        with sqlite3.connect(self.database) as db:
+            db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", (digest, "legacy", len(image)))
+            db.execute("INSERT INTO firmware_files VALUES (?, ?)", (digest, image))
+        self.report()
+        response = self.client.post("/api/firmware/download", headers=OPERATOR,
+                                    json={"mac": self.target.mac, "sha256": digest})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("recovery", response.json()["error"].lower())
 
     def test_ineligible_or_legacy_stand_is_never_authorized_to_switch(self):
         self.report()
@@ -109,6 +169,47 @@ class Confirmation(OperatorTest):
                                trial_sha256=self.image_id, trial_revision=self.revision,
                                trial_state="proof", firmware_sha256=self.image_id, firmware="0.4.0")
         self.assertIn("firmware_confirm", response.json())
+
+    def test_switch_authorization_is_short_and_cannot_outlive_trial_deadline(self):
+        attempt, initial = self.start_trial()
+        ttl = initial["firmware_switch"]["ttl"]
+        report = {"download_id": attempt["id"], "download_offset": len(self.image), "download_state": "verified"}
+        self.now += 74 * SECOND
+        self.assertEqual(self.report(**report).json()["firmware_switch"]["ttl"], 950_000)
+        self.now += 950_000
+        self.assertNotIn("firmware_switch", self.report(**report).json())
+        self.now += 50_000
+        self.assertNotIn("firmware_switch", self.report(**report).json())
+        self.assertEqual(self.client.post("/api/firmware/download/isolate", headers=OPERATOR,
+            json={"id": attempt["id"], "verification": "isolated", "note": "Separated"}).status_code, 200)
+        self.assertNotIn("firmware_switch", self.report(**report).json())
+        valid = NativeStand(self.target.mac).lib.stand_trial_authorization_valid
+        valid.argtypes = [c.c_int64, c.c_int64, c.c_int64]
+        valid.restype = c.c_bool
+        self.assertFalse(valid(ttl, 0, 75 * SECOND))
+
+    def test_host_reboot_quarantines_an_in_flight_switch_before_isolation(self):
+        attempt, _ = self.start_trial()
+        ticks = [100 * SECOND]
+        read_text = Path.read_text
+        def fake_read(path, *args, **kwargs):
+            if str(path) == "/proc/sys/kernel/random/boot_id":
+                return "new-host-boot"
+            return read_text(path, *args, **kwargs)
+        with patch("manager.app.now_us", lambda: self.now), \
+             patch("manager.app.time.clock_gettime_ns", lambda _: ticks[0] * 1000), \
+             patch.object(Path, "read_text", fake_read):
+            self.client = TestClient(create_app(self.database, self.key_file))
+            self.addCleanup(self.client.close)
+            self.target.client = self.client
+            self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "unknown")
+            body = {"id": attempt["id"], "verification": "isolated", "note": "Separated"}
+            path = "/api/firmware/download/isolate"
+            self.assertEqual(self.client.post(path, headers=OPERATOR, json=body).status_code, 409)
+            ticks[0] += 5 * SECOND + 50_000 - 1
+            self.assertEqual(self.client.post(path, headers=OPERATOR, json=body).status_code, 409)
+            ticks[0] += 1
+            self.assertEqual(self.client.post(path, headers=OPERATOR, json=body).status_code, 200)
 
     def test_original_boot_cannot_prove_its_own_reboot(self):
         attempt, _ = self.start_trial()
@@ -170,7 +271,8 @@ class Confirmation(OperatorTest):
         outcome = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
                    "trial_sha256": self.image_id, "trial_revision": self.revision,
                    "trial_state": "rollback", "firmware_sha256": "1" * 64}
-        self.assertNotIn("firmware_outcome_ack", self.report(**outcome).json())
+        self.assertEqual(self.report(**outcome).json()["firmware_outcome_ack"]["id"], attempt["id"])
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "withdrawn")
         self.assertEqual(self.client.post("/api/firmware/visual", headers=OPERATOR,
             json={"id": attempt["id"], "sha256": self.image_id, "approved": True}).status_code, 409)
         self.assertEqual(self.client.post(f"/api/firmware/{self.image_id}/delete", headers=OPERATOR, json={}).status_code, 200)
@@ -180,6 +282,23 @@ class Confirmation(OperatorTest):
         self.assertEqual(records[0]["verification"], "powered_off")
         self.assertEqual(records[0]["note"], "Unplugged")
         self.assertEqual(records[0]["sha256"], self.image_id)
+
+    def test_isolated_confirmed_outcome_needs_the_original_proof(self):
+        attempt, _ = self.start_trial()
+        self.target.boot_id, self.target.counter = "trial-boot", 0
+        proof = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
+                 "trial_sha256": self.image_id, "trial_revision": self.revision,
+                 "trial_state": "proof", "firmware_sha256": self.image_id, "firmware": "0.4.0"}
+        self.assertIn("firmware_confirm", self.report(**proof).json())
+        self.now += 195 * SECOND
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "unknown")
+        self.assertEqual(self.client.post("/api/firmware/download/isolate", headers=OPERATOR,
+            json={"id": attempt["id"], "verification": "isolated", "note": "Separated"}).status_code, 200)
+        self.target.boot_id, self.target.counter = "returning", 0
+        outcome = proof | {"trial_state": "confirmed", "trial_boot": "trial-boot"}
+        self.assertNotIn("firmware_outcome_ack", self.report(**(outcome | {"trial_boot": "wrong"})).json())
+        self.assertIn("firmware_outcome_ack", self.report(**outcome).json())
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "withdrawn")
 
     def test_restart_while_awaiting_visual_decision_preserves_but_does_not_grant_it(self):
         attempt, _ = self.start_trial()
@@ -236,7 +355,7 @@ class Confirmation(OperatorTest):
         self.put_draft([place(1, stand=1), place(2, stand=2)])
         release = self.approve().json()
         self.now, self.revision = release["start_time"] + SECOND, release["revision"]
-        peer.poll(playing=self.revision, stored_revision=self.revision, updater=2,
+        peer.poll(playing=self.revision, stored_revision=self.revision, updater=4, restore_rescue=1,
                   firmware_sha256=self.image_id, fallback=True, display="show",
                   identify_seen=0, test_seen=0, test_remaining=0)
         self.report()

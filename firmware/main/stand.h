@@ -178,6 +178,7 @@ bool stand_download_offer(Stand *s, const char *boot, const char *offered_boot,
                           uint32_t id, uint32_t size, int64_t local);
 bool stand_download_chunk(Stand *s, uint32_t id, uint32_t offset, uint32_t size,
                           int64_t local);
+bool stand_download_expire(Stand *s, int64_t local);
 void stand_download_cancel(Stand *s, uint32_t id);
 
 /* The release the Manager names, to play from `start_time` (Manager µs), even
@@ -263,6 +264,58 @@ typedef struct {
   uint8_t mac[6];
   char previous_boot[17], boot[17], sha256[65];
 } StandTrial;
+
+enum { TRIAL_PREPARED = 1, TRIAL_PROOF, TRIAL_CONFIRMING, TRIAL_CONFIRMED, TRIAL_ROLLBACK,
+       TRIAL_MARKING, TRIAL_RESTORING };
+typedef struct {
+  uint32_t version, phase;
+  StandTrial trial;
+  char previous_hash[65];
+} StandTrialRecord;
+
+/* Reconcile a persisted trial against the verified running slot after reset. */
+uint32_t stand_trial_recover(uint32_t phase, bool verified, bool previous, bool target,
+                            bool pending, bool valid, bool rollback_possible, bool new_boot);
+/* Publish a recovered phase only after its complete record is persisted. */
+bool stand_trial_reconcile(StandTrialRecord *record, bool verified, const char *running_hash,
+                           bool pending, bool valid, bool rollback_possible, const char *boot,
+                           bool (*save)(void *, const StandTrialRecord *), void *context);
+bool stand_trial_rollback_needed(const StandTrialRecord *record, bool verified,
+                                 const char *running_hash, bool rollback_possible, bool fallback_verified);
+bool stand_trial_rollback_reportable(const StandTrialRecord *record, bool verified,
+                                     const char *running_hash, bool pending, bool valid, const char *boot);
+bool stand_trial_timeout(StandTrialRecord *record, bool pending, int64_t local,
+                         bool (*save)(void *, const StandTrialRecord *), void *context);
+enum { USB_TRIAL_NONE, USB_TRIAL_BLOCKED, USB_TRIAL_DONE, USB_TRIAL_RECEIPT_SIZE = 80, USB_TRIAL_MARKER_SIZE = 84,
+       USB_TRIAL_MARKER_OFFSET = 0x12000 };
+bool stand_usb_erased(const uint8_t *bytes, size_t size);
+bool stand_usb_initial_selector(const uint8_t *bytes, size_t size);
+bool stand_usb_receipt_matches(const uint8_t *marker, size_t marker_size,
+                               const uint8_t *receipt, size_t receipt_size);
+int stand_usb_trial_bootstrap_v4(const uint8_t *marker, size_t size, bool verified, const char *running_hash,
+                                 bool selectors_initial, bool running_ota0, bool receipt_match, bool trial_state_clean,
+                                 bool (*erase)(void *, const char *), bool (*save_receipt)(void *, const uint8_t *, size_t),
+                                 bool (*commit)(void *), bool (*consume)(void *), void *context);
+enum { TRIAL_MARK_FAILED, TRIAL_MARK_CONFIRMED, TRIAL_MARK_ROLLBACK };
+bool stand_trial_begin_confirmation(StandTrialRecord *record, const Stand *stand,
+                                    const StandTrial *ack, bool pending, bool rollback_possible,
+                                    int64_t local, bool (*save)(void *, const StandTrialRecord *), void *context);
+int stand_trial_finish_confirmation(StandTrialRecord *record, bool marked, int64_t local,
+                                    bool (*save)(void *, const StandTrialRecord *), void *context);
+enum { TRIAL_NOT_PREPARED, TRIAL_PREPARE_UNSAVED, TRIAL_PREPARE_SAVED };
+int stand_trial_prepare(StandTrialRecord *record, const StandTrial *offer, const char *previous_hash,
+                        bool eligible, bool (*save)(void *, const StandTrialRecord *), void *context);
+enum { TRIAL_RESTORE_WAIT, TRIAL_RESTORE_SELECT, TRIAL_RESTORE_MARK, TRIAL_RESTORE_CLEAR,
+       TRIAL_RESTORE_RESCUE_PREVIOUS };
+int stand_trial_restore_step(StandTrialRecord *record, const char *boot, bool running_previous_verified,
+                             bool running_target_verified, bool previous_slot_verified,
+                             bool selected_running, bool marked_this_boot,
+                             bool (*save)(void *, const StandTrialRecord *), void *context, bool selected_valid);
+bool stand_trial_authorization_valid(int64_t ttl, int64_t request_start, int64_t local);
+bool stand_trial_restart_authorized(bool switched, bool target_selected, int64_t ttl,
+                                    int64_t request_start, int64_t local);
+bool stand_trial_outcome_matches(const StandTrial *trial, const StandTrial *ack,
+                                 uint32_t phase, bool confirmed, const char *boot);
 
 /* A boot-bound authorization can switch only the verified image it names. */
 bool stand_trial_switchable(const Stand *s, const StandTrial *offer, const StandTrial *held,

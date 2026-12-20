@@ -44,7 +44,7 @@ class FirmwareDownload(OperatorTest):
 
     def report(self, **fields):
         values = dict(playing=self.revision, stored_revision=self.revision,
-                      updater=1, firmware_sha256="1" * 64, fallback=True, display="show",
+                      updater=4, restore_rescue=1, firmware_sha256="1" * 64, fallback=True, display="show",
                       identify_seen=0, test_seen=0, test_remaining=0)
         return self.target.poll(**(values | fields))
 
@@ -165,10 +165,10 @@ class FirmwareDownload(OperatorTest):
         self.report(download_id=attempt, download_offset=4096, download_state="verified")
         self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "downloading")
         self.report(download_id=attempt, download_offset=len(self.image), download_state="verified")
-        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "verified")
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "rebooting")
         self.target.boot_id, self.target.counter = "boot-2", 0
         self.report(download_id=attempt, download_offset=len(self.image), download_state="verified")
-        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "rebooted")
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "rebooting")
 
     def test_native_stand_downloads_signed_ranges_while_show_continues(self):
         peer = self.polled(2)
@@ -236,4 +236,4 @@ class FirmwareDownload(OperatorTest):
         self.assertEqual(other.frame(local), peer_before)
         self.assertEqual(native.poll_fields(local).playing, self.revision)
         self.report(download_id=offer["id"], download_offset=len(image), download_state="verified")
-        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "verified")
+        self.assertEqual(self.client.get("/api/firmware/download").json()["attempt"]["state"], "rebooting")
