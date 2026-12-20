@@ -1,6 +1,11 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(not(target_arch = "wasm32"))]
+mod clock;
+#[cfg(not(target_arch = "wasm32"))]
+mod playback;
+
 #[cfg(target_os = "none")]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -17,7 +22,7 @@ const MAX_CUES: u8 = 32;
 const MAX_DURATION_DS: u16 = 36_000;
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_max_image() -> usize {
+const extern "C" fn pp_max_image() -> usize {
     HEADER + u8::MAX as usize * PLACE + MAX_CUES as usize * CUE
 }
 
@@ -175,31 +180,18 @@ unsafe extern "C" fn pp_cue_ms(p: *const u8, n: usize, index: usize) -> u32 {
         .map_or(0, duration)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pp_revision(p: *const u8, n: usize) -> u64 {
-    let b = unsafe { core::slice::from_raw_parts(p, n) };
-    b.get(4..12)
-        .map_or(0, |v| u64::from_le_bytes(v.try_into().unwrap()))
-}
-
-fn find_place(assignments: &[EncodedPlace], mac: &[u8; 6]) -> *const u8 {
+fn find_place<'a>(assignments: &'a [EncodedPlace], mac: &[u8; 6]) -> Option<&'a [u8; 2]> {
     assignments
         .iter()
         .find(|v| &v[..6] == mac)
-        .map_or(core::ptr::null(), |v| v[6..].as_ptr())
+        .map(|v| v.last_chunk().unwrap())
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pp_place(p: *const u8, n: usize, mac: &[u8; 6]) -> *const u8 {
     split_image(unsafe { core::slice::from_raw_parts(p, n) })
-        .map_or(core::ptr::null(), |(places, _)| find_place(places, mac))
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pp_test_place(p: *const u8, n: usize, mac: &[u8; 6]) -> *const u8 {
-    split_image(unsafe { core::slice::from_raw_parts(p, n) })
-        .filter(|(places, _)| places.len() == 1)
-        .map_or(core::ptr::null(), |(places, _)| find_place(places, mac))
+        .and_then(|(places, _)| find_place(places, mac))
+        .map_or(core::ptr::null(), |xy| xy.as_ptr())
 }
 
 #[unsafe(no_mangle)]

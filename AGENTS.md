@@ -47,14 +47,16 @@ needs `manager/static/usb/` (the standard firmware exported by
 builds; without it the panel says the files are unavailable. The VPS pulls
 that image from GHCR (built by GitHub Actions) instead of building it.
 
-The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
+`firmware/clock.rs` synchronizes the stand clock. `firmware/playback.rs`
+schedules releases and renders the strip. `firmware/main/stand.c` handles
+polls, networking and update decisions. Keep ESP-IDF calls out of all three.
 `tests/test_stand.py` (the clock), `tests/test_stand_playback.py`
 (releases, start times, boot) and `tests/test_stand_display.py` (offline
 animation, status pixel, stand number, Identify) and `tests/test_stand_poll.py`
 (poll bodies and replies against the Manager, backoff) and
 `tests/test_stand_hotspot.py` (the BOOT gesture, the strip and channel of the
-setup hotspot) compile it with the native engine (`tests/stand_harness.py`)
-and drive it through `stand.h`. `node.c` is only the ESP-IDF shell.
+setup hotspot) link `stand.c` with the native Rust engine through
+`tests/stand_harness.py` and drive both through `stand.h`.
 
 For Manager changes, exercise affected controls in the browser. Check Room
 assignments and Timeline playback after show changes. The browser tests in

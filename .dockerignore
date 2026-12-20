@@ -8,6 +8,8 @@
 !firmware/Cargo.lock
 !firmware/CMakeLists.txt
 !firmware/engine.rs
+!firmware/clock.rs
+!firmware/playback.rs
 !firmware/main/CMakeLists.txt
 !firmware/main/*.c
 !firmware/main/engine.h
