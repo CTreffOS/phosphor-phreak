@@ -70,6 +70,35 @@ Show auf den Ständen bemerkt einen Neustart des Managers nicht. Ein neues
 Image kann auch eine neue Standard-Firmware für das USB-Setup enthalten;
 sie vor weiteren Einrichtungen an einem Stand prüfen.
 
+## Automatisch mit Watchtower aktualisieren
+
+Nach erfolgreicher Veröffentlichung von `latest` auf `main` ruft der
+CI-Job `watchtower-update` die Watchtower-API auf wasp auf. Er läuft nur im
+Upstream-Repository `CTreffOS/phosphor-phreak`, nicht für Pull Requests,
+Forks oder Git-Tags. Der Aufruf filtert auf das Image
+`ghcr.io/ctreffos/phosphor-phreak`; andere Images werden nicht angefordert.
+
+Einmalig im Upstream-Repository unter **Settings → Secrets and variables →
+Actions → New repository secret** `WATCHTOWER_TOKEN` hinterlegen. Der Wert
+ist der Bearer-Token der Watchtower-HTTP-API, nicht der GHCR-Pull-Token und
+nicht der Firmware-Signaturschlüssel. Der Endpoint
+`https://watchtower-wasp.sxda.io/v1/update` muss für GitHub-gehostete Runner
+erreichbar sein und den Image-Filter unterstützen.
+
+Auf dem VPS muss der Manager `ghcr.io/ctreffos/phosphor-phreak:latest`
+verwenden und von Watchtower zur Aktualisierung ausgewählt sein (bei
+`--label-enable` mit `com.centurylinklabs.watchtower.enable: "true"`).
+Bei privaten Images braucht Watchtower außerdem eigene Registry-
+Zugangsdaten. Änderungen an Compose-Konfiguration oder Labels einmalig
+mit `docker compose up -d` anwenden; der API-Aufruf ersetzt das nicht.
+
+Fehlt der API-Token oder schlägt der HTTP-Aufruf fehl, wird der CI-Job rot;
+das veröffentlichte Image bleibt verfügbar. Ein erfolgreicher Aufruf
+bestätigt die HTTP-Anfrage, nicht die Betriebsbereitschaft des Managers.
+Den Erfolg in Watchtower und am Manager prüfen. Ein Firmware-Rollout wird
+dadurch nicht gestartet. Für die Veranstaltung weiter einen geprüften
+Commit-SHA oder Release-Tag statt `latest` verwenden.
+
 ## Von GitLab zu GitHub wechseln
 
 1. Vor dem ersten Firmware-Tag die Schutzregeln und die Signierumgebung
