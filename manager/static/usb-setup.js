@@ -1,6 +1,7 @@
 import { get, post } from "./api.js";
+import { uploadImage } from "./firmware.js";
 import {
-  identityRecord, inspectStand, setupFiles, standChoice, testNetwork, upgradeFiles, usbPlan,
+  APP, PARTITION_TABLE, identityRecord, inspectStand, setupFiles, standChoice, testNetwork, upgradeFiles, usbPlan,
 } from "./usb-stand.js";
 
 const panel = document.getElementById("usb-setup");
@@ -19,9 +20,11 @@ const STANDARD = "standard";
 const refusals = {
   secured: "This stand is hardware-secured; USB setup can't write to it.",
   layout: "This stand has another partition layout or foreign firmware. Use the USB upgrader (python -m firmware.upgrade).",
-  usb: "This image can't consume the USB recovery marker. Choose an image marked for USB.",
+  usbRecovery: "This image has no USB recovery. Choose an image that can be installed over USB.",
   unsigned: "This stand runs signed firmware. Choose a signed image.",
+  unknown: "The Manager doesn't know this stand. Do a USB setup to give this stand a number: enter one.",
   number: "The Manager has another stand number for this stand. Do a USB setup to give this stand a number: enter one.",
+  network: "A USB upgrade keeps the stand's test network. Change it with a USB setup or the stand's setup hotspot, or clear the test network fields.",
 };
 let bundle;
 let images = [];
@@ -49,19 +52,21 @@ async function loadBundle() {
   return { version, fileArray, ESPLoader, Transport };
 }
 
-async function refreshImages(select) {
+async function refreshUsbImages(select) {
   images = await get(library);
   const standard = new Option(`Standard firmware ${bundle.version} (unsigned)`, STANDARD);
-  const options = images.map(({ sha256, version, usb }) => {
+  const options = images.map(({ sha256, version, usb_recovery }) => {
     const option = new Option(
-      `${version} signed · SHA-256 ${sha256.slice(0, 12)}…${usb ? "" : " · network updates only (no USB recovery)"}`,
+      `${version} signed · SHA-256 ${sha256.slice(0, 12)}…${usb_recovery ? "" : " · network updates only (no USB recovery)"}`,
       sha256,
     );
-    option.disabled = !usb;
+    option.disabled = !usb_recovery;
     return option;
   });
   imageChoice.replaceChildren(standard, ...options);
-  imageChoice.value = select ?? images.find(({ usb }) => usb)?.sha256 ?? STANDARD;
+  // The library lists the most recently uploaded image first.
+  const usable = images.filter(({ usb_recovery }) => usb_recovery).map(({ sha256 }) => sha256);
+  imageChoice.value = usable.includes(select) ? select : usable[0] ?? STANDARD;
 }
 
 panel.addEventListener("toggle", async () => {
@@ -74,7 +79,7 @@ panel.addEventListener("toggle", async () => {
   status.textContent = "Loading bundled firmware…";
   try {
     bundle = await loadBundle();
-    await refreshImages();
+    await refreshUsbImages();
     status.textContent = "Ready. Plug in one stand.";
     fields.disabled = false;
   } catch {
@@ -92,17 +97,10 @@ upload.addEventListener("change", async () => {
   fields.disabled = true;
   status.textContent = "Uploading to the firmware library…";
   try {
-    const image = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result.split(",")[1]);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-    const { version, sha256 } = await post(library, { image });
-    await refreshImages(sha256);
-    const usb = images.find((entry) => entry.sha256 === sha256)?.usb;
-    if (!usb) imageChoice.value = STANDARD;
-    status.textContent = usb ? `Firmware ${version} is in the library and selected.`
+    const { version, sha256 } = await uploadImage(file);
+    await refreshUsbImages(sha256);
+    const usable = images.find((entry) => entry.sha256 === sha256)?.usb_recovery;
+    status.textContent = usable ? `Firmware ${version} is in the library and selected.`
       : `Firmware ${version} is in the library, but can't be installed over USB.`;
   } catch (error) {
     status.textContent = `Upload failed: ${error.message}`;
@@ -113,9 +111,9 @@ upload.addEventListener("change", async () => {
 });
 
 function chosenImage() {
-  if (imageChoice.value === STANDARD) return { signed: false, usb: false, label: `standard firmware ${bundle.version}` };
+  if (imageChoice.value === STANDARD) return { signed: false, usbRecovery: false, label: `standard firmware ${bundle.version}` };
   const entry = images.find(({ sha256 }) => sha256 === imageChoice.value);
-  return { signed: true, usb: entry.usb, sha256: entry.sha256, label: `signed firmware ${entry.version}` };
+  return { signed: true, usbRecovery: entry.usb_recovery, sha256: entry.sha256, label: `signed firmware ${entry.version}` };
 }
 
 async function rolloutWarning(mac) {
@@ -138,7 +136,7 @@ async function write(loader, fileArray, progress) {
   for (const { address, data } of fileArray) {
     const readBack = await loader.readFlash(address, data.length);
     if (readBack.length !== data.length || !readBack.every((byte, i) => byte === data[i])) {
-      throw new Error(`Flash verification failed at 0x${address.toString(16)}.`);
+      throw new Error(`Write verification failed at 0x${address.toString(16)}.`);
     }
   }
 }
@@ -156,26 +154,25 @@ form.addEventListener("submit", async (event) => {
     // The chooser must be called while the submit still has user activation.
     const port = await navigator.serial.requestPort();
     const app = image.signed ? await fetchBytes(`${library}/${image.sha256}`, image.sha256)
-      : bundle.fileArray.find(({ address }) => address === 0x20000).data;
+      : bundle.fileArray.find(({ address }) => address === APP).data;
     transport = new bundle.Transport(port);
     loader = new bundle.ESPLoader({ transport, baudrate: 460800 });
     status.textContent = "Connecting to the stand…";
     await loader.main();
-    const table = bundle.fileArray.find(({ address }) => address === 0x8000).data;
+    const table = bundle.fileArray.find(({ address }) => address === PARTITION_TABLE).data;
     const stand = await inspectStand(loader, table);
     const macText = (await loader.chip.readMac(loader)).toLowerCase();
     const mac = macText.replaceAll(":", "");
     const { stands } = await get("/api/stands");
-    const plan = usbPlan(stand, image, choice, stands.find((entry) => entry.mac === mac)?.number ?? null);
+    const plan = usbPlan(stand, image, choice, stands.find((entry) => entry.mac === mac)?.number ?? null, Boolean(wifi));
     if (plan.refused) throw new Error(refusals[plan.refused]);
 
     const warning = await rolloutWarning(mac);
+    const target = plan.number ? ` as Stand ${plan.number}${plan.replace ? ", taking the number from the stand that has it" : ""}`
+      : plan.keeps ? ` as Stand ${plan.keeps} (keeps its number)` : " with the lowest free stand number";
     const preview = plan.mode === "upgrade"
-      ? `USB upgrade of Stand ${plan.number} (${macText}) to ${image.label}.\nIts stand number, test network and stored show stay.`
-      : `USB setup of ${macText}${plan.number ? ` as Stand ${plan.number}${plan.replace ? ", taking the number from the stand that has it" : ""}` : ""} with ${image.label}.\nA new identity record is written; the stored show stays.`;
-    if (plan.mode === "upgrade" && wifi) {
-      throw new Error("A USB upgrade keeps the stand's test network. Clear the test network fields, or enter a stand number for a USB setup.");
-    }
+      ? `USB upgrade of Stand ${plan.number} (${macText}) to ${image.label}.\nIts stand number, test network and stored release stay.`
+      : `USB setup of ${macText}${target} with ${image.label}.\nA new identity record is written; the stored release stays.`;
     if (!window.confirm(`${preview}${warning}\n\nWrite now?`)) {
       status.textContent = "Nothing written.";
       return;

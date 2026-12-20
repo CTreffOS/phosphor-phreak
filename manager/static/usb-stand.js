@@ -1,9 +1,9 @@
 const encoder = new TextEncoder();
-const APP = 0x20000;
+export const APP = 0x20000;
 const SECOND_APP = 0x200000;
 const OTA_DATA = 0xf000;
 const RECOVERY_MARKER = 0x12000;
-const PARTITION_TABLE = 0x8000;
+export const PARTITION_TABLE = 0x8000;
 const IDENTITY = 0x11000;
 
 export function testNetwork(ssid, password) {
@@ -71,16 +71,20 @@ export function identityRecord(number, key, wifi) {
 // the entered number (standChoice) and the number the Manager holds for its
 // MAC. A USB upgrade keeps the identity record and needs a signed image the
 // stand can recover with; anything else is a USB setup (GLOSSARY.md).
-export function usbPlan(stand, image, choice, managerNumber) {
+export function usbPlan(stand, image, choice, managerNumber, network) {
   if (stand.secured) return { refused: "secured" };
   if (stand.layout === "foreign") return { refused: "layout" };
-  if (image.signed && !image.usb) return { refused: "usb" };
+  if (image.signed && !image.usbRecovery) return { refused: "usbRecovery" };
   // Unsigned firmware would silently turn off signature checks on updates.
   if (stand.signed && !image.signed) return { refused: "unsigned" };
   if (stand.layout === "ours" && stand.number !== null && image.signed && choice.number === undefined) {
+    if (managerNumber === null) return { refused: "unknown" };
     if (managerNumber !== stand.number) return { refused: "number" };
+    // The test network lives in the identity record, which an upgrade keeps.
+    if (network) return { refused: "network" };
     return { mode: "upgrade", number: stand.number };
   }
+  if (choice.number === undefined && managerNumber !== null) return { mode: "setup", keeps: managerNumber };
   return { mode: "setup", ...choice };
 }
 
@@ -131,8 +135,12 @@ export async function inspectStand(loader, table) {
   }
   if (!existing.every((byte, i) => byte === table[i])) return stand;
   stand.number = readIdentity(await loader.readFlash(IDENTITY, 64));
+  // Only signed firmware updates over the network, so anything in ota_1 means
+  // the stand ran signed firmware, even if ota_0 is blank, damaged or older.
+  const ranSigned = !erased(await loader.readFlash(SECOND_APP, 24));
   if (erased(header)) {
     stand.layout = "ours";
+    stand.signed = ranSigned;
     return stand;
   }
   // 24-byte image header, 8-byte segment header, then the app descriptor.
@@ -150,7 +158,7 @@ export async function inspectStand(loader, table) {
   const imageEnd = Math.ceil((offset + 1) / 16) * 16 + (header[23] ? 32 : 0);
   const signature = Math.ceil(imageEnd / 4096) * 4096;
   stand.layout = "ours";
-  stand.signed = signature < SECOND_APP && (await loader.readFlash(signature, 4))[0] === 0xe7;
+  stand.signed = ranSigned || (signature < SECOND_APP && (await loader.readFlash(signature, 4))[0] === 0xe7);
   return stand;
 }
 

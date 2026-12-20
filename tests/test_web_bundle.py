@@ -135,17 +135,8 @@ class IdentityRecord(unittest.TestCase):
 
 def browser_stand_choice(number_text, replace):
     """standChoice from usb-stand.js: the provisioning body, or the error shown."""
-    script = (
-        f"import {{ standChoice }} from {json.dumps((ROOT / 'manager/static/usb-stand.js').as_uri())};"
-        "const [text, replace] = JSON.parse(process.argv[1]);"
-        "try { process.stdout.write(JSON.stringify(standChoice(text, replace))); }"
-        "catch (error) { process.stdout.write(JSON.stringify({ error: error.message })); }"
-    )
-    result = subprocess.run(
-        [NODE, "--input-type=module", "-e", script, json.dumps([number_text, replace])],
-        capture_output=True, text=True, check=True,
-    )
-    return json.loads(result.stdout)
+    reply = usb_stand("standChoice", number_text, replace)
+    return reply["value"] if "value" in reply else reply
 
 
 @unittest.skipUnless(NODE, "needs Node.js")
@@ -252,15 +243,15 @@ class SetupFiles(unittest.TestCase):
         ])
 
 
-STANDARD = {"signed": False, "usb": False}
-SIGNED = {"signed": True, "usb": True}
+STANDARD = {"signed": False, "usbRecovery": False}
+SIGNED = {"signed": True, "usbRecovery": True}
 BLANK = {"secured": False, "layout": "blank", "signed": False, "number": None}
 UNSIGNED_7 = {"secured": False, "layout": "ours", "signed": False, "number": 7}
 SIGNED_7 = {"secured": False, "layout": "ours", "signed": True, "number": 7}
 
 
-def plan(stand, image, choice=None, manager_number=None):
-    return usb_stand("usbPlan", stand, image, choice or {}, manager_number)["value"]
+def plan(stand, image, choice=None, manager_number=None, network=False):
+    return usb_stand("usbPlan", stand, image, choice or {}, manager_number, network)["value"]
 
 
 @unittest.skipUnless(NODE, "needs Node.js")
@@ -273,23 +264,31 @@ class UsbPlan(unittest.TestCase):
                 self.assertEqual(plan(stand, SIGNED, manager_number=7), {"mode": "upgrade", "number": 7})
 
     def test_a_usb_upgrade_needs_the_manager_to_hold_the_same_number(self):
-        for manager_number in (None, 8):
+        for manager_number, reason in ((None, "unknown"), (8, "number")):
             with self.subTest(manager_number=manager_number):
                 self.assertEqual(plan(SIGNED_7, SIGNED, manager_number=manager_number),
-                                 {"refused": "number"})
+                                 {"refused": reason})
+
+    def test_a_usb_upgrade_keeps_the_test_network_so_it_refuses_a_new_one(self):
+        self.assertEqual(plan(UNSIGNED_7, SIGNED, manager_number=7, network=True), {"refused": "network"})
+        self.assertEqual(plan(UNSIGNED_7, SIGNED, {"number": 7}, manager_number=7, network=True),
+                         {"mode": "setup", "number": 7})
+
+    def test_a_usb_setup_without_a_number_names_the_number_the_manager_keeps(self):
+        self.assertEqual(plan(UNSIGNED_7, STANDARD, manager_number=7), {"mode": "setup", "keeps": 7})
 
     def test_an_entered_number_a_blank_stand_or_the_standard_firmware_means_a_usb_setup(self):
         for name, stand, image, choice, expected in [
             ("blank, standard", BLANK, STANDARD, {}, {"mode": "setup"}),
             ("blank, signed", BLANK, SIGNED, {}, {"mode": "setup"}),
-            ("set up, standard", UNSIGNED_7, STANDARD, {}, {"mode": "setup"}),
+            ("set up, standard, unknown to the Manager", UNSIGNED_7, STANDARD, {}, {"mode": "setup"}),
             ("number entered", SIGNED_7, SIGNED, {"number": 12},
              {"mode": "setup", "number": 12}),
             ("number taken over", UNSIGNED_7, STANDARD, {"number": 3, "replace": True},
              {"mode": "setup", "number": 3, "replace": True}),
         ]:
             with self.subTest(name):
-                self.assertEqual(plan(stand, image, choice, manager_number=7), expected)
+                self.assertEqual(plan(stand, image, choice, manager_number=None), expected)
 
     def test_a_stand_that_cannot_be_written_safely_is_refused(self):
         for name, stand, image, choice, reason in [
@@ -297,7 +296,7 @@ class UsbPlan(unittest.TestCase):
             ("foreign layout", BLANK | {"layout": "foreign"}, STANDARD, {}, "layout"),
             ("signed to unsigned", SIGNED_7, STANDARD, {}, "unsigned"),
             ("signed to unsigned with a number", SIGNED_7, STANDARD, {"number": 7}, "unsigned"),
-            ("no USB marker", BLANK, {"signed": True, "usb": False}, {}, "usb"),
+            ("no USB recovery", BLANK, {"signed": True, "usbRecovery": False}, {}, "usbRecovery"),
         ]:
             with self.subTest(name):
                 self.assertEqual(plan(stand, image, choice, manager_number=7), {"refused": reason})

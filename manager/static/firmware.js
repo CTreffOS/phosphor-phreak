@@ -249,27 +249,31 @@ function row({ version, size, sha256 }) {
   return item;
 }
 
+// Add a signed image file to the library, where the Manager validates it.
+// Resolves to { sha256, version, size }; also used by the USB setup panel.
+export async function uploadImage(file) {
+  if (file.size > 1966080) throw new Error("Signed image exceeds the 1,966,080-byte slot.");
+  const image = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+  const identity = await post(path, { image });
+  await refreshImages();
+  return identity;
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const file = form.querySelector("input").files[0];
-  if (file.size > 1966080) {
-    result.textContent = "Signed image exceeds the 1,966,080-byte slot.";
-    return;
-  }
   const button = form.querySelector("button");
   button.disabled = true;
   result.textContent = "Validating…";
   try {
-    const image = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result.split(",")[1]);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-    const { version, sha256 } = await post(path, { image });
+    const { version, sha256 } = await uploadImage(file);
     result.textContent = `Verified firmware ${version} in library. SHA-256: ${sha256}`;
     form.reset();
-    await refreshImages();
   } catch (error) {
     result.textContent = `Upload failed: ${error.message}`;
   } finally {

@@ -6,6 +6,7 @@ Firmware application images are built and then signed in GitLab CI only for prot
 
 - **Local signing only** (the earlier decision): the operator built and signed each image on their own machine, with the key backed up offline. Builds depended on one person's setup and tags did not pin what was signed. It remains a fallback with the same key, so stands need no new USB visit if GitLab is unavailable.
 - **Signing key on the Manager**: rejected, because a compromised Manager could then sign and distribute arbitrary code.
+- **Browser USB setup with unsigned firmware only** (an earlier version of this decision): the Manager's USB panel refused signed stands, so moving to signed firmware needed the command line. Dropped so operators can do a USB setup or USB upgrade with signed images in the browser, accepting that these writes trust the Manager (see Consequences).
 - **Signing automatically on every tag**: rejected in favour of a manual job, so a release owner deliberately approves each signature.
 
 ## Consequences
