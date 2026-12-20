@@ -1,9 +1,3 @@
-"""Load the stand logic core (firmware/main/stand.c) on the host with ctypes.
-
-The core is compiled into a shared library that links the native engine, so
-frames come from the same `engine.rs` the firmware uses.
-"""
-
 import ctypes as c
 import subprocess
 import tempfile
