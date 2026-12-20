@@ -5,7 +5,7 @@ import hashlib
 import json
 
 from plan import decode
-from show import DEFAULT, image, loop_ms, preview_image
+from show import DEFAULT, checked_reference, image, loop_ms, preview_image
 
 from .checks import is_count, is_int
 from .stands import seen
@@ -15,9 +15,11 @@ CREATE TABLE IF NOT EXISTS draft (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     version INTEGER NOT NULL,
     places TEXT NOT NULL,
-    cues TEXT NOT NULL
+    cues TEXT NOT NULL,
+    -- The landmark the room map's top edge faces; the map only, not released.
+    top_edge TEXT NOT NULL DEFAULT ''
 );
-INSERT OR IGNORE INTO draft VALUES (1, 1, '[]', '[{cues}]');
+INSERT OR IGNORE INTO draft (id, version, places, cues) VALUES (1, 1, '[]', '[{cues}]');
 CREATE TABLE IF NOT EXISTS releases (
     revision INTEGER PRIMARY KEY,
     approved INTEGER NOT NULL,
@@ -39,11 +41,12 @@ MAX_PLACE_NAME = 40
 
 
 def read_draft(db):
-    row = db.execute("SELECT version, places, cues FROM draft").fetchone()
+    row = db.execute("SELECT version, places, cues, top_edge FROM draft").fetchone()
     return {
         "version": row["version"],
         "places": json.loads(row["places"]),
         "cues": json.loads(row["cues"]),
+        "top_edge": row["top_edge"],
     }
 
 
@@ -102,9 +105,12 @@ def write_draft(db, body):
     if not isinstance(body, dict) or not is_count(body.get("version")):
         raise ValueError("Send the draft with its version.")
     places, cues = checked_draft(body)
+    # A draft sent without the room reference keeps the one stored.
+    top_edge = checked_reference(body["top_edge"]) if "top_edge" in body else None
     updated = db.execute(
-        "UPDATE draft SET version = version + 1, places = ?, cues = ? WHERE version = ?",
-        (json.dumps(places), json.dumps(cues), body["version"]),
+        "UPDATE draft SET version = version + 1, places = ?, cues = ?,"
+        " top_edge = COALESCE(?, top_edge) WHERE version = ?",
+        (json.dumps(places), json.dumps(cues), top_edge, body["version"]),
     )
     return read_draft(db) if updated.rowcount else None
 
@@ -341,7 +347,10 @@ def approve_restore(db, body, now):
 
 
 def reset_draft(db):
-    """Set the draft to the current release's room and cues; None if there's none."""
+    """Set the draft to the current release's room and cues; None if there's none.
+
+    The room reference stays: releases don't carry it.
+    """
     release = current_release(db)
     if release is None:
         return None

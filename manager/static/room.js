@@ -23,6 +23,7 @@ const panel = {
   identify: document.getElementById("place-identify"),
   count: document.getElementById("place-count"),
   reset: document.getElementById("draft-reset"),
+  reference: document.getElementById("room-reference"),
 };
 
 let selected = 0; // index into the draft's places
@@ -85,7 +86,7 @@ function pick(x, y) {
 const moved = (origin, dx, dy) => plan.moved(origin, dx, dy, size());
 
 function draw() {
-  const drawn = plan.drawPlan(canvas);
+  const drawn = plan.drawPlan(canvas, draft.current()?.top_edge);
   if (!drawn) return;
   const { ctx } = drawn;
 
@@ -177,6 +178,8 @@ function select(i) {
 
 function fillPanel() {
   const all = places();
+  if (document.activeElement !== panel.reference) panel.reference.value = draft.current()?.top_edge ?? "";
+  panel.reference.disabled = !draft.current();
   panel.count.textContent = `${all.filter((p) => p.active).length} included / ${all.length} places`;
   panel.add.disabled = all.length >= MAX_PLACES;
   panel.size.disabled = panel.growSubmit.disabled = panel.add.disabled;
@@ -255,6 +258,13 @@ panel.add.addEventListener("click", () => grow(places().length + 1));
 panel.grow.addEventListener("submit", (event) => {
   event.preventDefault();
   grow(panel.size.valueAsNumber);
+});
+
+panel.reference.addEventListener("input", () => {
+  draft.change((d) => {
+    d.top_edge = panel.reference.value.trim();
+  });
+  draw();
 });
 
 panel.select.addEventListener("change", () => select(Number(panel.select.value)));

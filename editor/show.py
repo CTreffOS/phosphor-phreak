@@ -99,15 +99,14 @@ def document(text):
     if not isinstance(cues, list):
         raise TypeError("Missing timeline.")
     preview_image(cues)
-    reference = d.get("top_edge", "")
-    if (
-        not isinstance(reference, str)
-        or len(reference) > 40
-        or not reference.isprintable()
-        and reference
-    ):
+    return nodes, cues, checked_reference(d.get("top_edge", ""))
+
+
+def checked_reference(reference):
+    """The landmark the room map's top edge faces, such as "Stage"; may be empty."""
+    if not isinstance(reference, str) or len(reference) > 40 or not reference.isprintable():
         raise ValueError("Invalid room reference.")
-    return nodes, cues, reference
+    return reference
 
 
 def preview_image(cues):

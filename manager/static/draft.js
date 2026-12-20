@@ -60,7 +60,7 @@ function schedule(delay) {
 }
 
 function body() {
-  return JSON.stringify({ version: draft.version, places: draft.places, cues: draft.cues });
+  return JSON.stringify({ version: draft.version, places: draft.places, cues: draft.cues, top_edge: draft.top_edge });
 }
 
 async function save() {

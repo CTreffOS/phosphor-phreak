@@ -545,7 +545,7 @@ function draw() {
 
 // The plan with each place lit as its stand would be; places not in the show stay dark.
 function drawPreview(scene) {
-  const drawn = plan.drawPlan(ui.plan);
+  const drawn = plan.drawPlan(ui.plan, draft.current()?.top_edge);
   if (!drawn || !scene) return;
   const { ctx, width, height } = drawn;
   for (const place of scene.places) {

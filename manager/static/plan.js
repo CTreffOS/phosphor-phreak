@@ -55,8 +55,9 @@ export function fit(canvas) {
   return { ctx, width, height };
 }
 
-// Draw the empty plan with its grid; returns what fit() returns.
-export function drawPlan(canvas) {
+// Draw the empty plan with its grid and, above it, the landmark its top edge
+// faces (as editor/editor.py marks it); returns what fit() returns.
+export function drawPlan(canvas, reference = "") {
   const fitted = fit(canvas);
   if (!fitted) return null;
   const { ctx, width, height } = fitted;
@@ -80,6 +81,13 @@ export function drawPlan(canvas) {
       ctx.fillText(label, x - 9, height - 14);
       ctx.fillText(label, 10, y + 4);
     }
+  }
+  if (reference) {
+    ctx.font = "12px Hack, monospace";
+    ctx.fillStyle = color("--leaf");
+    ctx.textAlign = "center";
+    ctx.fillText(`↑ ${reference}`, width / 2, 30);
+    ctx.textAlign = "start";
   }
   return fitted;
 }

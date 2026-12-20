@@ -81,6 +81,8 @@ def open_database(path):
     if not any(row["name"] == "adjustment" for row in db.execute("PRAGMA table_info(stands)")):
         db.execute("ALTER TABLE stands ADD COLUMN adjustment INTEGER NOT NULL DEFAULT 100"
                    " CHECK (adjustment BETWEEN 0 AND 100)")
+    if not any(row["name"] == "top_edge" for row in db.execute("PRAGMA table_info(draft)")):
+        db.execute("ALTER TABLE draft ADD COLUMN top_edge TEXT NOT NULL DEFAULT ''")
     if not any(row["name"] == "clock_epoch" for row in db.execute("PRAGMA table_info(firmware_trial)")):
         db.execute("ALTER TABLE firmware_trial ADD COLUMN clock_epoch TEXT NOT NULL DEFAULT ''")
     columns = {row["name"] for row in db.execute("PRAGMA table_info(device_test)")}
