@@ -130,7 +130,10 @@ kleingeschrieben, mit Bindestrichen statt Sonderzeichen und auf 63 Zeichen
 begrenzt; `v0.4.0` wird also `git-v0-4-0`. Der Image-Job veröffentlicht erst
 nach erfolgreichen Tests. Er nutzt Docker Buildx auf frischen
 GitHub-gehosteten Ubuntu-Runnern, keine eigenen Runner. Der Image-Build
-benötigt keine Flotten- oder Signaturschlüssel.
+entfernt vor dem Start von BuildKit die unbenutzten vorinstallierten
+Android-, .NET- und Swift-SDKs, damit das große ESP-IDF-Image Platz zum
+Entpacken hat; der freie Speicher steht davor und danach im Job-Log.
+Der Image-Build benötigt keine Flotten- oder Signaturschlüssel.
 
 Im GitHub-Repository Actions aktivieren; die Organisation muss das
 Veröffentlichen von Packages mit dem `GITHUB_TOKEN` erlauben. Der Workflow

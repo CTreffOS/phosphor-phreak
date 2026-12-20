@@ -57,6 +57,25 @@ class CI(unittest.TestCase):
         self.assertEqual(login["with"]["registry"], "ghcr.io")
         self.assertEqual(login["with"]["password"], "${{ secrets.GITHUB_TOKEN }}")
 
+    def test_both_image_jobs_reclaim_disk_before_starting_buildkit(self):
+        for name in ("manager-image-check", "manager-image"):
+            with self.subTest(job=name):
+                steps = self.ci["jobs"][name]["steps"]
+                cleanup = step(self.ci["jobs"][name], "Free disk space for ESP-IDF")
+                builder = next(
+                    s for s in steps
+                    if s.get("uses", "").startswith("docker/setup-buildx-action@")
+                )
+                self.assertLess(steps.index(cleanup), steps.index(builder))
+                self.assertEqual(
+                    cleanup["run"].splitlines(),
+                    [
+                        "df -h /",
+                        "sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /usr/share/swift",
+                        "df -h /",
+                    ],
+                )
+
     def test_actions_are_pinned_and_jobs_use_ephemeral_hosted_runners(self):
         for flow in (self.ci, self.firmware):
             for job in flow["jobs"].values():
