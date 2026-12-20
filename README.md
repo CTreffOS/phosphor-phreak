@@ -442,7 +442,7 @@ von 4 MB Flash und einem SK6812-Streifen mit zwölf GRBW-Pixeln an GPIO3 aus.
 Diese Annahmen am ersten Board prüfen.
 
 1. `idf.py -C firmware set-target esp32c3`, dann
-   `idf.py -C firmware -DPROJECT_VER=0.3.3 build`. Ein Build passt für alle
+   `idf.py -C firmware -DPROJECT_VER=0.4.0 build`. Ein Build passt für alle
    Stände und enthält kein Geheimnis.
 2. Stand per USB anschließen und
    `.venv/bin/python firmware/provision.py` starten. Das Skript liest die MAC,

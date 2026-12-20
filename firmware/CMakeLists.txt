@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 if(NOT DEFINED PROJECT_VER)
-    set(PROJECT_VER "0.3.3")
+    set(PROJECT_VER "0.4.0")
 endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(phosphor_phreak)
