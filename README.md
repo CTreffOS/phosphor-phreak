@@ -31,6 +31,32 @@ Weißkanal. **Apply cue** übernimmt eine Bearbeitung in den Entwurf.
 Raumplan, Gerätezuordnung und Timeline gemeinsam. Frühere Raumpläne lassen
 sich als Projekt mit dem lila Standardpuls öffnen.
 
+## Kurzbefehle mit just
+
+Die häufigsten Abläufe stehen in `justfile` (setzt [just](https://just.systems/)
+voraus). `just --list` zeigt alle Rezepte:
+
+- `just engine` / `just wasm` baut den nativen Vorschau-Engine bzw. die
+  WebAssembly-Version; `just test` baut den nativen Engine und startet die
+  Python-Testsuite.
+- `just firmware` baut die ESP32-C3-Firmware, `just firmware-signed` baut,
+  signiert und prüft das signierte Image mit den Schlüsseln unter
+  `~/.config/phosphor-phreak` und gibt den SHA-256 aus.
+- `just flash` richtet einen Stand per USB ein und flasht ihn. `just flash-loop`
+  macht dasselbe nacheinander für mehrere Stände; `just flash-wifi` bzw.
+  `just flash-loop-wifi` ersetzen zusätzlich einmalig das gespeicherte
+  Testnetz. Zusätzliche Optionen wie `--port`, `--number` oder `--replace`
+  werden durchgereicht, z. B. `just flash-loop --port /dev/ttyACM0`.
+- `just upgrade /dev/ttyACM0` spielt den signierten Build per USB auf einen
+  bereits eingerichteten Stand.
+
+Variablen lassen sich beim Aufruf überschreiben:
+`just version=0.4.1 firmware`, `just idf=/pfad/zu/idf.sh firmware` oder
+`just keys=/pfad/zu/schluesseln firmware-signed`. Der IDF-Befehl ist
+standardmäßig `~/code/esp/scripts/v5.5.7/idf.sh` und kann alternativ über die
+Umgebungsvariable `IDF` gesetzt werden, z. B.
+`IDF=/pfad/zu/idf.sh just firmware`.
+
 ## Manager auf dem VPS
 
 Der **Manager** läuft als Container hinter dem vorhandenen Traefik im
