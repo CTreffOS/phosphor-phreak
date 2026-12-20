@@ -1,0 +1,123 @@
+stages:
+  - build
+  - sign
+
+manager-image:
+  stage: build
+  image:
+    name: moby/buildkit:rootless
+    entrypoint: [""]
+  variables:
+    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - |
+      set -eu
+      output=type=cacheonly
+      if [ "$CI_PIPELINE_SOURCE" != merge_request_event ]; then
+        mkdir -p "$HOME/.docker"
+        auth=$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')
+        printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CI_REGISTRY" "$auth" > "$HOME/.docker/config.json"
+        if [ -n "${CI_COMMIT_TAG:-}" ]; then
+          tag="git-$CI_COMMIT_REF_SLUG"
+          case "$CI_COMMIT_TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) version="${CI_COMMIT_TAG#v}" ;;
+          esac
+        else
+          tag=latest
+        fi
+        output="type=image,\"name=$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA,$CI_REGISTRY_IMAGE:$tag\",push=true"
+      fi
+      buildctl-daemonless.sh build --frontend dockerfile.v0 \
+        --local context=. --local dockerfile=. --opt filename=manager/Dockerfile \
+        --opt "build-arg:FIRMWARE_VERSION=${version:-}" \
+        --output "$output"
+
+.firmware-release:
+  image:
+    name: espressif/idf:v5.5.6
+    entrypoint: [""]
+  # The build runs on the protected runner too: firmware-sign signs its output
+  # as it is, so a shared runner could otherwise get its own code signed.
+  tags:
+    - firmware-signing
+  variables:
+    FIRMWARE_BUILD: firmware/build/ci-signed
+    # Keep in step with the rust image in manager/Dockerfile.
+    RUST_TOOLCHAIN: "1.100.1"
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+
+firmware-build:
+  extends: .firmware-release
+  stage: build
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      set -eo pipefail
+      git fetch origin "$CI_DEFAULT_BRANCH"
+      git merge-base --is-ancestor "$CI_COMMIT_SHA" FETCH_HEAD
+      version="${CI_COMMIT_TAG#v}"
+      # The app descriptor holds the version in 32 bytes, NUL included.
+      test "${#version}" -le 31
+
+      curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init.sh https://sh.rustup.rs
+      sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path \
+        --default-toolchain "$RUST_TOOLCHAIN" --target riscv32imc-unknown-none-elf
+      export PATH="$HOME/.cargo/bin:$PATH"
+      . /opt/esp/idf/export.sh
+      out="$CI_PROJECT_DIR/$FIRMWARE_BUILD"
+      idf.py -C firmware -B "$out" -DSDKCONFIG="$out/sdkconfig" \
+        '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.signed' \
+        -DIDF_TARGET=esp32c3 -DPROJECT_VER="$version" build
+  artifacts:
+    access: maintainer
+    expire_in: 30 days
+    paths:
+      - $FIRMWARE_BUILD/phosphor_phreak.bin
+      - $FIRMWARE_BUILD/config/sdkconfig.json
+
+firmware-sign:
+  extends: .firmware-release
+  stage: sign
+  # In the rule itself, so it can never fall back to starting on its own.
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+      when: manual
+      allow_failure: false
+  needs:
+    - job: firmware-build
+      artifacts: true
+  environment:
+    name: firmware-signing
+  variables:
+    GIT_STRATEGY: empty
+  secrets:
+    FIRMWARE_SIGNING_KEY:
+      gitlab_secrets_manager:
+        name: firmware_signing_key
+    FIRMWARE_PUBLIC_KEY:
+      gitlab_secrets_manager:
+        name: firmware_public_key
+  script:
+    - |
+      set -eo pipefail
+      umask 077
+      . /opt/esp/idf/export.sh
+      cd "$CI_PROJECT_DIR/$FIRMWARE_BUILD"
+      python -m espsecure sign_data --version 2 \
+        --keyfile "$FIRMWARE_SIGNING_KEY" --output signed.bin phosphor_phreak.bin
+      # The application slot (manager/firmware.py SLOT, partitions.csv).
+      test "$(wc -c < signed.bin)" -le 1966080
+      python -m espsecure verify_signature --version 2 \
+        --keyfile "$FIRMWARE_PUBLIC_KEY" signed.bin
+      sha256sum signed.bin | tee SHA256SUMS
+  artifacts:
+    access: maintainer
+    expire_in: 30 days
+    paths:
+      - $FIRMWARE_BUILD/signed.bin
+      - $FIRMWARE_BUILD/SHA256SUMS

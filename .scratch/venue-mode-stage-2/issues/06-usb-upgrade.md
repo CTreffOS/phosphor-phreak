@@ -1,6 +1,6 @@
 # 06: USB upgrade
 
-Spec: [Stage 2](../spec.md), stories 21–22, 41. ADRs 0002 and 0003.
+Spec: [Stage 2](../spec.md), stories 21–22, 41. ADRs 0002 and 0004.
 
 **What to build:** A maintainer can upgrade an existing Stage 1 stand over USB to a build carrying the trusted firmware verifier while preserving its identity and stored playback.
 

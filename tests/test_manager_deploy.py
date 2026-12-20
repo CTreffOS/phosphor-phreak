@@ -117,7 +117,7 @@ class Image(unittest.TestCase):
         return stages
 
     def test_the_engine_stage_builds_engine_rs_for_wasm_with_the_native_script(self):
-        engine, python = self.stages()
+        engine, *_, runtime = self.stages()
         self.assertTrue(
             any(
                 "editor/build-engine.sh" in line and "--target wasm32-unknown-unknown" in line
@@ -125,7 +125,7 @@ class Image(unittest.TestCase):
                 if line.startswith("RUN")
             )
         )
-        copied = [line for line in python if line.startswith("COPY --from=")]
+        copied = [line for line in runtime if line.startswith("COPY --from=engine ")]
         self.assertEqual(
             copied, ["COPY --from=engine /src/engine.wasm manager/static/engine.wasm"]
         )

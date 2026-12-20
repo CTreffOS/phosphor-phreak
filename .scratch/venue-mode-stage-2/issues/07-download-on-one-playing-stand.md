@@ -1,6 +1,6 @@
 # 07: Download on one playing stand
 
-Spec: [Stage 2](../spec.md), stories 26–28, 33, 37. ADRs 0002 and 0003.
+Spec: [Stage 2](../spec.md), stories 26–28, 33, 37. ADRs 0002 and 0004.
 
 **What to build:** Choose a playing stand in Stands and watch it download and verify a signed application while the show continues. This slice stops before switching the boot image.
 

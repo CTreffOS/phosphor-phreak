@@ -29,7 +29,11 @@ The Manager (`manager/`) runs with the editor modules on the path and one worker
 `PYTHONPATH=editor .venv/bin/uvicorn --factory manager.app:create_app --workers 1`,
 with `MANAGER_DATABASE` and `MANAGER_FLEET_KEY` (a hex key file) set. Its
 Timeline preview needs `sh manager/build-wasm.sh` (the engine as WebAssembly,
-kept out of Git; the Docker image builds its own).
+kept out of Git; the Docker image builds its own). Its **USB setup** panel
+needs `manager/static/usb/` (the standard firmware exported by
+`firmware/web_bundle.py`, plus esptool-js), which only the Docker image
+builds; without it the panel says the files are unavailable. The VPS pulls
+that image from GitLab CI instead of building it.
 
 The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
 `tests/test_stand.py` (the clock), `tests/test_stand_playback.py`

@@ -153,6 +153,28 @@
         <h3 class="section">Draft room map</h3>
       </details>
       <div>
+    <details id="usb-setup">
+      <summary>USB setup</summary>
+      <p>Install standard firmware on one ESP32-C3 stand over USB. Stands with signed firmware need the USB upgrader (<code>python -m firmware.upgrade</code>).</p>
+      <form id="usb-setup-form" autocomplete="off">
+        <fieldset id="usb-setup-fields" disabled>
+          <fieldset>
+            <legend>Stand number</legend>
+            <label>Number <input id="usb-number" type="text" inputmode="numeric" maxlength="2" size="3"></label>
+            <label><input id="usb-replace" type="checkbox"> Take this number from the stand that has it</label>
+            <p>Leave the number blank: a known stand keeps its number, a new one gets the lowest free number. To replace a broken stand, enter its number and tick the box.</p>
+          </fieldset>
+          <fieldset>
+            <legend>Optional WPA2 test network</legend>
+            <label>SSID <input id="usb-ssid" type="text"></label>
+            <label>Password <input id="usb-password" type="password" autocomplete="new-password"></label>
+            <p>Leave both fields blank to keep the saved test network.</p>
+          </fieldset>
+          <button type="submit" class="primary">Choose USB port and flash</button>
+        </fieldset>
+      </form>
+      <p id="usb-setup-status" role="status"></p>
+    </details>
     <details id="firmware-library">
       <summary>Firmware images</summary>
       <p>Upload a signed ESP32-C3 application (up to 1,966,080 bytes). Uploading never starts an update.</p>

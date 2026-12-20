@@ -86,8 +86,8 @@ main:has(#room:not([hidden]), #timeline:not([hidden]), #stands:not([hidden])) { 
   display: block; width: 100%; min-height: 44px; margin: 0;
   accent-color: var(--leaf); touch-action: pan-y;
 }
-#firmware-library, #firmware-updates { margin-bottom: 12px; overflow-wrap: anywhere; }
-#firmware-library summary { cursor: pointer; font-weight: bold; }
+#usb-setup, #firmware-library, #firmware-updates { margin-bottom: 12px; overflow-wrap: anywhere; }
+#usb-setup summary, #firmware-library summary { cursor: pointer; font-weight: bold; }
 #firmware-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #firmware-upload input { max-width: 100%; }
 #firmware-images { list-style: none; padding: 0; }

@@ -1,11 +1,10 @@
-# The Manager on the VPS: `git pull && docker compose up -d --build`.
+# The Manager on the VPS, from the image GitLab CI built:
+# `git pull && docker compose pull && docker compose up -d`.
 # Settings come from .env next to this file (outside Git); see .env.example.
 
 services:
   manager:
-    build:
-      context: .
-      dockerfile: manager/Dockerfile
+    image: ${MANAGER_IMAGE:?put the Manager image GitLab CI pushed into .env}
     restart: unless-stopped
     # No host ports: Traefik reaches it on proxy-net.
     networks:

@@ -3,6 +3,7 @@ import * as release from "./release.js";
 import * as room from "./room.js";
 import * as stands from "./stands.js";
 import * as timeline from "./timeline.js";
+import "./usb-setup.js";
 
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 const views = { room, timeline, stands, release };

@@ -1,6 +1,6 @@
 # 05: Signed image library
 
-Spec: [Stage 2](../spec.md), stories 22–25, 38. ADR 0003.
+Spec: [Stage 2](../spec.md), stories 22–25, 38. ADR 0004.
 
 **What to build:** A maintainer can build and sign one ESP32-C3 application locally. An operator can upload it to Stands, inspect its identity and manage images without initiating any firmware changes.
 

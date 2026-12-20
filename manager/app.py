@@ -356,7 +356,10 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
                 number = stands.provision(db, mac, number, replace)
         except stands.Refused as e:
             return JSONResponse({"error": str(e)}, status_code=409)
-        return JSONResponse({"number": number, "key": stand_key(mac).hex()})
+        return JSONResponse(
+            {"number": number, "key": stand_key(mac).hex()},
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def get_stands(request):
         now = manager_now()

@@ -1,6 +1,6 @@
 # 08: Confirm or roll back
 
-Spec: [Stage 2](../spec.md), stories 27, 29–31, 35, 37–39. ADR 0003.
+Spec: [Stage 2](../spec.md), stories 27, 29–31, 35, 37–39. ADR 0004.
 
 **What to build:** Complete one authorized update. The stand proves that the expected firmware resumed playback or attempts local rollback when viable; an unresolved outcome remains unknown. The operator checks the lights before any further updates.
 

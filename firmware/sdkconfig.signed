@@ -4,5 +4,5 @@ CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
 CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
 # Startup signature check includes IDF's RSA and running-key lookup.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
-# Sign separately on the maintainer's machine.
+# Sign separately, off the Manager: the firmware-sign job in .gitlab-ci.yml, or locally (README).
 # CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES is not set

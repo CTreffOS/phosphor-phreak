@@ -100,9 +100,27 @@ Einmalig auf dem VPS:
    Anführungszeichen als `MANAGER_HTPASSWD` eintragen.
 3. DNS: A- und AAAA-Eintrag für `manager.phosphor-phreak.de` auf den VPS.
 
-Bereitstellen und aktualisieren, im Checkout auf dem VPS:
-`git pull && docker compose up -d --build`. Eine laufende Show auf den
-Ständen bemerkt einen Neustart des Managers nicht.
+Der VPS baut nichts selbst, sondern zieht das Manager-Image aus der GitLab
+Container Registry. GitLab CI baut es (samt Standard-Firmware für das
+USB-Setup) für Merge Requests nur zur Probe. Der Default-Branch
+veröffentlicht `latest` und den vollen Commit-SHA; Git-Tags veröffentlichen
+`git-<tag-slug>` und den Commit-SHA. Bei Tags wie `v0.4.0` trägt die
+Standard-Firmware im Image die Version `0.4.0`. Die Registry muss für das
+Projekt aktiviert sein und der Runner Rootless BuildKit unterstützen. Der
+Image-Build benötigt keine Flotten- oder Signaturschlüssel.
+
+Einmal auf dem VPS im GitLab-Projekt einen Deploy-Token nur mit
+`read_registry` anlegen und `docker login registry.gitlab.com` (bzw. die
+Registry der eigenen GitLab-Instanz) mit ihm ausführen. In `.env`
+`MANAGER_IMAGE` auf das Image setzen, für die Veranstaltung auf einen Tag
+oder Commit-SHA statt `latest`.
+
+Bereitstellen und aktualisieren, im Checkout auf dem VPS (gegebenenfalls
+vorher `MANAGER_IMAGE` anpassen):
+`git pull && docker compose pull && docker compose up -d`. Eine laufende
+Show auf den Ständen bemerkt einen Neustart des Managers nicht. Ein neues
+Image kann auch eine neue Standard-Firmware für das USB-Setup enthalten;
+sie vor weiteren Einrichtungen an einem Stand prüfen.
 
 Sichern auf den Laptop, vor und während der Veranstaltung (Datenbank und
 Flottenschlüssel in einem tar, auch bei laufendem Manager):
@@ -120,8 +138,9 @@ Wiederherstellen auf einem neuen VPS (leeres Volume, vor dem ersten
 wie beschrieben, Schritt 1 ersetzen durch
 `tar xOf manager-….tar fleet_key | ssh vps "sudo sh -c 'umask 077; set -C; cat > /etc/phosphor-phreak/fleet.key' && sudo chown 10001:10001 /etc/phosphor-phreak/fleet.key"`
 (vorher `/etc/phosphor-phreak` wie in Schritt 1 anlegen), dann
-`tar xOf manager-….tar manager.sqlite3 | ssh vps 'cd phosphor-phreak && docker compose build && docker compose run --rm -T manager sh -c "cat > /data/manager.sqlite3"'`
-und `git pull && docker compose up -d --build` wie gewohnt. Der Container
+`tar xOf manager-….tar manager.sqlite3 | ssh vps 'cd phosphor-phreak && docker compose pull && docker compose run --rm -T manager sh -c "cat > /data/manager.sqlite3"'`
+und `git pull && docker compose pull && docker compose up -d` wie gewohnt
+(Registry-Login und `MANAGER_IMAGE` wie oben). Der Container
 schreibt die Datenbank als UID 10001, sodass der Manager sie öffnen kann.
 
 Bereitschaft prüfen, bevor Stände den Manager nutzen:
@@ -154,10 +173,11 @@ USB-Rettung ist erst nach Hardwareprüfung belegt, nicht vorausgesetzt. Bei
 gewöhnlichen Fehlern bleibt der lokale Rollback nach 120 Sekunden vorgesehen,
 sofern er möglich ist.
 
-Einmal auf dem Build-Rechner im Projektverzeichnis (Python-Umgebung aus
-`requirements.txt`, esptool 5.6.0): einen eigenen RSA-3072-Schlüssel für
-ESP-IDF-Signaturen v2 erzeugen. Der Flottenschlüssel bleibt ausschließlich
-für die Anmeldung der Stände zuständig.
+Falls noch kein Firmware-Signaturschlüssel existiert, einmal auf dem
+Build-Rechner im Projektverzeichnis (Python-Umgebung aus `requirements.txt`,
+esptool 5.6.0) einen eigenen RSA-3072-Schlüssel für ESP-IDF-Signaturen v2
+erzeugen. Der Flottenschlüssel bleibt ausschließlich für die Anmeldung der
+Stände zuständig.
 
 ```sh
 umask 077
@@ -169,9 +189,11 @@ mkdir -p "$keys"
 ```
 
 `firmware-signing.pem` separat auf einem verschlüsselten Offline-Datenträger
-sichern und die Wiederherstellung prüfen. Nie auf den VPS, ins Repository,
-in Build-Artefakte oder Logs kopieren. Verlust oder Wechsel kann einen
-USB-Besuch an jedem Stand erfordern.
+sichern und die Wiederherstellung prüfen. Den privaten Schlüssel nur lokal
+oder im unten beschriebenen GitLab Secrets Manager verwenden. Nie auf den
+VPS, ins Repository, in Build-Artefakte oder Logs kopieren. Verwenden die
+Stände schon signierte Firmware, den bestehenden Schlüssel übernehmen:
+Ein Wechsel erfordert eine erneute USB-Installation.
 
 Nur `firmware_public.pem` auf dem VPS unter
 `/etc/phosphor-phreak/firmware_public.pem` ablegen (für UID 10001 lesbar).
@@ -181,11 +203,47 @@ Manager wie oben neu bereitstellen. Bei Wiederherstellung auch diesen
 `MANAGER_FIRMWARE_PUBLIC_KEY` setzen. Fehlt der Schlüssel, bleiben Uploads
 gesperrt. Die Datenbank enthält die hochgeladenen Anwendungen.
 
-Je Version einmal lokal bauen (ESP-IDF und Rust wie unten; frisches
-Build-Verzeichnis, Versionsnummer anpassen). Die zusätzliche Konfiguration
-aktiviert die Signaturprüfung bei Updates ohne Hardware Secure Boot.
-ESP-IDF verwendet dafür den öffentlichen Schlüssel im Signaturblock der
-laufenden, ursprünglich per USB installierten Anwendung.
+### GitLab für Firmware-Signaturen einrichten
+
+1. Im GitLab-Projekt `v*` als geschützte Tags einrichten. Nur die für
+   Firmware-Releases zuständigen Personen dürfen diese Tags erstellen.
+   Den Default-Branch und Änderungen an `.gitlab-ci.yml` über Reviews schützen.
+2. Einen projektspezifischen, geschützten Docker-Runner (GitLab Runner 19.0
+   oder neuer) mit dem Tag `firmware-signing` registrieren. Keine Jobs ohne
+   Tag, keine Merge Requests, keinen privilegierten Modus oder gemeinsam
+   genutzte Arbeitsverzeichnisse für diesen Runner erlauben. Auf ihm laufen
+   `firmware-build` und `firmware-sign`: Der Signierjob signiert die Ausgabe
+   des Build-Jobs unverändert, deshalb darf auch der Build nicht auf einem
+   gemeinsam genutzten Runner laufen.
+3. Die GitLab-Umgebung `firmware-signing` schützen und den manuellen Job
+   nur für die für Firmware-Releases zuständigen Personen freigeben.
+   Im [GitLab Secrets Manager](https://docs.gitlab.com/ci/secrets/secrets_manager/)
+   (Premium/Ultimate) die beiden **Projekt-Secrets** `firmware_signing_key`
+   (Inhalt von `firmware-signing.pem`) und `firmware_public_key` (Inhalt des
+   bereits für den Manager verwendeten `firmware_public.pem`) anlegen. Beide
+   auf die Umgebung `firmware-signing` einschränken und die Berechtigung
+   zum Lesen und Ändern der Secrets entsprechend beschränken.
+   Keine CI/CD-Variablen oder manuellen Job-Parameter für den privaten
+   Schlüssel anlegen und keine Debug-Traces für den Signierjob aktivieren.
+
+Für einen Release einen geschützten Tag wie `v0.4.0` auf einem geprüften
+Commit des Default-Branches erstellen. `firmware-build` baut zuerst ohne
+Schlüssel; anschließend `firmware-sign` manuell starten. Die Firmware-Version
+entspricht dem Tag ohne `v`. `signed.bin` und `SHA256SUMS` aus dem Signierjob,
+für USB zusätzlich `phosphor_phreak.bin` und `config/sdkconfig.json` aus dem
+Build-Job **derselben Pipeline**, herunterladen und zusammen aufbewahren.
+Die CI-Artefakte haben eine Aufbewahrungsfrist von 30 Tagen.
+Nur `signed.bin` ist für den Upload bestimmt. Den SHA-256-Wert vor dem
+Upload prüfen (`sha256sum -c SHA256SUMS`). GitLab veröffentlicht keine
+Firmware auf den Ständen.
+
+### Alternativ lokal bauen und signieren
+
+Die zusätzliche Build-Konfiguration aktiviert die Signaturprüfung bei
+Updates ohne Hardware Secure Boot. ESP-IDF verwendet dafür den öffentlichen
+Schlüssel im Signaturblock der laufenden, ursprünglich per USB installierten
+Anwendung. ESP-IDF und Rust wie unten einrichten, ein frisches
+Build-Verzeichnis verwenden und die Versionsnummer anpassen.
 
 ```sh
 keys="$HOME/.config/phosphor-phreak"
@@ -235,9 +293,11 @@ und Helligkeit festhalten. Einen bekannten funktionierenden signierten
 Build samt `config/sdkconfig.json`, `phosphor_phreak.bin`, `signed.bin`,
 SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
 
-1. Wie oben frisch bauen, signieren und prüfen. Den öffentlichen Schlüssel
-   aus der eigenen gesicherten Quelle nehmen. Nur den gewünschten Stand
-   anschließen, Port prüfen und aus dem Projektverzeichnis ausführen:
+1. Wie oben frisch bauen, signieren und prüfen oder die geprüften Dateien
+   aus derselben GitLab-Pipeline in einem Verzeichnis (`$out`) zusammenführen.
+   Den öffentlichen Schlüssel aus der eigenen gesicherten Quelle nehmen.
+   Nur den gewünschten Stand anschließen, Port prüfen und aus dem
+   Projektverzeichnis ausführen:
 
    ```sh
    .venv/bin/python -m firmware.upgrade --build "$out" \
@@ -303,6 +363,27 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
    auszuschließen.
 
 ## Show-Firmware per USB einrichten
+
+### Im Manager
+
+Im Manager aus dem Container-Image **Stands → USB setup** in Chrome oder Edge
+über HTTPS öffnen (lokal geht auch `localhost`). Einen ESP32-C3-Stand mit 4 MB
+Flash anschließen und **Choose USB port and flash** wählen. Ohne Nummer
+behält ein bekannter Stand seine Standnummer, ein neuer erhält die kleinste
+freie. Für einen Ersatzstand die Nummer des defekten Stands eintragen und
+**Take this number from the stand that has it** ankreuzen (wie `--number`
+und `--replace` auf der Kommandozeile). Nach der Prüfung den Streifen kontrollieren
+und den Aufkleber mit der angezeigten Standnummer anbringen. Falls der
+Browser beim Verbinden scheitert, BOOT halten, Reset kurz drücken und den
+Port erneut auswählen.
+
+Optional SSID und WPA2-Passwort des Testnetzes angeben. Der Browser schreibt
+beide nur über USB; leer gelassen bleibt das gespeicherte Testnetz erhalten.
+Das Web-Setup ist für die Standard-Firmware gedacht. Für Stände mit
+signierter Firmware gilt der USB-Upgrader (`python -m firmware.upgrade`,
+Aufrüstungs- und Rettungsablauf oben).
+
+### Auf der Kommandozeile
 
 Voraussetzung: aktiviertes ESP-IDF-Build-Environment für ESP32-C3 (zuletzt
 geprüft mit ESP-IDF 5.5.6; `idf.py --version` zeigt die aktive Version),
