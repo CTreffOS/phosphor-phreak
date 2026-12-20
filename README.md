@@ -249,9 +249,9 @@ SHA-256 und zugehörigem öffentlichen Schlüssel zur Rettung aufbewahren.
    Vorgang gibt es keinen automatischen Rücksprung zur vorigen Anwendung.
    Lässt sich die bisherige Anwendung bei einem unterbrochenen Rollback nicht
    verifizieren, bleibt das Update gesperrt; den Stand isoliert per USB retten.
-   Ein Reset während der noch nicht dauerhaft gespeicherten Bestätigung führt
-   vorsichtshalber ebenfalls zum Rollback, auch wenn der neue Slot schon als
-   gültig markiert wurde.
+    Ein Reset während der noch nicht dauerhaft gespeicherten Bestätigung soll
+    vorsichtshalber ebenfalls einen Rollback auslösen, sofern möglich, auch wenn
+    der neue Slot schon als gültig markiert wurde. Der Erfolg ist nicht garantiert.
    Nach einer fehlgeschlagenen oder abgelaufenen Schaltfreigabe versucht der
    Stand, die bisherige Bootauswahl wiederherzustellen, und startet nicht
    selbständig in das Versuchsziel neu. Bootet bei einem Stromausfall während
