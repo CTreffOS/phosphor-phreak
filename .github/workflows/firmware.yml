@@ -106,9 +106,9 @@ jobs:
           cd "$trusted"
           sha256sum -c - <<'PINS'
           6324faed6d558b4e1aebbc94c2a915d6d5dcde3ce6d68d722fe0f6a49db335c7  firmware/bundle.py
-          bc070d68842347c0ec53e3623a255b72c443fb3c6e6ed7696fc302c66e7c7723  manager/firmware.py
-          d69131d26b412df5110f1f0438aeeb9750c56caf1e6aab28465c9c965210c6f7  pyproject.toml
-          c29db0b4c85ed4622d913d704946658255ef0a9f0d9b6caa394d472a7895005f  uv.lock
+          48cef904b8a697e44a545069b3c7999e3b733506d7df9e6c30f76ac83a44a3af  manager/firmware.py
+          b36eacd10f4fc05db0819cf91834317399d9829ac615285a64dbe330ce138dce  pyproject.toml
+          52c19643739f57ac319be4f47b05f763f8f60480b284f1a6dfea4d05b1fce30d  uv.lock
           PINS
           touch "$trusted/firmware/__init__.py" "$trusted/manager/__init__.py"
           uv sync --project "$trusted" --locked --no-dev --no-install-project --python 3.13

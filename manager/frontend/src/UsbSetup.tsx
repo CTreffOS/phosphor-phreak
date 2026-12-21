@@ -3,10 +3,16 @@ import { useState } from "react";
 import { message } from "./api";
 import { uploadBundle, type Image } from "./firmwareApi";
 import { loadUsbLibrary, install } from "./usb";
+import type { UsbMode } from "./usb-stand";
+import { FleetSummary } from "./FleetSummary";
 
 const usbBundle = (image: Image) => image.bundle && image.usb_recovery;
 type Props = { images: Image[]; refresh: () => Promise<Image[] | null>; error: string };
+const modes = [["auto", "Auto"], ["setup", "Set up"], ["upgrade", "Upgrade"]] as const;
 export function UsbSetup({ images, refresh, error }: Props) {
+  const [mode, setMode] = useState<UsbMode>("auto");
+  const [manualNumber, setManualNumber] = useState(false);
+  const [network, setNetwork] = useState(false);
   const [usb, ready] = useState<Awaited<ReturnType<typeof loadUsbLibrary>>>();
   const [selected, choose] = useState("");
   const bundles = images.filter(usbBundle);
@@ -67,19 +73,15 @@ export function UsbSetup({ images, refresh, error }: Props) {
         if (e.currentTarget.open) void open();
       }}
     >
-      <summary>USB setup</summary>
-      <p>
-        Install firmware on one ESP32-C3 stand over USB. A set-up stand that gets a signed image keeps its
-        stand number, test network and stored release (USB upgrade); otherwise the stand is set up and
-        registered (USB setup). The mode is shown before anything is written.
-      </p>
-      <p>
-        The browser writes the image the Manager supplies. To check a signed image against your own public key
-        instead, use the USB upgrader (<code>python -m firmware.upgrade</code>).
-      </p>
+      <FleetSummary icon="usb" title="USB setup">{busy ? "Busy" : "ESP32-C3"}</FleetSummary>
       <form
         id="usb-setup-form"
         autoComplete="off"
+        hidden={!usb}
+        onReset={() => {
+          setManualNumber(false);
+          setNetwork(false);
+        }}
         onSubmit={async (e) => {
           e.preventDefault();
           if (busy || !usb || missing || error) return;
@@ -96,6 +98,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
                 label: `signed firmware ${entry.version}`,
               },
               e.currentTarget,
+              mode,
               report,
             );
           } finally {
@@ -103,78 +106,101 @@ export function UsbSetup({ images, refresh, error }: Props) {
           }
         }}
       >
-        <fieldset id="usb-setup-fields" disabled={busy} className="grid gap-3">
-          <fieldset>
-            <legend>Firmware</legend>
-            <label>
-              Signed bundle
-              <select id="usb-image" value={selected} onChange={(e) => choose(e.target.value)}>
-                {missing && <option disabled value={selected}>Choose a signed bundle</option>}
-                {bundles.map((i) => (
-                  <option key={i.sha256} value={i.sha256}>
-                    {i.version} signed · SHA-256 {i.sha256.slice(0, 12)}…
-                  </option>
-                ))}
-              </select>
+        <fieldset id="usb-setup-fields" disabled={!usb || busy} className="m-0 grid gap-3 border-none p-0">
+          <div className="usb-modes" role="radiogroup" aria-label="USB mode">
+            {modes.map(([value, name]) => (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="mode"
+                  value={value}
+                  checked={mode === value}
+                  onChange={() => {
+                    setMode(value);
+                    report("");
+                  }}
+                />
+                {name}
+              </label>
+            ))}
+          </div>
+          <p>
+            {mode === "auto"
+              ? "Connect one stand. Review the proposed setup or upgrade before writing."
+              : mode === "setup"
+                ? "Register the stand and write a new identity. The stored release stays."
+                : "Update only the firmware. Keep the stand number, test network and release."}
+          </p>
+          <label>
+            Signed bundle
+            <select id="usb-image" value={selected} onChange={(e) => {
+              choose(e.target.value);
+              report("");
+            }}>
+              {missing && <option disabled value={selected}>Choose a signed bundle</option>}
+              {bundles.map((i) => (
+                <option key={i.sha256} value={i.sha256}>
+                  {i.version} signed · SHA-256 {i.sha256.slice(0, 12)}…
+                </option>
+              ))}
+            </select>
+          </label>
+          {!bundles.length && <p>No complete signed bundles stored. Import a signed firmware bundle (.zip) here or in Firmware images. Legacy image-only records remain available for network updates, not USB installation.</p>}
+          <details>
+            <summary>Import a signed firmware bundle (.zip)</summary>
+            <input
+              aria-label="Upload a signed bundle to the library"
+              id="usb-upload"
+              type="file"
+              accept=".zip"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void upload(file);
+                e.target.value = "";
+              }}
+            />
+            <p>USB installation uses the selected signed bundle's own application and matching support files.</p>
+            <p>To install a local build with your own key, run <code>python -m firmware.upgrade --help</code>.</p>
+          </details>
+          <fieldset hidden={mode !== "setup"} disabled={mode !== "setup"} className="m-0 grid gap-2 border-none p-0">
+            <label className="usb-option">
+              <input type="checkbox" checked={manualNumber} onChange={(e) => setManualNumber(e.target.checked)} />
+              Assign a specific stand number
             </label>
-            <label>
-              Import a signed firmware bundle (.zip)
-              <input
-                id="usb-upload"
-                type="file"
-                accept=".zip"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void upload(file);
-                  e.target.value = "";
-                }}
-              />
+            {manualNumber ? (
+              <div className="flex items-end gap-3">
+                <label>
+                  Stand number
+                  <input id="usb-number" name="number" required placeholder="1 to 63" inputMode="numeric" maxLength={2} />
+                </label>
+                <label className="usb-option">
+                  <input id="usb-replace" type="checkbox" name="replace" /> Take this number from another stand
+                </label>
+              </div>
+            ) : <p>Keep the current number or use the lowest free one.</p>}
+            <label className="usb-option">
+              <input type="checkbox" checked={network} onChange={(e) => setNetwork(e.target.checked)} />
+              Set a WPA2 test network
             </label>
-            <p>
-              {bundles.length
-                ? "USB installation uses the selected signed bundle's own application and matching support files."
-                : "No complete signed bundles stored. Import a signed firmware bundle (.zip) here or in Firmware images. Legacy image-only records remain available for network updates, not USB installation."}
-            </p>
+            {network && (
+              <div className="fleet-fields">
+                <label>
+                  SSID
+                  <input id="usb-ssid" name="ssid" required />
+                </label>
+                <label>
+                  Password
+                  <input id="usb-password" name="password" type="password" required autoComplete="new-password" />
+                </label>
+              </div>
+            )}
           </fieldset>
-          <fieldset>
-            <legend>Stand number</legend>
-            <label>
-              Number
-              <input id="usb-number" name="number" inputMode="numeric" maxLength={2} size={3} />
-            </label>
-            <label>
-              <input id="usb-replace" type="checkbox" name="replace" /> Take this number from the stand that
-              has it
-            </label>
-            <p>
-              Leave the number blank: a set-up stand keeps its number, a new one gets the lowest free number.
-              Entering a number always means a USB setup. To replace a broken stand, enter its number and tick
-              the box.
-            </p>
-          </fieldset>
-          <fieldset>
-            <legend>Optional WPA2 test network (USB setup only)</legend>
-            <label>
-              SSID
-              <input id="usb-ssid" name="ssid" />
-            </label>
-            <label>
-              Password
-              <input id="usb-password" name="password" type="password" autoComplete="new-password" />
-            </label>
-            <p>
-              Leave both fields blank to keep the saved test network. A USB upgrade always keeps it; change it
-              with a USB setup or the stand's setup hotspot.
-            </p>
-          </fieldset>
-          <Button type="submit" variant="default" disabled={!usb || missing || !!error}>
-            Choose USB port and write
+          <Button type="submit" variant="default" disabled={missing || !!error}>
+            Choose USB port and review
           </Button>
         </fieldset>
       </form>
-      <p id="usb-setup-status" role="status">
-        {error || status}
-      </p>
+      <p id="usb-setup-status" role="status">{error || status}</p>
     </details>
   );
 }

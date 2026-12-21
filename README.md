@@ -28,33 +28,33 @@ Bei einem Konflikt lädt die Seite den gespeicherten Stand neu. Ungespeicherte
 ### Plätze und Stände zuordnen
 
 1. Öffne **Room**. Mit **Add place** legst du einen Platz an. Für mehrere
-   Plätze gib unter **Total places** die Gesamtzahl ein und wähle **Set plan size**.
+   Plätze gib unter **Total places** die neue Gesamtzahl ein und wähle **Add places**.
 2. Gib unter **Top edge faces** an, wohin die Oberkante des Plans zeigt,
    etwa `Stage`. Ziehe die Plätze an ihre Position. Die Pfeiltasten bewegen
    den gewählten Platz, mit Umschalt fünfmal so weit.
 3. Trage unter **Place name** zum Beispiel den Namen der Gruppe ein, die
    dort sitzt. Wähle unter **Stand** die Nummer auf dem Aufkleber.
-   **Identify this stand** lässt den Streifen blinken.
-4. Prüfe **Included in the show** für jeden Platz. Wenn du einen Stand
+   **Identify stand** lässt den Streifen blinken.
+4. Prüfe **Include in show** für jeden Platz. Wenn du einen Stand
    verschiebst, verliert sein bisheriger Platz die Zuordnung. Weise diesem
    Platz einen anderen Stand zu oder nimm ihn aus der Show.
 
 ### Lichtfolge ausprobieren
 
-Öffne **Timeline**. Wähle unter **Timeline presets** eine Vorlage für die
-Vorschau. **Append** hängt sie an den Entwurf an. **Replace timeline**
+Öffne **Timeline**. Wähle unter **Choose a preset** eine Vorlage für die
+Vorschau. **Add to end** hängt sie an den Entwurf an. **Replace timeline**
 ersetzt die bisherige Folge. **End preview** beendet die Vorschau.
 
-Mit **Add cue** legst du einen eigenen Abschnitt an. Die Timeline fasst
+Mit **Duplicate** kopierst du den gewählten Abschnitt. Die Timeline fasst
 bis zu 32 Abschnitte. Wähle **Solid**, **Fade** oder **Pulse** und stelle
 Dauer, Laufrichtung, Pulsbreite und Farben ein. Die weiße LED hat einen
 eigenen Kanal. Mit **Draft** und **Live** vergleichst du den Entwurf mit
 der laufenden Show.
 
-Für einen Test am Streifen wähle unter **Test on device** einen Platz und
-einen Stand. **Test** unterbricht die Wiedergabe nur auf diesem Stand für
+Für einen Test am Streifen wähle unter **Test draft on a stand** einen Platz und
+einen Stand. **Start test** unterbricht die Wiedergabe nur auf diesem Stand für
 zwei Minuten. Du kannst auch einen Ersatzstand wählen. Für spätere Änderungen
-drücke erneut **Test**. Mit **End test** beendest du den Test vorzeitig.
+wähle **Update test**. Mit **End test** beendest du den Test vorzeitig.
 
 ### Freigeben und prüfen
 

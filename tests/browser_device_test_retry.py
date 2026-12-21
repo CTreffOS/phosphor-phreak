@@ -93,6 +93,19 @@ def check_usb_library(page):
     expect(page.locator("#usb-image option")).to_have_count(1)
     expect(page.locator("#usb-image")).not_to_contain_text("legacy")
     assert page.locator("#usb-image option[value='standard']").count() == 0
+    page.get_by_role("radio", name="Set up").check()
+    page.get_by_label("Assign a specific stand number").check()
+    page.fill("#usb-number", "7")
+    page.get_by_label("Set a WPA2 test network").check()
+    page.fill("#usb-ssid", "Test")
+    page.get_by_role("radio", name="Upgrade").check()
+    expect(page.locator("#usb-number")).to_be_hidden()
+    assert page.locator("#usb-setup-form").evaluate(
+        "form => !new FormData(form).has('number') && !new FormData(form).has('ssid')")
+    page.get_by_role("radio", name="Set up").check()
+    expect(page.locator("#usb-number")).to_have_value("7")
+    expect(page.locator("#usb-ssid")).to_have_value("Test")
+    page.get_by_role("radio", name="Auto").check()
     images[:] = [legacy]
     page.locator("#firmware-library > summary").click()
     expect(page.locator("#usb-image option:checked")).to_have_text("Choose a signed bundle")
@@ -164,10 +177,30 @@ def check_brightness(page):
 
 def check_timeline(page, base):
     page.get_by_role("tab", name="Room").click()
+    with page.expect_response(lambda r: r.request.method == "PUT"):
+        page.uncheck("#place-active")
+    page.get_by_role("tab", name="Release").click()
+    expect(page.get_by_text("Include at least one place.")).to_be_visible()
+    page.get_by_role("link", name="Include a place in Room").click()
+    with page.expect_response(lambda r: r.request.method == "PUT"):
+        page.check("#place-active")
     page.get_by_role("tab", name="Room").press("ArrowRight")
     expect(page.locator("#play")).to_be_enabled()
     page.click("#play")
     expect(page.locator("#play")).to_have_text("Pause")
+    expect(page.locator("#preview-plan")).to_be_visible()
+    page.set_viewport_size({"width": 568, "height": 320})
+    assert page.locator("#preview-plan").bounding_box()["height"] >= 260
+    page.locator("#preview-plan").evaluate("canvas => canvas.scrollIntoView()")
+    assert page.locator("#preview-plan").evaluate(
+        "canvas => document.elementFromPoint(80, canvas.getBoundingClientRect().top + 8) === canvas"
+    )
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#timeline details > summary").click()
+    expect(page.locator("#preview-plan")).to_be_hidden()
+    page.select_option("#preset-select", index=1)
+    expect(page.locator("#preview-plan")).to_be_visible()
+    page.click("#preset-end")
     page.click("#play")
     expect(page.locator("#play")).to_have_text("Play")
     original = page.request.get(base + "/api/draft").json()
@@ -197,8 +230,17 @@ def check_timeline(page, base):
     page.click("#preset-end")
     expect(page.locator("#cue-remove")).to_be_disabled()
     page.click("#view-live")
-    expect(page.locator("#preview-status")).to_contain_text("no release plays yet")
+    expect(page.locator("#preview-status")).to_have_text("No live release yet")
     page.click("#view-draft")
+    expect(page.locator("#play")).to_be_enabled()
+    page.route("**/api/preview", lambda route: route.abort())
+    page.reload()
+    expect(page.locator("#notice-text")).to_contain_text("No preview")
+    page.click("#notice-dismiss")
+    expect(page.locator("#preview-status")).to_have_text("Preview unavailable")
+    expect(page.locator("#play")).to_be_disabled()
+    page.unroute("**/api/preview")
+    page.get_by_role("button", name="Retry preview").click()
     expect(page.locator("#play")).to_be_enabled()
 
 

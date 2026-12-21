@@ -20,7 +20,7 @@ Der Flottenschlüssel dient nur zur Anmeldung der Stände.
 
 Falls noch kein Signaturschlüssel existiert, erzeuge auf dem Build-Rechner
 im Projektverzeichnis einen RSA-3072-Schlüssel für ESP-IDF-Signaturen v2.
-Die [Python-Umgebung](entwicklung.md) enthält esptool 5.6.0.
+Die [Python-Umgebung](entwicklung.md) enthält esptool 5.7.0.
 
 ```sh
 umask 077
@@ -290,14 +290,14 @@ ungenutzte Dateien; die Identität bleibt für die Historie erhalten.
 
 ## Firmware im Manager verteilen
 
-Öffne **Stands** und wähle unter **Update one playing stand** ein Image.
+Öffne **Stands** und wähle unter **Firmware updates** ein Image.
 Für Stände mit dem Zusatz **ineligible** listet der Manager die Gründe auf.
 Warte bei einem neu verbundenen Stand auf seine erste Meldung. Steht dort
 weiterhin **Firmware needs the trial-capable USB upgrade**, fehlt Updater 4
 oder `restore_rescue: 1`. [Rüste diesen Stand per USB auf](rettung.md).
 Die Versionsnummer allein reicht für die Entscheidung nicht aus.
 
-1. **Update one playing stand**: Image und einen Stand wählen, der die
+1. **Firmware updates**: Image und einen Stand wählen, der die
    freigegebene Show spielt, dann **Start update**. Der Stand lädt das Image
    bei laufender Show, startet nach der Prüfung neu und wartet auf die
    Bestätigung. Seine Farben prüfen und **Approve lights** oder **Reject

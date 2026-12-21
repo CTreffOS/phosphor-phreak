@@ -133,14 +133,16 @@ def main():
                     page.locator("#usb-setup > summary").click()
                     expect(page.locator("#usb-setup")).to_contain_text("No complete signed bundles stored.")
                     expect(page.locator("#usb-upload")).to_be_enabled()
-                    expect(page.get_by_role("button", name="Choose USB port and write")).to_be_disabled()
+                    review = page.get_by_role("button", name="Choose USB port and review")
+                    expect(review).to_be_disabled()
                     expect(page.get_by_role("tab", name="Room", exact=True)).to_be_enabled()
                     library.append(legacy)
                     page.locator("#usb-setup > summary").click()
                     page.locator("#usb-setup > summary").click()
                     expect(page.locator("#usb-setup")).to_contain_text("No complete signed bundles stored.")
                     expect(page.locator("#usb-image option")).to_have_count(1)
-                    expect(page.get_by_role("button", name="Choose USB port and write")).to_be_disabled()
+                    expect(review).to_be_disabled()
+                    page.get_by_text("Import a signed firmware bundle (.zip)", exact=True).click()
                     page.locator("#usb-upload").set_input_files({
                         "name": "signed-bundle.zip", "mimeType": "application/zip", "buffer": b"test bundle"})
                     expect(page.locator("#usb-setup-status")).to_contain_text("1.2.3 is in the library and selected")
@@ -160,7 +162,7 @@ def main():
                     page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
                     for row in rows[1:]:
                         page.select_option("#usb-image", row["sha256"])
-                        page.get_by_role("button", name="Choose USB port and write").click()
+                        review.click()
                         expect(page.locator("#usb-setup-status")).to_have_text("Nothing written.")
                         assert row["version"] in dialogs[-1]
                         assert "USB setup" in dialogs[-1]
@@ -172,13 +174,13 @@ def main():
                     identity += zlib.crc32(identity).to_bytes(4, "little")
                     page.evaluate("fixture => {globalThis.usbFixture = fixture}", {
                         "table": list(payloads[rows[2]["sha256"]]), "identity": list(identity)})
-                    page.get_by_role("button", name="Choose USB port and write").click()
+                    review.click()
                     expect(page.locator("#usb-setup-status")).to_have_text("Nothing written.")
                     assert "USB upgrade of Stand 1" in dialogs[-1]
                     assert "stand number, test network and stored release stay" in dialogs[-1]
                     dialog_count = len(dialogs)
                     page.evaluate("globalThis.usbFixture.table = [0]")
-                    page.get_by_role("button", name="Choose USB port and write").click()
+                    review.click()
                     expect(page.locator("#usb-setup-status")).to_contain_text("another partition layout")
                     expect(page.locator("#usb-setup-status")).to_contain_text("matching layout")
                     expect(page.locator("#usb-setup-status")).to_contain_text("docs/rettung.md")
@@ -197,10 +199,11 @@ def main():
                     expect(page.locator("#play")).to_be_enabled()
                     page.locator("#play").click()
                     expect(page.locator("#play")).to_have_text("Pause")
-                    expect(page.locator("#preview-status")).to_contain_text("Draft")
+                    expect(page.locator("#view-draft")).to_have_attribute("aria-pressed", "true")
+                    expect(page.locator("#preview-status")).to_contain_text("/ 6.0 s")
                     page.locator("#play").click()
                     page.locator("#view-live").click()
-                    expect(page.locator("#preview-status")).to_contain_text("no release plays yet")
+                    expect(page.locator("#preview-status")).to_have_text("No live release yet")
                     browser.close()
                 print("USB bundle choices, imports, matching files, Room assignments and Timeline smoke passed")
             finally:

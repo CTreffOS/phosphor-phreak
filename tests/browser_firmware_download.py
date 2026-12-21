@@ -33,6 +33,13 @@ def fixture_image():
     return body + hashlib.sha256(body).digest() + bytes(4096)
 
 
+def offer_image(page, sha):
+    page.select_option("#download-image", sha)
+    expect(page.locator("#download-start")).to_be_enabled()
+    page.click("#download-start")
+    expect(page.locator("#download-status")).to_contain_text("Offered")
+
+
 def main():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -121,14 +128,14 @@ def main():
                     page = browser.new_page(viewport={"width": 390, "height": 844})
                     page.on("dialog", lambda dialog: dialog.accept())
                     page.goto(base + "/#stands")
+                    page.locator("#firmware-updates > summary").click()
                     page.locator("#firmware-library > summary").click()
                     page.wait_for_function("document.querySelector('#download-image').options.length === 2")
-                    page.select_option("#download-image", "a" * 64)
-                    page.wait_for_function("!document.querySelector('#download-start').disabled")
+                    offer_image(page, "a" * 64)
                     assert "browser-fixture" in page.locator("#download-image").inner_text()
                     assert "Stand 1" in page.locator("#download-stand").inner_text()
-                    page.click("#download-start")
-                    expect(page.locator("#download-status")).to_contain_text("Offered")
+                    page.reload()
+                    expect(page.locator("#download-cancel")).to_be_visible()
                     offer = poll(playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
                     poll(playing=release["revision"], stored_revision=release["revision"],
                          download_id=offer["id"], download_offset=4096, download_state="downloading")
@@ -136,9 +143,7 @@ def main():
                     page.click("#download-cancel")
                     expect(page.locator("#download-status")).to_contain_text("Download withdrawn")
                     poll(playing=release["revision"], stored_revision=release["revision"])
-                    page.wait_for_function("!document.querySelector('#download-start').disabled")
-                    page.click("#download-start")
-                    expect(page.locator("#download-status")).to_contain_text("Offered")
+                    offer_image(page, "a" * 64)
                     offer = poll(playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
                     switch = poll(playing=release["revision"], stored_revision=release["revision"],
                                   download_id=offer["id"], download_offset=8192, download_state="verified")
@@ -147,6 +152,8 @@ def main():
                     page.reload()
                     expect(page.get_by_role("button", name="Approve lights")).to_be_visible(timeout=8000)
                     expect(page.locator("#download-status")).to_contain_text("Awaiting visual approval")
+                    expect(page.locator(".update-steps [aria-current]")).to_have_text("Check lights")
+                    expect(page.locator("#firmware-download")).to_be_hidden()
                     assert not page.locator("#firmware-library").evaluate("(library) => library.open")
                     page.click("#firmware-reject")
                     expect(page.locator("#download-status")).to_contain_text("Lights rejected")
@@ -168,6 +175,7 @@ def main():
                     page.wait_for_function("!document.querySelector('#firmware-visual').hidden")
                     page.click("#firmware-approve")
                     expect(page.locator("#download-status")).to_contain_text("Lights approved")
+                    expect(page.locator(".update-steps [aria-current]")).to_have_text("Rollout")
                     page.wait_for_function("!document.querySelector('#rollout-selection').hidden && document.querySelectorAll('#rollout-choices input:not(:disabled)').length === 2")
                     choices = page.locator("#rollout-choices input:not(:disabled)")
                     mac = choices.first.input_value()
@@ -190,6 +198,9 @@ def main():
                     expect(first).not_to_be_checked()
                     page.click("#rollout-select-all")
                     assert page.locator("#rollout-choices input:checked").count() == 2
+                    page.get_by_role("button", name="Clear selection").click()
+                    expect(page.locator("#rollout-start")).to_be_disabled()
+                    page.click("#rollout-select-all")
                     first.uncheck()
                     first.check()
                     page.click("#rollout-start")

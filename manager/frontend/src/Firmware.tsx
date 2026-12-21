@@ -15,6 +15,17 @@ import {
   type Rollout,
 } from "./firmwareApi";
 import { UsbSetup } from "./UsbSetup";
+import { FleetSummary } from "./FleetSummary";
+import { count } from "./model";
+
+function Fingerprint({ sha, label = `SHA-256 ${sha.slice(0, 12)}…` }: { sha: string; label?: string }) {
+  return (
+    <details className="fingerprint">
+      <summary>{label}</summary>
+      <code>{sha}</code>
+    </details>
+  );
+}
 
 function eligible(t: Target) {
   return !t.reasons.length && t.trial_capable;
@@ -45,7 +56,9 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
         if (e.currentTarget.open) refresh();
       }}
     >
-      <summary>Firmware images</summary>
+      <FleetSummary icon="image" title="Firmware images">
+        {error ? "Unavailable" : count(images.length, "image")}
+      </FleetSummary>
       <p>Import a signed ESP32-C3 firmware bundle (.zip, up to 3 MiB). Importing never starts an update.</p>
       <form
         id="firmware-upload"
@@ -80,9 +93,12 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
         ) : images.length ? (
           images.map((i) => (
             <li key={i.sha256}>
-              Firmware {i.version} · {i.size.toLocaleString("en-US")} bytes · Signature verified on upload
-              {i.bundle ? ` · Complete USB bundle · Source ${i.source_commit}` : " · Legacy image · Network updates only"}
-              <code>SHA-256: {i.sha256}</code>
+              <div>
+                <strong>{i.version}</strong>
+                <div className="text-muted-foreground">{i.size.toLocaleString("en-US")} bytes · Signature verified</div>
+                <div>{i.bundle ? `Complete USB bundle · Source ${i.source_commit}` : "Legacy image · Network updates only"}</div>
+                <Fingerprint sha={i.sha256} />
+              </div>
               <Button disabled={busy} onClick={() => remove(i)}>
                 Delete image
               </Button>
@@ -98,23 +114,24 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
 type Action = (endpoint: string, body: object, failure: string) => Promise<void>;
 function Selection({ targets, id, act }: { targets: Target[]; id: number; act: Action }) {
   const [selected, set] = useState<string[]>([]);
-  const [error, report] = useState("");
   const available = targets.filter(eligible).map((t) => t.mac);
   const checked = available.filter((mac) => selected.includes(mac));
   if (checked.length !== selected.length) set(checked);
   function start(list: string[]) {
-    if (!confirm(`Freeze this selection of ${list.length} remaining stands?`)) return;
+    if (!confirm(list.length
+      ? `Update ${count(list.length, "stand")}? You can't change the selection after starting.`
+      : "Finish this rollout without updating any more stands?")) return;
     void act("rollout/start", { id, targets: list }, "Selection failed");
   }
   return (
     <div id="rollout-selection">
-      <p>
-        Choose the remaining stands for this rollout. The selection is fixed when started; later arrivals are
-        not added.
-      </p>
-      <Button id="rollout-select-all" onClick={() => set(available)}>
-        Select all eligible
-      </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <strong>{checked.length} of {available.length} selected</strong>
+        <Button id="rollout-select-all" disabled={!available.length}
+          onClick={() => set(checked.length === available.length ? [] : available)}>
+          {checked.length && checked.length === available.length ? "Clear selection" : "Select all eligible"}
+        </Button>
+      </div>
       <div id="rollout-choices">
         {targets.map((t) => (
           <label key={t.mac}>
@@ -132,18 +149,14 @@ function Selection({ targets, id, act }: { targets: Target[]; id: number; act: A
           </label>
         ))}
       </div>
-      {error && !checked.length && <p role="alert">{error}</p>}
       <div className="flex flex-wrap gap-2">
         <Button
           id="rollout-start"
           variant="default"
-          onClick={() =>
-            checked.length
-              ? start(checked)
-              : report("Select at least one stand, or finish with the first stand only.")
-          }
+          disabled={!checked.length}
+          onClick={() => start(checked)}
         >
-          Start selected stands
+          {checked.length ? `Update ${count(checked.length, "stand")}` : "Update selected stands"}
         </Button>
         <Button id="rollout-finish" onClick={() => start([])}>
           Finish with first stand only
@@ -152,7 +165,14 @@ function Selection({ targets, id, act }: { targets: Target[]; id: number; act: A
     </div>
   );
 }
-function Queue({ r, targets, act }: { r: Rollout; targets: Target[]; act: Action }) {
+function Withdraw({ id, act }: { id: number; act: Action }) {
+  return (
+    <Button id="download-cancel" onClick={() => act("download/cancel", { id }, "Withdrawal failed")}>
+      Withdraw download
+    </Button>
+  );
+}
+function Queue({ r, targets, act, withdraw }: { r: Rollout; targets: Target[]; act: Action; withdraw?: number }) {
   const actions =
     r.state === "running"
       ? ["pause", "stop"]
@@ -163,18 +183,35 @@ function Queue({ r, targets, act }: { r: Rollout; targets: Target[]; act: Action
           : [];
   return (
     <section id="firmware-rollout" aria-label="Firmware rollout">
-      <h3 className="section">Firmware rollout</h3>
-      <p id="rollout-status" role="status">
-        Rollout {r.id} · SHA-256 {r.sha256} · {stateLabel(r.state)}
-        {r.reason && ` · ${r.reason}`}
-      </p>
+      {r.state === "choosing" && <h3 className="section">Choose remaining stands</h3>}
+      <div id="rollout-status" role="status">
+        {r.state !== "choosing" && <strong>Rollout {r.id} · {r.first.version} · {stateLabel(r.state)}</strong>}
+        {r.reason && <div>{r.reason}</div>}
+        <Fingerprint sha={r.sha256} />
+      </div>
       {r.state === "choosing" && <Selection id={r.id} targets={targets} act={act} />}
+      {actions.map((action) => (
+        <Button
+          key={action}
+          id={`rollout-${action}`}
+          onClick={() => {
+            if (action !== "stop" || confirm("Stop this rollout and withdraw unswitched work?"))
+              void act("rollout/control", { id: r.id, action }, "Action failed");
+          }}
+        >
+          {action[0].toUpperCase() + action.slice(1)}
+        </Button>
+      ))}
       <ol id="rollout-queue">
         {r.targets.map((t) => (
           <li key={t.position}>
-            Stand {t.number} · {t.name} · {targetLabel(t)}
-            {t.offset != null && ` · ${t.offset} / ${t.size} bytes`}
-            {t.error && ` · ${t.error}`}
+            <div className="flex flex-wrap justify-between gap-2">
+              <strong>Stand {t.number} · {t.name}</strong>
+              {targetLabel(t)}
+            </div>
+            {t.offset != null && <Transfer offset={t.offset} size={t.size} />}
+            {t.error && <div>{t.error}</div>}
+            {withdraw !== undefined && t.attempt === withdraw && <Withdraw id={withdraw} act={act} />}
             {r.recovery?.position === t.position &&
               (r.recovery.can_retry ? ["Retry", "Skip"] : ["Skip"]).map((label) => (
                 <Button
@@ -194,50 +231,48 @@ function Queue({ r, targets, act }: { r: Rollout; targets: Target[]; act: Action
           </li>
         ))}
       </ol>
-      {actions.map((action) => (
-        <Button
-          key={action}
-          id={`rollout-${action}`}
-          onClick={() => {
-            if (action !== "stop" || confirm("Stop this rollout and withdraw unswitched work?"))
-              void act("rollout/control", { id: r.id, action }, "Action failed");
-          }}
-        >
-          {action[0].toUpperCase() + action.slice(1)}
-        </Button>
-      ))}
     </section>
+  );
+}
+function Transfer({ offset, size }: { offset: number; size: number }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+      <progress className="flex-1" aria-label="Download" value={offset} max={size} />
+      {offset} / {size} bytes
+    </div>
   );
 }
 function History({ data }: { data?: Status }) {
   return (
     <>
       <div id="rollout-history-list">
-        {data?.history.map((entry) => {
-          const outcomes = entry.targets
-            .map((t) => {
-              const attempts = t.attempts.map(
-                (a) =>
-                  `attempt ${a.id}: ${queueAttemptLabel(a.state)}${a.error ? ` (${a.error})` : ""}${a.verification ? ` · ${a.verification.replace("_", " ")}: ${a.note}` : ""}`,
-              );
-              return `Stand ${t.number}: ${targetLabel(t)}${attempts.length ? ` [${attempts.join(", ")}]` : ""}`;
-            })
-            .join(" · ");
-          return (
-            <p key={entry.id}>
-              Rollout {entry.id} · {entry.first.version} · SHA-256 {entry.sha256} · first Stand{" "}
-              {entry.first.number}: {stateLabel(entry.first.state)} · {stateLabel(entry.state)}
-              {outcomes && ` · ${outcomes}`}
-            </p>
-          );
-        })}
+        {data?.history.map((entry) => (
+          <section key={entry.id}>
+            <strong>Rollout {entry.id} · {entry.first.version} · {stateLabel(entry.state)}</strong>
+            <div>Stand {entry.first.number}: {stateLabel(entry.first.state)}</div>
+            {entry.targets.map((t) => (
+              <div key={t.position}>
+                Stand {t.number}: {targetLabel(t)}
+                {t.attempts.map((a) => (
+                  <div key={a.id} className="ps-4 text-muted-foreground">
+                    Attempt {a.id}: {queueAttemptLabel(a.state)}
+                    {a.error && `: ${a.error}`}
+                    {a.verification && ` · ${a.verification.replace("_", " ")}: ${a.note}`}
+                  </div>
+                ))}
+              </div>
+            ))}
+            <Fingerprint sha={entry.sha256} />
+          </section>
+        ))}
       </div>
       <div id="isolation-history">
         {data?.isolation_history.map((r) => (
-          <p key={r.attempt}>
-            Stand {r.number} · attempt {r.attempt} · SHA-256 {r.sha256} · {r.verification.replace("_", " ")} ·{" "}
-            {r.note}
-          </p>
+          <section key={r.attempt}>
+            <strong>Stand {r.number} · Attempt {r.attempt}</strong>
+            <div>{r.verification.replace("_", " ")}: {r.note}</div>
+            <Fingerprint sha={r.sha256} />
+          </section>
         ))}
       </div>
     </>
@@ -279,11 +314,16 @@ export function Firmware({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false);
   const attempt = data?.attempt,
     rollout = data?.rollout;
+  const updates = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (rollout?.active || attempt?.file || statusError) updates.current!.open = true;
+  }, [rollout?.active, attempt?.file, statusError]);
   const sha = rollout?.active
     ? rollout.sha256
     : (images.find((i) => i.sha256 === image)?.sha256 ?? images[0]?.sha256 ?? "");
   const targets = data?.targets ?? [];
-  const mac = targets.find((t) => t.mac === stand && eligible(t))?.mac ?? targets.find(eligible)?.mac ?? "";
+  const first = targets.find((t) => t.mac === stand && eligible(t)) ?? targets.find(eligible);
+  const mac = first?.mac ?? "";
   const reload = usePoll(
     active && !busy ? `${sha}:${history}` : null,
     2000,
@@ -310,28 +350,54 @@ export function Firmware({ active }: { active: boolean }) {
   };
   const note =
     attempt?.state === "unknown"
-      ? " · Silence does not prove rollback."
+      ? "A silent stand may still be running the new firmware."
       : attempt?.state === "rejected"
-        ? " · Recover with a separate eligible signed rollout or USB."
+        ? "Recover with a separate eligible signed rollout or USB."
         : "";
-  const progress = attempt
-    ? `Stand ${attempt.number} · ${attempt.name} · firmware ${attempt.version} · SHA-256 ${attempt.sha256} · ${stateLabel(attempt.state)} · ${attempt.offset} / ${attempt.size} bytes${attempt.error ? ` · ${attempt.error}` : ""}${note}`
-    : data
-      ? "No update started."
-      : "Loading…";
+  const excluded = targets.filter((t) => !eligible(t));
+  const starting = !rollout?.active && !attempt?.file;
+  const step = rollout?.active ? 2 : attempt?.state === "awaiting_visual" ? 1 : 0;
+  const queued = rollout?.active && attempt && rollout.targets.some((t) => t.attempt === attempt.id);
+  const withdraw = attempt?.file && ["offered", "downloading", "verified"].includes(attempt.state)
+    ? attempt.id : undefined;
+  function updateSummary() {
+    if (statusError) return "Unavailable";
+    if (rollout?.state === "choosing") return "Select stands";
+    if (rollout?.active) return stateLabel(rollout.state);
+    if (attempt?.state === "awaiting_visual") return "Review";
+    if (attempt?.file) return stateLabel(attempt.state);
+    if (!data || checkedImage !== sha) return "Loading…";
+    if (!sha) return "No image";
+    return `${targets.length - excluded.length} eligible`;
+  }
   return (
     <>
       <UsbSetup images={images} refresh={refresh} error={libraryError} />
       <Library images={images} refresh={refresh} error={libraryError} />
-      <section id="firmware-updates" aria-label="Firmware updates">
-        <h3 className="section">Update one playing stand</h3>
-        <p>
-          Playback continues during download. The stand reboots after verification; watch its lights and
-          approve or reject the exact image below. Older signed builds use the same checks.
-        </p>
+      <details id="firmware-updates" ref={updates}>
+        <FleetSummary icon="update" title="Firmware updates">
+          {updateSummary()}
+        </FleetSummary>
+        <ol className="update-steps" aria-label="Update steps">
+          {["First stand", "Check lights", "Rollout"].map((label, index) => (
+            <li key={label} aria-current={index === step ? "step" : undefined}>{label}</li>
+          ))}
+        </ol>
         <fieldset className="m-0 border-none p-0" disabled={busy}>
+          {starting && !sha && !statusError && (
+            <div>
+              <p>{libraryError || "Upload a signed image before updating a stand."}</p>
+              <Button onClick={() => {
+                const library = document.querySelector<HTMLDetailsElement>("#firmware-library")!;
+                library.open = true;
+                library.querySelector("input")!.focus();
+                library.scrollIntoView({ block: "start" });
+              }}>Open firmware images</Button>
+            </div>
+          )}
           <form
             id="firmware-download"
+            hidden={!starting || !sha}
             className="grid gap-2 justify-items-start"
             onSubmit={(e) => {
               e.preventDefault();
@@ -343,33 +409,40 @@ export function Firmware({ active }: { active: boolean }) {
                 void act("download", { mac, sha256: sha }, "Download not started");
             }}
           >
-            <label className="w-full">
-              Image
-              <select
-                id="download-image"
-                required
-                disabled={rollout?.active}
-                value={sha}
-                onChange={(e) => chooseImage(e.target.value)}
-              >
-                {images.map((i) => (
-                  <option key={i.sha256} value={i.sha256}>
-                    {i.version} · {i.sha256}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="w-full">
-              Stand
-              <select id="download-stand" required value={mac} onChange={(e) => chooseStand(e.target.value)}>
-                {targets.map((t) => (
-                  <option key={t.mac} value={t.mac} disabled={checkedImage !== sha || !eligible(t)}>
-                    Stand {t.number} · {t.name}
-                    {!eligible(t) && " · ineligible"}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="fleet-fields w-full">
+              <label>
+                Image
+                <select
+                  id="download-image"
+                  required
+                  disabled={rollout?.active}
+                  value={sha}
+                  onChange={(e) => chooseImage(e.target.value)}
+                >
+                  {images.map((i) => (
+                    <option key={i.sha256} value={i.sha256}>
+                      {i.version} · {i.sha256.slice(0, 12)}…
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                First stand
+                <select id="download-stand" required value={mac} onChange={(e) => chooseStand(e.target.value)}>
+                  {!mac && <option value="">No eligible stands</option>}
+                  {targets.map((t) => (
+                    <option key={t.mac} value={t.mac} disabled={checkedImage !== sha || !eligible(t)}>
+                      Stand {t.number} · {t.name}
+                      {!eligible(t) && " · ineligible"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <Fingerprint sha={sha} label="Full SHA-256" />
+            {checkedImage !== sha ? "Checking stands…" : mac
+              ? "Only this stand will reboot. Check its lights before updating the rest."
+              : "Choose another image or connect a playing stand."}
             <Button
               variant="default"
               type="submit"
@@ -378,21 +451,23 @@ export function Firmware({ active }: { active: boolean }) {
                 checkedImage !== sha || !!rollout?.active || !!attempt?.file || !mac || !sha || !!statusError || busy
               }
             >
-              Start update
+              {first ? `Update Stand ${first.number}` : "Start update"}
             </Button>
-            {attempt?.file && ["offered", "downloading", "verified"].includes(attempt.state) && (
-              <Button
-                type="button"
-                id="download-cancel"
-                onClick={() => act("download/cancel", { id: attempt.id }, "Withdrawal failed")}
-              >
-                Withdraw download
-              </Button>
-            )}
           </form>
-          <p id="download-status" role="status">
-            {statusError || progress}
-          </p>
+          <div id="download-status" role="status" hidden={!!queued && !statusError && attempt?.state !== "unknown"}>
+            {statusError || (attempt ? (
+              <>
+                {starting && <div className="text-muted-foreground">Last update</div>}
+                <strong>Stand {attempt.number} · {attempt.name} · {attempt.version}</strong>
+                <div>{stateLabel(attempt.state)}</div>
+                {withdraw !== undefined && <Transfer offset={attempt.offset} size={attempt.size} />}
+                {attempt.error && <div>{attempt.error}</div>}
+                {note && <div>{note}</div>}
+                {!rollout?.active && <Fingerprint sha={attempt.sha256} />}
+              </>
+            ) : !data && "Loading…")}
+          </div>
+          {!queued && withdraw !== undefined && <Withdraw id={withdraw} act={act} />}
           {failure && <p role="alert">{failure}</p>}
           <form
             id="firmware-isolation"
@@ -438,7 +513,7 @@ export function Firmware({ active }: { active: boolean }) {
           </form>
           <div id="firmware-visual" hidden={attempt?.state !== "awaiting_visual"}>
             <p>
-              Does this stand display the correct colors? Approval applies only to this image and rollout.
+              Does Stand {attempt?.number} show the correct colors? Approval lets you choose the remaining stands.
             </p>
             {["Approve", "Reject"].map((label) => (
               <Button
@@ -463,22 +538,26 @@ export function Firmware({ active }: { active: boolean }) {
               </Button>
             ))}
           </div>
-          {rollout && <Queue key={rollout.id} r={rollout} targets={targets.filter((t) => t.mac !== attempt?.mac)} act={act} />}
+          {rollout && (
+            <Queue key={rollout.id} r={rollout} targets={targets.filter((t) => t.mac !== rollout.first.mac)}
+              act={act} withdraw={queued ? withdraw : undefined} />
+          )}
         </fieldset>
+        {starting && excluded.length > 0 && (
+          <details>
+            <summary>{count(excluded.length, "ineligible stand")}</summary>
+            <ul id="download-exclusions">
+              {excluded.map((t) => (
+                <li key={t.mac}>Stand {t.number}: {reasons(t)}</li>
+              ))}
+            </ul>
+          </details>
+        )}
         <details id="rollout-history" onToggle={(e) => showHistory(e.currentTarget.open)}>
           <summary>Firmware rollout history</summary>
           {history && <History data={data} />}
         </details>
-        <ul id="download-exclusions">
-          {targets
-            .filter((t) => !eligible(t))
-            .map((t) => (
-              <li key={t.mac}>
-                Stand {t.number}: {reasons(t)}
-              </li>
-            ))}
-        </ul>
-      </section>
+      </details>
     </>
   );
 }

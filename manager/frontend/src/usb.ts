@@ -12,9 +12,10 @@ import {
   testNetwork,
   upgradeFiles,
   usbPlan,
+  type UsbMode,
 } from "./usb-stand.ts";
 
-import type { FlashFile } from "./usb-stand";
+import type { FlashFile } from "./usb-stand.ts";
 import type { ESPLoader, Transport } from "esptool-js";
 type Bundle = {
   version: string;
@@ -26,6 +27,8 @@ const directory = "/static/usb/";
 const library = "/api/firmware";
 
 const refusals = {
+  needsSetup: "This stand needs USB setup. Select Set up and check the stand number.",
+  needsNumber: "Enter a stand number to set up this registered stand, or select Upgrade to keep its identity.",
   secured: "This stand is hardware-secured; USB setup can't write to it.",
   layout:
     "This stand has another partition layout or foreign firmware. Both browser and offline upgrades require a matching layout. See docs/rettung.md before recovery. Stand data may be lost.",
@@ -100,14 +103,15 @@ export async function install(
   usb: UsbLibrary,
   image: ImageChoice,
   form: HTMLFormElement,
+  mode: UsbMode,
   status: (text: string) => void,
 ) {
   const data = new FormData(form);
   let transport, loader, identity;
   let writing = false;
   try {
-    const choice = standChoice(String(data.get("number")), data.has("replace"));
-    const wifi = testNetwork(String(data.get("ssid")), String(data.get("password")));
+    const choice = standChoice(String(data.get("number") ?? ""), data.has("replace"));
+    const wifi = testNetwork(String(data.get("ssid") ?? ""), String(data.get("password") ?? ""));
 
     // The chooser must be called while the submit still has user activation.
     const port = await navigator.serial.requestPort();
@@ -129,6 +133,7 @@ export async function install(
       choice,
       stands.find((entry) => entry.mac === mac)?.number ?? null,
       Boolean(wifi),
+      mode,
     );
     if ("refused" in plan) throw new Error(refusals[plan.refused]);
 

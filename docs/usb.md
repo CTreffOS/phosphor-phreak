@@ -17,10 +17,11 @@ leere Bibliothek nicht auf.
 1. Wähle ein signiertes Bundle aus der Bibliothek. Ein lokales Bundle lädt der
    Browser zuerst zur vollständigen Prüfung in den Manager. Ohne Bundle zeigt
    die Auswahl einen Importhinweis; die übrigen Manager-Funktionen bleiben nutzbar.
-2. Lass die Standnummer leer, außer du willst eine Nummer vergeben oder
-   übernehmen. Für ein neues Testnetz gib SSID und WPA2-Passwort an.
-   Nur **USB setup** schreibt diese Daten. Leere Felder behalten das Testnetz bei.
-3. Schließe einen Stand an und wähle **Choose USB port and write**.
+2. **Auto** schlägt Einrichtung oder Upgrade vor. Unter **Set up** kannst du
+   eine Standnummer vergeben oder übernehmen und ein WPA2-Testnetz eintragen.
+   Bei einem eingerichteten Stand musst du für **Set up** eine Nummer angeben.
+   **Upgrade** behält Nummer und Testnetz und lehnt die Ersteinrichtung ab.
+3. Schließe einen Stand an und wähle **Choose USB port and review**.
    Prüfe vor dem Bestätigen, welchen Vorgang der Browser anzeigt:
 
 - **USB upgrade**: Ein eingerichteter Stand erhält bei leerem Nummernfeld
@@ -30,8 +31,8 @@ leere Bibliothek nicht auf.
   Stand wird beim Manager registriert und erhält einen neuen
   Identitätsdatensatz. Ohne Nummer behält ein bekannter Stand seine
   Standnummer, ein neuer erhält die kleinste freie. Für einen Ersatzstand die
-  Nummer des defekten Stands eintragen und **Take this number from the stand
-  that has it** ankreuzen (wie `--number` und `--replace`).
+  Nummer des defekten Stands eintragen und **Take this number from another
+  stand** ankreuzen (wie `--number` und `--replace`).
 
 Es gibt keine unsignierte Standard-Firmware zur Auswahl.
 Hardwaregesicherte Stände und fremde Partitionslayouts werden abgelehnt.

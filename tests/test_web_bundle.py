@@ -259,8 +259,8 @@ UNSIGNED_7 = {"secured": False, "layout": "ours", "signed": False, "number": 7}
 SIGNED_7 = {"secured": False, "layout": "ours", "signed": True, "number": 7}
 
 
-def plan(stand, image, choice=None, manager_number=None, network=False):
-    return usb_stand("usbPlan", stand, image, choice or {}, manager_number, network)["value"]
+def plan(stand, image, choice=None, manager_number=None, network=False, mode="auto"):
+    return usb_stand("usbPlan", stand, image, choice or {}, manager_number, network, mode)["value"]
 
 
 @unittest.skipUnless(NODE, "needs Node.js")
@@ -309,6 +309,12 @@ class UsbPlan(unittest.TestCase):
         ]:
             with self.subTest(name):
                 self.assertEqual(plan(stand, image, choice, manager_number=7), {"refused": reason})
+
+    def test_explicit_mode_never_falls_back_to_another_write(self):
+        self.assertEqual(plan(BLANK, SIGNED, mode="upgrade"), {"refused": "needsSetup"})
+        self.assertEqual(plan(SIGNED_7, SIGNED, manager_number=7, mode="setup"), {"refused": "needsNumber"})
+        self.assertEqual(plan(SIGNED_7, SIGNED, manager_number=7, mode="upgrade"), {"mode": "upgrade", "number": 7})
+        self.assertEqual(plan(SIGNED_7, SIGNED, {"number": 7}, mode="setup"), {"mode": "setup", "number": 7})
 
 
 if __name__ == "__main__":

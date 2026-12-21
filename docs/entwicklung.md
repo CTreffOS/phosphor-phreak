@@ -17,6 +17,7 @@ Testlauf überspringen. Für die Tests baust du zuerst die native Bibliothek:
 ```sh
 sh firmware/build-engine.sh
 uv run --locked ruff check
+uv run --locked ty check manager
 uv run --locked python -m unittest discover -s tests
 ```
 
