@@ -1,4 +1,4 @@
-idf_component_register(SRCS "node.c" "stand.c" "wifi_setup.c" EMBED_TXTFILES "setup.html" "certs/isrg_root_x1.pem"
+idf_component_register(SRCS "node.c" "wifi_setup.c" EMBED_TXTFILES "setup.html" "certs/isrg_root_x1.pem"
     "certs/manager_roots.pem"
     INCLUDE_DIRS "." REQUIRES
     nvs_flash esp_wifi esp_netif esp_event esp_http_server app_update
@@ -12,7 +12,7 @@ add_custom_command(OUTPUT "${engine}" COMMAND cargo rustc --locked --release
     DEPENDS "${crate}/Cargo.toml" "${crate}/Cargo.lock" "${crate}/engine.rs"
             "${crate}/boot.rs" "${crate}/clock.rs" "${crate}/connectivity.rs" "${crate}/http.rs" "${crate}/playback.rs"
             "${crate}/poll.rs" "${crate}/provisioning.rs" "${crate}/reply.rs"
-            "${crate}/updates.rs" "${crate}/usb_trial.rs" VERBATIM)
+            "${crate}/stand.rs" "${crate}/updates.rs" "${crate}/usb_trial.rs" VERBATIM)
 add_custom_target(show_engine DEPENDS "${engine}")
 add_dependencies(${COMPONENT_LIB} show_engine)
 target_link_libraries(${COMPONENT_LIB} PUBLIC "${engine}")

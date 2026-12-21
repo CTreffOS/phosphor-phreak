@@ -66,8 +66,8 @@ calls in the hardware shell.
 animation, status pixel, stand number, Identify) and `tests/test_stand_poll.py`
 (poll bodies and replies against the Manager, backoff) and
 `tests/test_stand_hotspot.py` (the BOOT gesture, the strip and channel of the
-setup hotspot) link `stand.c` with the native Rust engine through
-`tests/stand_harness.py` and drive both through `stand.h`.
+setup hotspot) use `tests/stand_harness.py` to call the native Rust engine.
+`firmware/stand.rs` implements the stand API in `firmware/main/stand.h`.
 
 For Manager changes, exercise affected controls in the browser. Check Room
 assignments and Timeline playback after show changes. The browser tests in

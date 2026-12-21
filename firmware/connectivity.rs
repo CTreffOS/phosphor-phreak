@@ -50,7 +50,7 @@ impl Connection {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_boot_identity(
+pub(super) extern "C" fn pp_boot_identity(
     connection: &mut Connection,
     display: &mut Display,
     provisioned: u16,
@@ -66,7 +66,7 @@ extern "C" fn pp_boot_identity(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_network(connection: &mut Connection, network: u32) {
+pub(super) extern "C" fn pp_network(connection: &mut Connection, network: u32) {
     if connection.network != network {
         connection.unreachable = 0;
         if connection.poll != Poll::Refused {
@@ -82,7 +82,7 @@ extern "C" fn pp_network(connection: &mut Connection, network: u32) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_poll_failed(connection: &mut Connection, refused: bool) {
+pub(super) extern "C" fn pp_poll_failed(connection: &mut Connection, refused: bool) {
     if refused {
         connection.poll = Poll::Refused;
     } else {
@@ -130,7 +130,7 @@ pub(super) extern "C" fn pp_poll_wait(connection: &Connection, random: u32) -> i
 }
 
 #[repr(C)]
-struct Wifi {
+pub(super) struct Wifi {
     target: u32,
     has_test: bool,
     addressed: bool,

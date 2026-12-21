@@ -6,8 +6,91 @@ const DOWNLOAD_TIMEOUT_US: i64 = 300_000_000;
 const TRIAL_TIMEOUT_US: i64 = 120_000_000;
 const AUTHORIZATION_US: i64 = 5_000_000;
 
+type Verify = extern "C" fn(*const u8, usize) -> bool;
+type Hash = extern "C" fn(*const u8, usize, &mut [u8; 32]) -> bool;
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn stand_verify_firmware(
+    image: *const u8,
+    size: usize,
+    verify: Option<Verify>,
+) -> bool {
+    let Some(verify) = verify else { return false };
+    if image.is_null()
+        || !(2 * SECTOR as usize..=SLOT as usize).contains(&size)
+        || !size.is_multiple_of(SECTOR as usize)
+    {
+        return false;
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(image, size) };
+    let signature = &bytes[size - SECTOR as usize..];
+    bytes[0] == 0xe9
+        && bytes[12..14] == [5, 0]
+        && bytes[23] == 1
+        && bytes[32..36] == [0x32, 0x54, 0xcd, 0xab]
+        && bytes[80..].starts_with(b"phosphor_phreak\0")
+        && signature.starts_with(b"\xe7\x02\0\0")
+        && signature[1200..1216].iter().all(|&b| b == 0)
+        && signature[1216..].iter().all(|&b| b == 0xff)
+        && verify(image, size)
+}
+
+fn supports_recovery(image: &[u8]) -> bool {
+    const MARKER: &[u8] = b"PP-RECOVERY-PROTOCOL-4";
+    if !(1..=16).contains(&image[1]) {
+        return false;
+    }
+    let mut segments = &image[24..image.len() - SECTOR as usize];
+    let mut found = false;
+    for index in 0..image[1] {
+        let Some((header, data)) = segments.split_first_chunk::<8>() else {
+            return false;
+        };
+        let len = u32::from_le_bytes(*header.last_chunk().unwrap()) as usize;
+        if !len.is_multiple_of(4) || (index == 0 && len < 256) {
+            return false;
+        }
+        let Some((segment, rest)) = data.split_at_checked(len) else {
+            return false;
+        };
+        found = found || segment.windows(MARKER.len()).any(|window| window == MARKER);
+        segments = rest;
+    }
+    found
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn stand_verify_download(
+    image: *const u8,
+    size: usize,
+    expected: *const c_char,
+    sha256: Option<Hash>,
+    verify: Option<Verify>,
+) -> bool {
+    let Some(hash) = sha256 else { return false };
+    if expected.is_null() {
+        return false;
+    }
+    let expected = unsafe { CStr::from_ptr(expected) }.to_bytes();
+    let mut digest = [0; 32];
+    expected.len() == 64
+        && unsafe { stand_verify_firmware(image, size, verify) }
+        && supports_recovery(unsafe { core::slice::from_raw_parts(image, size) })
+        && hash(image, size, &mut digest)
+        && matches_hex(&digest, expected)
+}
+
+fn matches_hex(bytes: &[u8], encoded: &[u8]) -> bool {
+    let hex = b"0123456789abcdef";
+    encoded.len() == 2 * bytes.len()
+        && bytes
+            .iter()
+            .zip(encoded.as_chunks::<2>().0)
+            .all(|(&b, pair)| *pair == [hex[(b >> 4) as usize], hex[(b & 15) as usize]])
+}
+
 #[repr(C)]
-struct Download {
+pub(super) struct Download {
     seen: u32,
     size: u32,
     offset: u32,
@@ -16,7 +99,7 @@ struct Download {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pp_download_offer(
+pub(super) unsafe extern "C" fn pp_download_offer(
     download: &mut Download,
     boot: *const c_char,
     offered_boot: *const c_char,
@@ -44,7 +127,7 @@ unsafe extern "C" fn pp_download_offer(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_download_expire(download: &mut Download, local: i64) -> bool {
+pub(super) extern "C" fn pp_download_expire(download: &mut Download, local: i64) -> bool {
     if !download.active || local.saturating_sub(download.progress_at) < DOWNLOAD_TIMEOUT_US {
         return false;
     }
@@ -53,7 +136,7 @@ extern "C" fn pp_download_expire(download: &mut Download, local: i64) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_download_chunk(
+pub(super) extern "C" fn pp_download_chunk(
     download: &mut Download,
     id: u32,
     offset: u32,
@@ -76,7 +159,7 @@ extern "C" fn pp_download_chunk(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_download_cancel(download: &mut Download, id: u32) {
+pub(super) extern "C" fn pp_download_cancel(download: &mut Download, id: u32) {
     if id >= download.seen {
         download.seen = id;
         download.active = false;
@@ -131,7 +214,7 @@ pub(super) struct Trial {
 pub(super) struct Record {
     version: u32,
     phase: u32,
-    trial: Trial,
+    pub trial: Trial,
     previous_hash: [u8; 65],
 }
 
@@ -142,7 +225,7 @@ const _: () = {
     assert!(core::mem::offset_of!(Record, previous_hash) == 136);
 };
 
-type Save = extern "C" fn(*mut c_void, &Record) -> bool;
+pub(super) type Save = extern "C" fn(*mut c_void, &Record) -> bool;
 
 #[repr(C)]
 struct Message {
@@ -383,14 +466,7 @@ extern "C" fn stand_confirm_trial(
     let Some(ack) = message.trial(*mac, false) else {
         return Mark::Failed;
     };
-    let hex = b"0123456789abcdef";
-    let address = message.bytes(message.mac);
-    if address.len() != 12
-        || !mac
-            .iter()
-            .zip(address.as_chunks::<2>().0)
-            .all(|(&b, pair)| *pair == [hex[(b >> 4) as usize], hex[(b & 15) as usize]])
-    {
+    if !matches_hex(mac, message.bytes(message.mac)) {
         return Mark::Failed;
     }
     let confirmable = |trial: &Trial| {
@@ -425,7 +501,7 @@ impl Trial {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_trial_switchable(
+pub(super) extern "C" fn pp_trial_switchable(
     mac: &[u8; 6],
     offer: &Trial,
     held: &Trial,
@@ -443,7 +519,12 @@ extern "C" fn pp_trial_switchable(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_trial_confirmable(mac: &[u8; 6], trial: &Trial, ack: &Trial, local: i64) -> bool {
+pub(super) extern "C" fn pp_trial_confirmable(
+    mac: &[u8; 6],
+    trial: &Trial,
+    ack: &Trial,
+    local: i64,
+) -> bool {
     (0..TRIAL_TIMEOUT_US).contains(&local)
         && trial.id != 0
         && trial.revision != 0
@@ -633,7 +714,7 @@ extern "C" fn stand_trial_timeout(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_trial_begin_confirmation(
+pub(super) extern "C" fn pp_trial_begin_confirmation(
     record: &mut Record,
     pending: bool,
     rollback_possible: bool,

@@ -63,6 +63,9 @@ typedef struct {
   StandDownload download;
 } Stand;
 
+_Static_assert(offsetof(Stand, display) == 8960 && offsetof(Stand, connection) == 8984 &&
+               offsetof(Stand, download) == 9016 && sizeof(Stand) == 9048, "Stand layout changed");
+
 typedef struct {
   int64_t t1, t4;
   double t2, t3, number, identify, level, start, test_id, test_ttl;
@@ -241,6 +244,11 @@ typedef struct {
   StandTrial trial;
   char previous_hash[65];
 } StandTrialRecord;
+
+_Static_assert(sizeof(StandTrial) == 128 && offsetof(StandTrial, revision) == 8,
+               "StandTrial layout changed");
+_Static_assert(sizeof(StandTrialRecord) == 208 && offsetof(StandTrialRecord, previous_hash) == 136,
+               "Stored trial layout changed");
 
 typedef struct {
   char seed[65];

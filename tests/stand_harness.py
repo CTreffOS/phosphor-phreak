@@ -1,13 +1,10 @@
 import ctypes as c
-import subprocess
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PIXELS = 12
 
 _lib = None
-_build = None
 
 Read = c.CFUNCTYPE(c.c_size_t, c.c_char_p, c.c_void_p, c.c_size_t)
 Write = c.CFUNCTYPE(c.c_bool, c.c_char_p, c.c_void_p, c.c_size_t)
@@ -29,21 +26,9 @@ class Reply(c.Structure):
 
 
 def library():
-    global _lib, _build
+    global _lib
     if _lib is None:
-        _build = tempfile.TemporaryDirectory()
-        path = Path(_build.name) / "stand.so"
-        subprocess.run(
-            [
-                "cc", "-shared", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror",
-                str(ROOT / "firmware/main/stand.c"),
-                "-L" + str(ROOT / "firmware"), "-lphosphor",
-                "-Wl,-rpath," + str(ROOT / "firmware"),
-                "-o", str(path),
-            ],
-            check=True,
-        )
-        lib = c.CDLL(str(path))
+        lib = c.CDLL(str(ROOT / "firmware/libphosphor.so"))
         lib.stand_size.restype = c.c_size_t
         lib.stand_storage_size.restype = c.c_size_t
         lib.stand_restore.argtypes = [c.c_void_p, c.c_void_p, Read, c.c_int64]
