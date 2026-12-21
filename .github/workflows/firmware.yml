@@ -189,7 +189,6 @@ jobs:
       - name: Publish once, require GitHub immutability, then deliver exact Release bytes
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          FIRMWARE_SETTINGS_TOKEN: ${{ secrets.FIRMWARE_SETTINGS_TOKEN }}
           SOURCE_COMMIT: ${{ needs.firmware-build.outputs.source_commit }}
           FIRMWARE_PUBLIC_KEY: ${{ vars.FIRMWARE_PUBLIC_KEY }}
           MANAGER_FIRMWARE_UPLOAD_URL: ${{ vars.MANAGER_FIRMWARE_UPLOAD_URL }}

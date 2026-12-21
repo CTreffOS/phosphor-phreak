@@ -129,19 +129,6 @@ def download_asset(asset):
         return request(location, None, accept="application/octet-stream")
 
 
-def require_immutable_releases():
-    # GITHUB_TOKEN lacks Administration: read. Use the scoped token only here.
-    token = os.environ.get("FIRMWARE_SETTINGS_TOKEN")
-    if not token:
-        raise ValueError("Configure FIRMWARE_SETTINGS_TOKEN to check immutable releases.")
-    try:
-        settings = json.loads(request(api_url("/immutable-releases"), token, statuses=(200,)))
-    except (OSError, ValueError) as error:
-        raise ValueError("Cannot confirm immutable releases; check repository settings and read access.") from error
-    if not isinstance(settings, dict) or settings.get("enabled") is not True:
-        raise ValueError("Enable GitHub immutable releases before publishing firmware.")
-
-
 def publish(tag, commit, bundle, public_key):
     from firmware.bundle import verify
 
@@ -176,10 +163,14 @@ def publish(tag, commit, bundle, public_key):
             release = api(f"/releases/{release['id']}")
         if download_asset(release_asset(release, tag)) != candidate:
             raise ValueError("Existing Release asset differs; never overwrite it.")
-        require_immutable_releases()
         release = api(f"/releases/{release['id']}", "PATCH", {"draft": False})
+    # GitHub reports whether publication made this Release immutable; reading the
+    # repository setting beforehand would need an Administration token.
     if release.get("immutable") is not True:
-        raise ValueError("Enable GitHub immutable releases; refusing Manager delivery of a mutable Release.")
+        raise ValueError(
+            "Enable GitHub immutable releases; refusing Manager delivery of a mutable Release. "
+            "Delete this Release, then rerun failed jobs."
+        )
     durable = download_asset(release_asset(release, tag))
     verified = checked(durable)
     if candidate is not None and durable != candidate:

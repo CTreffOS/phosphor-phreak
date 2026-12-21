@@ -93,12 +93,10 @@ Rulesets noch Environment-Regeln noch die Release-Unveränderlichkeit.
    Hier ebenfalls `FIRMWARE_PUBLIC_KEY` als öffentliche PEM-Variable hinterlegen;
    der Veröffentlichungsjob prüft damit das Release-Asset erneut. Das private
    Schlüssel-Secret bleibt ausschließlich in `firmware-signing`.
-   Für die [Prüfung der Release-Einstellung](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository)
-   braucht `firmware-delivery` außerdem das Secret `FIRMWARE_SETTINGS_TOKEN`:
-   ein Fine-grained PAT nur für dieses Repository mit **Administration: Read-only**
-   und den obligatorischen Metadatenrechten. Das normale `GITHUB_TOKEN` hat
-   keinen Zugriff auf diese Einstellung. Bei fehlender Bestätigung bleibt der
-   Release ein Entwurf. Nach Korrektur den fehlgeschlagenen Job erneut starten.
+   Nach dem Veröffentlichen prüft der Job, ob GitHub den Release als
+   unveränderlich meldet, und liefert sonst nichts an den Manager aus. Ist die
+   Einstellung aus Schritt 6 vergessen worden: sie aktivieren, den veränderlichen
+   Release löschen und **Re-run failed jobs** starten.
 6. Unter den Repository-Release-Einstellungen **immutable releases** aktivieren,
    bevor der erste neue Release entsteht. Bestehende veröffentlichte Assets
    nicht ersetzen oder löschen. Auch Tags gegen Änderung und Löschung schützen;
