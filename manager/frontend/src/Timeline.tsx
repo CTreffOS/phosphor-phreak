@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { get, message } from "./api";
 import { notify, clearNotice } from "./state";
 import { usePoll } from "./usePoll";
@@ -13,8 +13,9 @@ import { useLive } from "./useLive";
 import { MapPanel } from "./Map";
 
 type Presets = Record<string, Cue[]>;
+const cueLabelWidth = 92;
 const clock = (ms: number) => (ms / 1000).toFixed(1);
-export function Timeline({ active }: { active: boolean }) {
+export function Timeline({ active, children }: { active: boolean; children: ReactNode }) {
   const draft = useDraft();
   const [selected, select] = useState(0);
   const [live, setLive] = useState(false);
@@ -23,6 +24,9 @@ export function Timeline({ active }: { active: boolean }) {
   const [preset, choose] = useState("");
   const [audition, setAudition] = useState<{ show: Show; start: number }>();
   const [show, setShow] = useState<Show | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  const [stripWidth, setStripWidth] = useState(0);
   const [playing, play] = useState(false);
   const [position, seek] = useState(0);
   const start = useRef(0);
@@ -38,6 +42,9 @@ export function Timeline({ active }: { active: boolean }) {
   const additions = presets?.[preset];
   const fits = (cues?.length ?? 0) + (additions?.length ?? 0) <= MAX_CUES;
   const editable = !live && !preset;
+  const sequence = additions ?? cues ?? [];
+  const duration = loopMs(sequence);
+  const compact = sequence.some((cue) => stripWidth * cueMs(cue) < cueLabelWidth * duration);
   usePoll(
     active && !presets ? "presets" : null,
     0,
@@ -54,6 +61,7 @@ export function Timeline({ active }: { active: boolean }) {
   }, [active]);
   useEffect(() => {
     if (!active || !places || !cues) return;
+    setPreviewFailed(false);
     let stale = false;
     const timer = setTimeout(async () => {
       try {
@@ -65,6 +73,8 @@ export function Timeline({ active }: { active: boolean }) {
       } catch (error) {
         if (!stale) {
           setShow(null);
+          play(false);
+          setPreviewFailed(true);
           notify(`No preview: ${message(error)}`, "preview");
         }
       }
@@ -73,7 +83,7 @@ export function Timeline({ active }: { active: boolean }) {
       stale = true;
       clearTimeout(timer);
     };
-  }, [active, places, cues]);
+  }, [active, places, cues, attempt]);
   useEffect(() => {
     choose("");
   }, [active, generation]);
@@ -117,7 +127,11 @@ export function Timeline({ active }: { active: boolean }) {
       let scene = show,
         points = places ?? [],
         ms = show ? (playing ? now - start.current : position) % show.length : 0;
-      let text = show ? `Draft · ${clock(ms)} of ${clock(show.length)} s` : "Draft · no preview yet";
+      let text = show
+        ? `${clock(ms)} / ${clock(show.length)} s`
+        : previewFailed
+          ? "Preview unavailable"
+          : "Preparing preview…";
       if (live) {
         const time = now * 1000 + (feed?.offset ?? 0);
         const next = feed?.next;
@@ -128,8 +142,8 @@ export function Timeline({ active }: { active: boolean }) {
         text = release
           ? `Live · release ${release.revision} · ${clock(ms)} of ${clock(release.show.length)} s`
           : feed
-            ? "Live · no release plays yet"
-            : "Live · loading…";
+            ? "No live release yet"
+            : "Loading…";
         if (next && next.start_time > time)
           text += ` · release ${next.revision} starts in ${countdown(next.start_time - time)}`;
       } else if (preset) {
@@ -141,14 +155,17 @@ export function Timeline({ active }: { active: boolean }) {
       scrub.current!.max = String(scene?.length ?? 0);
       scrub.current!.value = String(Math.floor(ms));
       drawPreview(map.current!, draft?.top_edge ?? "", points, scene, ms, live);
-      if (strip.current) drawStrip(strip.current, additions ?? cues ?? [], scene, preset ? -1 : index, ms);
+      if (strip.current) drawStrip(strip.current, sequence, scene, preset ? -1 : index, ms, compact);
     }
     function tick() {
       draw();
       if (live || playing || audition) frame = requestAnimationFrame(tick);
     }
     tick();
-    const resize = new ResizeObserver(draw);
+    const resize = new ResizeObserver(() => {
+      if (strip.current) setStripWidth(strip.current.clientWidth);
+      draw();
+    });
     resize.observe(map.current!);
     if (strip.current) resize.observe(strip.current);
     const theme = new MutationObserver(draw);
@@ -160,9 +177,26 @@ export function Timeline({ active }: { active: boolean }) {
       theme.disconnect();
       document.fonts.removeEventListener("loadingdone", draw);
     };
-  }, [active, draft, places, cues, index, show, position, playing, preset, additions, audition, live, feed]);
+  }, [
+    active,
+    draft,
+    places,
+    sequence,
+    index,
+    show,
+    position,
+    playing,
+    preset,
+    audition,
+    live,
+    feed,
+    previewFailed,
+    compact,
+  ]);
   return (
-    <div className={cn("grid items-start gap-4", editable && "min-[761px]:grid-cols-[1fr_300px]")}>
+    <div
+      className={cn("grid items-start gap-4", editable && "with-inspector min-[761px]:grid-rows-[auto_1fr]")}
+    >
       <div className="grid gap-2">
         <div className="toolbar">
           <div className="switch" role="group" aria-label="Preview">
@@ -180,69 +214,75 @@ export function Timeline({ active }: { active: boolean }) {
               Live
             </Button>
           </div>
-          <Button
-            variant="default"
-            id="play"
-            disabled={!editable || !show}
-            onClick={() => {
-              if (playing && show) seek((performance.now() - start.current) % show.length);
-              else start.current = performance.now() - position;
-              play(!playing);
-            }}
-          >
-            {playing && editable ? "Pause" : "Play"}
-          </Button>
+          {editable && (
+            <Button
+              variant="default"
+              id="play"
+              disabled={!show}
+              onClick={() => {
+                if (playing && show) seek((performance.now() - start.current) % show.length);
+                else start.current = performance.now() - position;
+                play(!playing);
+              }}
+            >
+              {playing ? "Pause" : "Play"}
+            </Button>
+          )}
           <span className="summary" id="preview-status" ref={status} />
+          {editable && previewFailed && <Button onClick={() => retry((n) => n + 1)}>Retry preview</Button>}
+          {!live && (
+            <div className="toolbar ms-auto" id="presets">
+              <label>
+                <span className="sr-only">Timeline presets</span>
+                <select
+                  ref={presetSelect}
+                  id="preset-select"
+                  disabled={!presets || !draft}
+                  value={preset}
+                  onChange={(e) => choose(e.target.value)}
+                >
+                  <option value="">Choose a preset</option>
+                  {Object.keys(presets ?? {}).map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+              {preset && (
+                <>
+                  <Button
+                    id="preset-append"
+                    disabled={!fits}
+                    aria-describedby={fits ? undefined : "preset-limit"}
+                    onClick={() => apply(false)}
+                  >
+                    Add to end
+                  </Button>
+                  <Button id="preset-replace" onClick={() => apply(true)}>
+                    Replace timeline
+                  </Button>
+                  <Button
+                    id="preset-end"
+                    onClick={() => {
+                      choose("");
+                      presetSelect.current?.focus();
+                    }}
+                  >
+                    End preview
+                  </Button>
+                  {!fits && (
+                    <span className="summary" id="preset-limit">
+                      Adding this preset would exceed {MAX_CUES} cues.
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
-        {!live && (
-          <div className="toolbar" id="presets">
-            <label>
-              Timeline presets
-              <select
-                ref={presetSelect}
-                id="preset-select"
-                disabled={!presets || !draft}
-                value={preset}
-                onChange={(e) => choose(e.target.value)}
-              >
-                <option value="">Choose a preset</option>
-                {Object.keys(presets ?? {}).map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
-            </label>
-            {preset && (
-              <>
-                <Button
-                  id="preset-append"
-                  disabled={!fits}
-                  aria-describedby={fits ? undefined : "preset-limit"}
-                  onClick={() => apply(false)}
-                >
-                  Append
-                </Button>
-                <Button id="preset-replace" onClick={() => apply(true)}>
-                  Replace timeline
-                </Button>
-                <Button
-                  id="preset-end"
-                  onClick={() => {
-                    choose("");
-                    presetSelect.current?.focus();
-                  }}
-                >
-                  End preview
-                </Button>
-                {!fits && (
-                  <span className="summary" id="preset-limit">
-                    A timeline can hold 32 cues.
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-        )}
-        <MapPanel title="Show preview on the room map" expanded={!!preset}>
+        <MapPanel
+          title="Room preview"
+          expandOn={live ? "live" : preset ? `preset:${preset}` : playing ? "draft" : undefined}
+        >
           <canvas id="preview-plan" ref={map} aria-label="Preview of the show on the room plan" />
         </MapPanel>
         <input
@@ -284,10 +324,33 @@ export function Timeline({ active }: { active: boolean }) {
             }}
           />
         )}
+        {!live && compact && (
+          <div className="flex flex-wrap gap-2">
+            {sequence.map((cue, i) => {
+              const label = `${i + 1}. ${cue.effect}`;
+              return preset ? (
+                <span key={i}>{label}</span>
+              ) : (
+                <Button
+                  key={i}
+                  variant={i === index ? "default" : "outline"}
+                  aria-pressed={i === index}
+                  onClick={() => {
+                    select(i);
+                    move(loopMs(sequence.slice(0, i)));
+                  }}
+                >
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+        )}
       </div>
       {editable && cues && (
         <CueEditor key={generation} cues={cues} index={index} select={select} selectRef={cueSelect} />
       )}
+      {children}
     </div>
   );
 }

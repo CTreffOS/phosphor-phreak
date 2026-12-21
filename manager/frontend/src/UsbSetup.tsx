@@ -62,13 +62,12 @@ export function UsbSetup({ images, refresh, error }: Props) {
     >
       <summary>USB setup</summary>
       <p>
-        Install firmware on one ESP32-C3 stand over USB. A set-up stand that gets a signed image keeps its
-        stand number, test network and stored release (USB upgrade); otherwise the stand is set up and
-        registered (USB setup). The mode is shown before anything is written.
+        Connect one ESP32-C3 stand. Check the mode before writing. USB setup registers the stand.
+        A signed USB upgrade keeps its number, test network and stored release.
       </p>
       <p>
-        The browser writes the image the Manager supplies. To check a signed image against your own public key
-        instead, use the USB upgrader (<code>python -m firmware.upgrade</code>).
+        The browser uses the Manager's image. To verify and install a local build with your own
+        public key, see <code>python -m firmware.upgrade --help</code>.
       </p>
       <form
         id="usb-setup-form"
@@ -142,9 +141,8 @@ export function UsbSetup({ images, refresh, error }: Props) {
               has it
             </label>
             <p>
-              Leave the number blank: a set-up stand keeps its number, a new one gets the lowest free number.
-              Entering a number always means a USB setup. To replace a broken stand, enter its number and tick
-              the box.
+              Leave blank to keep the current number or give a new stand the lowest free number.
+              Entering a number forces USB setup. Tick the box to replace a stand.
             </p>
           </fieldset>
           <fieldset>
@@ -158,8 +156,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
               <input id="usb-password" name="password" type="password" autoComplete="new-password" />
             </label>
             <p>
-              Leave both fields blank to keep the saved test network. A USB upgrade always keeps it; change it
-              with a USB setup or the stand's setup hotspot.
+              Leave both fields blank to keep the saved network. You can also change it via the setup hotspot.
             </p>
           </fieldset>
           <Button type="submit" variant="default" disabled={missing || !!error}>

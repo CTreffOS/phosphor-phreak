@@ -1,4 +1,3 @@
-import { cn } from "cn";
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -102,11 +101,9 @@ function App() {
       }}
     >
       <header className="mast">
-        <div className="mx-auto max-w-[1248px]">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h1 className="display">Phosphor Phreak</h1>
-            <Theme />
-          </div>
+        <div className="mast-inner mx-auto max-w-[1248px]">
+          <h1 className="display">Phosphor Phreak</h1>
+          <Theme />
           <TabsList aria-label="Sections" activateOnFocus className="max-sm:justify-between">
             {sections.map((label) => (
               <TabsTrigger key={label} value={label.toLowerCase()}>
@@ -118,13 +115,13 @@ function App() {
       </header>
       <DeviceBanner device={device} />
       <Notice />
-      <main className="mx-auto max-w-[1280px] px-4 pt-3 pb-8">
+      <main className="mx-auto max-w-[1280px] px-4 pt-5 pb-8">
         {sections.map((label) => {
           const name = label.toLowerCase();
           return (
             <TabsContent key={name} value={name} keepMounted>
-              <section id={name} className={cn(name === "release" && "max-w-[960px]")}>
-                <h2 className="section">{label}</h2>
+              <section id={name}>
+                <h2 className="sr-only">{label}</h2>
                 {name === "room" && tab === "room" && room}
                 {name === "stands" && (
                   <Stands active={stands} inventory={inventory} refresh={refresh}>
@@ -132,10 +129,9 @@ function App() {
                   </Stands>
                 )}
                 {name === "timeline" && (
-                  <>
+                  <Timeline active={timeline}>
                     <DeviceTest device={device} />
-                    <Timeline active={timeline} />
-                  </>
+                  </Timeline>
                 )}
                 {name === "release" && tab === "release" && <Release />}
               </section>

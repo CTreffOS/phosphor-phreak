@@ -9,15 +9,20 @@ export function drawRoom(canvas: HTMLCanvasElement, draft: Draft | null, selecte
   draft?.places.forEach((place, i) => {
     const [x, y] = plan.point(place, drawn);
     const unassigned = place.active && place.stand == null;
+    if (unassigned) ctx.setLineDash([5, 2]);
     plan.drawPlace(ctx, x, y, place.number, {
       fill: place.active ? color("--leaf") : color("--rule"),
       ring: unassigned ? color("--lilac") : place.active ? color("--ring") : color("--rule"),
       ringWidth: unassigned ? 2 : 1,
     });
-    ctx.font = "10px Hack, monospace";
-    ctx.fillStyle = unassigned ? color("--lilac") : color("--scale");
-    const label = place.stand != null ? `Stand ${place.stand}` : place.active ? "no stand" : "";
-    ctx.fillText(label, x + 18, y + 17);
+    ctx.setLineDash([]);
+    if (place.stand != null) {
+      ctx.font = "14px Hack, monospace";
+      ctx.fillStyle = color("--scale");
+      ctx.textAlign = "center";
+      ctx.fillText(`Stand ${place.stand}`, x, y + 29);
+      ctx.textAlign = "start";
+    }
 
     if (i === selected) {
       ctx.strokeStyle = color("--leaf");

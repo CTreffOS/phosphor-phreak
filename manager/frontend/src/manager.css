@@ -52,7 +52,8 @@
 * { box-sizing: border-box; min-width: 0; }
 [hidden] {display:none!important}
 fieldset:not(.border-none) {border:1px solid var(--outline)}
-summary {cursor:pointer}
+summary {cursor:pointer; padding-block: 10px; font-weight: bold}
+a { color: inherit; text-underline-offset: 3px; }
 select, input {max-width:100%}
 
 body {
@@ -77,9 +78,26 @@ html {scroll-padding-top:110px}
   z-index: 1;
 }
 .mast :focus-visible { outline-color: var(--lilac); }
+.mast-inner {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px 32px;
+  align-items: center;
+  padding-block-end: 8px;
+}
+.mast-inner > label { grid-area: 1 / 3; }
+.mast-inner [role="tablist"] { justify-self: center; }
+@media (max-width: 860px) {
+  .mast-inner { column-gap: 4px; }
+  .mast-inner [role="tablist"] { grid-column: 1 / -1; justify-self: stretch; justify-content: space-between; }
+}
+@media (max-height: 420px) {
+  .mast { position: static; }
+  html { scroll-padding-top: 0; }
+}
 .display { font: clamp(26px,8.4vw,43px)/1 "Jersey 10", monospace; margin: 0; }
 .mast select {width:auto;min-height:34px;background:var(--ink);color:var(--paper);border-color:var(--scale)}
-.section { font: 28px/1 "Jersey 10", monospace; margin: 0 0 4px; }
+.section { font: 28px/1 "Jersey 10", monospace; margin: 0; }
 
 .notice {
   padding: 4px 16px;
@@ -98,15 +116,19 @@ html {scroll-padding-top:110px}
   display: block; width: 100%; min-height: 44px; margin: 0;
   accent-color: var(--leaf); touch-action: pan-y;
 }
-#usb-setup, #firmware-library, #firmware-updates { margin-bottom: 12px; overflow-wrap: anywhere; }
-#usb-setup summary, #firmware-library summary { cursor: pointer; font-weight: bold; }
+.fleet > details { border-block-start: 1px solid var(--outline); overflow-wrap: anywhere; }
+.fleet > details:last-of-type { margin-block-end: 12px; border-block-end: 1px solid var(--outline); }
+.brightness:has(input) { display: grid; grid-template-columns: 1fr auto; }
+.brightness label { font-weight: bold; }
+.brightness input { grid-column: 1 / -1; }
+#stands-summary { margin-block: 6px 16px; }
 #firmware-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #firmware-upload input { max-width: 100%; }
 #firmware-images { list-style: none; padding: 0; }
 #firmware-images li { border-top: 1px solid var(--outline); padding: 8px 0; }
 #firmware-images code { display: block; margin: 4px 0; }
 #rollout-choices label { display: block; padding: 5px 0; }
-#brightness-help { margin-top: 0; }
+#brightness-help { margin-top: 0; color: var(--readout); }
 .stand .brightness { grid-column: 1 / -1; }
 .stand-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .stand {
@@ -171,30 +193,64 @@ input, select {
 input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); }
 
 /* Room: the plan beside a side panel; stacked on narrow screens. */
+@media (min-width: 761px) {
+  .with-inspector { grid-template-columns: 1fr 320px; }
+}
 #room-plan {
+  cursor: crosshair;
   width: 100%;
   height: clamp(320px, 62vh, 720px);
   display: block;
   border: 1px solid var(--outline);
-  touch-action: none;
 }
 .side-panel label { display: grid; gap: 4px; font-weight: bold; }
-.side-panel label.check { display: flex; align-items: center; gap: 8px; }
+.side-panel label.check { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.check input { margin: 0; width: 18px; height: 18px; }
+.side-panel > h3:not(:first-child) { border-block-start: 1px solid var(--outline); padding-block-start: 16px; margin-block-start: 4px; }
+.side-panel > label:first-child { gap: 12px; }
+.side-panel > label:first-child .section { line-height: 40px; }
 .side-panel .summary { margin: 0; }
-#draft-reset { margin-top: 12px; }
-#plan-size { width: 9ch; }
+#draft-reset { margin-top: 8px; }
+#room-plan:active { cursor: grabbing; }
+.map-empty {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
+  padding: 12px;
+  background: var(--ink);
+  color: var(--paper);
+  pointer-events: none;
+}
+.map-key { display: inline-flex; align-items: center; gap: 8px; }
+.map-key::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border: 2px dashed var(--lilac);
+  border-radius: 50%;
+  background: var(--leaf) padding-box;
+  box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 1px var(--ink);
+  margin-inline-start: 2px;
+}
 #stands-map #room-plan { height: clamp(240px, 42vh, 500px); }
 .collapsible-map > summary { cursor: pointer; font-weight: bold; padding: 8px 0; }
 @media (min-width: 761px) { .collapsible-map > summary { display: none; } }
 @media (max-width: 760px) {
   #stands-map > h3 { display: none; }
+  #room-editor .toolbar .section { flex-basis: 100%; }
+  #room-plan { height: clamp(240px, 38vh, 360px); }
+  #preview-plan { max-height: max(260px, 34vh); }
+  #presets, #presets label { width: 100%; }
 }
 
 /* Timeline: the preview plan and cue strip beside the cue editor. */
 .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .toolbar .summary { margin: 0; }
-#device-test { margin: 0 0 12px; min-width: 0; border: 1px solid var(--outline); }
-#device-test label { max-width: 100%; }
+#device-test { margin: 8px 0 0; padding: 12px; align-items: end; border: 1px solid var(--outline); }
+#device-test label { flex: 1 1 220px; max-width: 100%; }
+#test-hint { flex-basis: 100%; font-weight: normal; }
 #device-test select { max-width: 100%; }
 .switch { display: inline-flex; }
 .switch button { border-radius: 0; }
@@ -208,7 +264,7 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
   display: block;
   border: 1px solid var(--outline);
 }
-#scrub { padding: 0; accent-color: var(--leaf); }
+#scrub { margin: 0; padding: 0; accent-color: var(--leaf); }
 #cue-strip {
   width: 100%;
   height: 48px;
@@ -223,8 +279,10 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
   margin: 0;
   padding: 8px 10px 10px;
   display: grid;
+  grid-template-columns: 1fr 2fr;
   gap: 8px;
 }
+.cue-color label:last-child { grid-column: 1 / -1; }
 .cue-color legend { font-weight: bold; padding: 0 4px; }
 .cue-color input[type="color"] { padding: 2px; height: 40px; }
 .cue-color input[type="range"] { padding: 0; accent-color: var(--leaf); }
@@ -232,7 +290,8 @@ input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--leaf); 
 input[aria-invalid="true"] { border: 2px solid var(--lilac); }
 
 /* Release: what plays now, the review with Approve, then the history. */
-#release h3.section { margin-top: 24px; }
+#release h3.section { margin-block: 24px 8px; }
+.review-blockers { margin-block-end: 16px; padding: 0 12px 12px; border-inline-start: 6px solid var(--lilac); background: var(--control); }
 .release-status {
   border: 1px solid var(--outline);
   border-inline-start: 6px solid var(--leaf);

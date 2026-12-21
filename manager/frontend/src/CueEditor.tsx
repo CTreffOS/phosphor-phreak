@@ -1,6 +1,17 @@
 import { Button } from "@/components/ui/button";
 import { useState, type RefObject } from "react";
-import { MAX_CUES, directions, rgb, validRGBW, whitePercent, withRGB, withWhite, loopMs, cueMs, type Cue } from "./model";
+import {
+  MAX_CUES,
+  directions,
+  rgb,
+  validRGBW,
+  whitePercent,
+  withRGB,
+  withWhite,
+  loopMs,
+  cueMs,
+  type Cue,
+} from "./model";
 import { change } from "./draft";
 const roles = { Solid: ["Color"], Fade: ["Start color", "End color"], Pulse: ["Base color", "Pulse color"] };
 type Field<T> = { label: string; value: T; set: (value: T) => void };
@@ -21,18 +32,6 @@ function Color({ id, label, value, set }: Field<string> & { id: string }) {
         />
       </label>
       <label>
-        White LED <span className="white-value">{percent} %</span>
-        <input
-          className="white"
-          aria-label={`${label}: white LED`}
-          type="range"
-          min={0}
-          max={100}
-          value={percent}
-          onChange={(e) => set(withWhite(value, +e.target.value))}
-        />
-      </label>
-      <label>
         RGBW hex
         <input
           className="hex"
@@ -50,6 +49,20 @@ function Color({ id, label, value, set }: Field<string> & { id: string }) {
               set(hex);
             } else setInvalid(hex);
           }}
+        />
+      </label>
+      <label>
+        <span>
+          White LED <span className="white-value">{percent}%</span>
+        </span>
+        <input
+          className="white"
+          aria-label={`${label}: white LED`}
+          type="range"
+          min={0}
+          max={100}
+          value={percent}
+          onChange={(e) => set(withWhite(value, +e.target.value))}
         />
       </label>
     </fieldset>
@@ -110,14 +123,29 @@ export function CueEditor({ cues, index, select, selectRef }: Props) {
   if (!cue) return null;
   const [base, accent] = roles[cue.effect];
   return (
-    <aside className="side-panel grid gap-3" id="cue-editor" aria-label="Cue">
-      <div className="flex flex-wrap items-center gap-2">
+    <aside className="side-panel grid gap-3 min-[761px]:row-span-2" id="cue-editor" aria-label="Cue">
+      <label>
+        <span className="toolbar justify-between">
+          <span className="section">Selected cue</span>
+          <span id="cue-count" className="summary">
+            {index + 1} of {cues.length} · {loopMs(cues) / 1000}s loop
+          </span>
+        </span>
+        <select ref={selectRef} id="cue-select" value={index} onChange={(e) => select(+e.target.value)}>
+          {cues.map((c, i) => (
+            <option key={i} value={i}>
+              {i + 1}. {c.effect} ({cueMs(c) / 1000} s)
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="grid grid-cols-2 gap-2">
         <Button
           id="cue-add"
           disabled={cues.length >= MAX_CUES}
           onClick={() => rearrange(cues.toSpliced(index + 1, 0, { ...cue }), index + 1)}
         >
-          Add cue
+          Duplicate
         </Button>
         <Button
           id="cue-remove"
@@ -133,43 +161,32 @@ export function CueEditor({ cues, index, select, selectRef }: Props) {
           Later
         </Button>
       </div>
-      <span id="cue-count" className="summary">
-        {cues.length} cues · {loopMs(cues) / 1000} s loop
-      </span>
-      <label>
-        Cue
-        <select ref={selectRef} id="cue-select" value={index} onChange={(e) => select(+e.target.value)}>
-          {cues.map((c, i) => (
-            <option key={i} value={i}>
-              {i + 1}. {c.effect} ({cueMs(c) / 1000} s)
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Effect
-        <select
-          id="cue-effect"
-          value={cue.effect}
-          onChange={(e) => edit({ effect: e.target.value as Cue["effect"] })}
-        >
-          {Object.keys(roles).map((r) => (
-            <option key={r}>{r}</option>
-          ))}
-        </select>
-      </label>
-      <NumberField
-        id="cue-seconds"
-        label="Duration (s)"
-        value={cueMs(cue) / 1000}
-        set={(seconds) => edit({ seconds })}
-        min={0.1}
-        max={3600}
-      />
+      <div className="grid grid-cols-2 gap-2">
+        <label>
+          Effect
+          <select
+            id="cue-effect"
+            value={cue.effect}
+            onChange={(e) => edit({ effect: e.target.value as Cue["effect"] })}
+          >
+            {Object.keys(roles).map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+          </select>
+        </label>
+        <NumberField
+          id="cue-seconds"
+          label="Duration (s)"
+          value={cueMs(cue) / 1000}
+          set={(seconds) => edit({ seconds })}
+          min={0.1}
+          max={3600}
+        />
+      </div>
       {cue.effect === "Pulse" && (
-        <div id="cue-motion" className="grid gap-3">
+        <div id="cue-motion" className="grid grid-cols-2 gap-2">
           <label>
-            Travel
+            Direction
             <select
               id="cue-direction"
               value={cue.direction}
@@ -182,7 +199,7 @@ export function CueEditor({ cues, index, select, selectRef }: Props) {
           </label>
           <NumberField
             id="cue-width"
-            label="Pulse width (%)"
+            label="Width (%)"
             value={cue.width}
             set={(width) => edit({ width })}
             min={1}

@@ -46,7 +46,7 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
       }}
     >
       <summary>Firmware images</summary>
-      <p>Upload a signed ESP32-C3 application (up to 1,966,080 bytes). Uploading never starts an update.</p>
+      <p>Upload a signed ESP32-C3 image up to 1,966,080 bytes. Start the update separately.</p>
       <form
         id="firmware-upload"
         onSubmit={async (e) => {
@@ -278,6 +278,10 @@ export function Firmware({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false);
   const attempt = data?.attempt,
     rollout = data?.rollout;
+  const updates = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (rollout?.active || attempt?.file || statusError) updates.current!.open = true;
+  }, [rollout?.active, attempt?.file, statusError]);
   const sha = rollout?.active
     ? rollout.sha256
     : (images.find((i) => i.sha256 === image)?.sha256 ?? images[0]?.sha256 ?? "");
@@ -322,11 +326,11 @@ export function Firmware({ active }: { active: boolean }) {
     <>
       <UsbSetup images={images} refresh={refresh} error={libraryError} />
       <Library images={images} refresh={refresh} error={libraryError} />
-      <section id="firmware-updates" aria-label="Firmware updates">
-        <h3 className="section">Update one playing stand</h3>
+      <details id="firmware-updates" ref={updates}>
+        <summary>Firmware updates{rollout?.active && `: ${stateLabel(rollout.state)}`}</summary>
         <p>
-          Playback continues during download. The stand reboots after verification; watch its lights and
-          approve or reject the exact image below. Older signed builds use the same checks.
+          Update one playing stand first. It keeps playing during download, then reboots after
+          verification. Check its lights before approving this image.
         </p>
         <fieldset className="m-0 border-none p-0" disabled={busy}>
           <form
@@ -477,7 +481,7 @@ export function Firmware({ active }: { active: boolean }) {
               </li>
             ))}
         </ul>
-      </section>
+      </details>
     </>
   );
 }
