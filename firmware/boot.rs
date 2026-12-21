@@ -1,7 +1,6 @@
-use crate::provisioning::{stand_usb_wifi, stand_wifi_valid};
+use crate::provisioning::{stand_wifi_valid, usb_credentials};
 use crate::updates::{Record, stand_trial_record_valid};
 use core::ffi::{c_char, c_void};
-use core::mem::MaybeUninit;
 
 #[repr(C)]
 struct Profile {
@@ -49,13 +48,12 @@ unsafe extern "C" fn stand_import_wifi(
     erase: extern "C" fn(*const c_void) -> bool,
     remember: extern "C" fn(&[u8; 7]) -> bool,
 ) -> bool {
-    let (mut ssid, mut password) = (MaybeUninit::uninit(), MaybeUninit::uninit());
-    if !unsafe { stand_usb_wifi(record, len, tag, &mut ssid, &mut password) } {
+    let Some((ssid, password)) = (unsafe { usb_credentials(record, len, tag) }) else {
         return true;
-    }
+    };
     let usb = Profile {
-        ssid: unsafe { ssid.assume_init() },
-        password: unsafe { password.assume_init() },
+        ssid,
+        password,
         channel: 0,
     };
     if !save(&usb) {
