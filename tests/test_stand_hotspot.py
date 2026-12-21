@@ -1,6 +1,7 @@
 """The BOOT hotspot: the gesture that opens it, the strip while it runs and
 the channel it runs on."""
 
+import ctypes as c
 import sys
 import unittest
 from pathlib import Path
@@ -8,11 +9,58 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_stand import MAC, MINUTE, MS, SECOND, START
 
-from stand_harness import Button, Stand, hotspot_channel
+from stand_harness import Button, Stand, hotspot_channel, library
 from test_stand_display import DARK, number
 from test_stand_playback import solid
 
 TICK = 250 * MS  # how often the shell reads the button
+
+
+class SetupForm(unittest.TestCase):
+    TOKEN = b"0123456789abcdef" * 2
+    ACCEPTED, FORBIDDEN, INVALID = range(3)
+
+    def setUp(self):
+        self.decode = library().stand_wifi_form
+        self.decode.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_char_p, c.c_char_p]
+        self.decode.restype = c.c_uint32
+        self.valid = library().stand_wifi_valid
+        self.valid.argtypes = [c.c_char_p, c.c_char_p]
+        self.valid.restype = c.c_bool
+
+    def submit(self, body, expected):
+        name = c.create_string_buffer(b"old", 33)
+        password = c.create_string_buffer(b"previous", 64)
+        self.assertEqual(self.decode(body, len(body), self.TOKEN, name, password), expected)
+        if expected != self.ACCEPTED:
+            self.assertEqual((name.value, password.value), (b"old", b"previous"))
+        self.assertTrue(self.valid(name, password))
+        return name.value, password.value
+
+    def test_decodes_spaces_and_escaped_delimiters_once(self):
+        body = b"password=ab%2b%26%3D%2520&ssid=Caf%C3%A9+Hall&token=" + self.TOKEN
+        self.assertEqual(self.submit(body, self.ACCEPTED), ("Café Hall".encode(), b"ab+&=%20"))
+
+    def test_missing_stale_or_ambiguous_token_forbids_the_write(self):
+        for token in (b"", b"&token=old", b"&token=%", b"&token=" + self.TOKEN + b"&token=other"):
+            self.submit(b"ssid=hall&password=12345678" + token, self.FORBIDDEN)
+
+    def test_invalid_fields_leave_both_outputs_untouched(self):
+        prefix = b"token=" + self.TOKEN + b"&ssid="
+        for name in (b"", b"x" * 33, b"%", b"%0", b"%XZ", b"%00", b"\0", b"%1F", b"%7f",
+                     b"hall&SSID=other"):
+            self.submit(prefix + name + b"&password=12345678", self.INVALID)
+        for password in (b"1234567", b"x" * 64, b"12345678%0A", b"12345678&password=other"):
+            self.submit(prefix + b"hall&password=" + password, self.INVALID)
+
+    def test_limits_count_decoded_bytes_and_require_terminated_records(self):
+        body = b"token=" + self.TOKEN + b"&ssid=" + b"%41" * 32 + b"&password=" + b"%42" * 63
+        self.assertEqual(self.submit(body, self.ACCEPTED), (b"A" * 32, b"B" * 63))
+        padded = (body + b"&extra=").ljust(511, b"x")
+        self.submit(padded, self.ACCEPTED)
+        self.submit(padded + b"x", self.INVALID)
+        self.assertFalse(self.valid(b"A" * 33, b"B" * 63))
+        self.assertFalse(self.valid(b"A" * 32, b"B" * 64))
 
 
 def hold(button, start, held):

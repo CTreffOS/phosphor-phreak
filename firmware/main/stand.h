@@ -119,6 +119,14 @@ bool stand_identity(const uint8_t *record, size_t n, uint16_t *number,
  * the network, so a failed partition clear cannot replay the import. */
 bool stand_usb_wifi(const uint8_t *record, size_t n, uint8_t tag[STAND_USB_WIFI_TAG],
                     char ssid[33], char password[64]);
+typedef enum {
+  STAND_FORM_ACCEPTED,
+  STAND_FORM_FORBIDDEN,
+  STAND_FORM_INVALID,
+} StandForm;
+StandForm stand_wifi_form(const char *body, size_t len, const char nonce[33],
+                          char ssid[33], char password[64]);
+bool stand_wifi_valid(const char ssid[33], const char password[64]);
 
 size_t stand_size(void);
 void stand_init(Stand *s, const uint8_t mac[6]);
