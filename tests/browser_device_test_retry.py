@@ -210,6 +210,12 @@ def check_timeline(page, base):
     expect(page.locator("#cue-select")).to_have_value("0")
     page.locator("#cue-strip").press("ArrowRight")
     expect(page.locator("#cue-select")).to_have_value("1")
+    strip = page.locator("#cue-strip")
+    width = strip.bounding_box()["width"]
+    strip.click(position={"x": width / 4, "y": 5})
+    expect(page.locator("#cue-select")).to_have_value("0")
+    strip.click(position={"x": width * 3 / 4, "y": 5})
+    expect(page.locator("#cue-select")).to_have_value("1")
     page.click("#cue-remove")
     expect(page.locator("#cue-remove")).to_be_disabled()
     page.select_option("#preset-select", index=1)

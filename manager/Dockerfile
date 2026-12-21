@@ -8,8 +8,9 @@
 FROM rust:1.100.1-slim AS engine
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
-COPY firmware/engine.rs firmware/build-engine.sh firmware/
+COPY firmware/engine.rs firmware/build-engine.sh firmware/Cargo.toml firmware/Cargo.lock firmware/
 RUN sh firmware/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
+RUN sh firmware/build-engine.sh
 
 # The standard (unsigned) build for the Manager's USB setup. Signed release
 # images are built by .github/workflows/firmware.yml (keep both on the same ESP-IDF).
@@ -23,7 +24,7 @@ RUN rustup target add riscv32imc-unknown-none-elf
 ARG FIRMWARE_VERSION=
 WORKDIR /src
 COPY manager/stand_name.py manager/
-COPY firmware/CMakeLists.txt firmware/engine.rs firmware/partitions.csv \
+COPY firmware/CMakeLists.txt firmware/engine.rs firmware/Cargo.toml firmware/Cargo.lock firmware/partitions.csv \
      firmware/provision.py firmware/sdkconfig.defaults firmware/web_bundle.py firmware/
 COPY firmware/main firmware/main
 RUN bash -c '. /opt/esp/idf/export.sh && \
@@ -56,6 +57,7 @@ COPY manager/fonts manager/fonts
 COPY manager/*.py manager/
 COPY --from=frontend /src/manager/static/ui/ manager/static/ui/
 COPY --from=engine /src/engine.wasm manager/static/engine.wasm
+COPY --from=engine /src/firmware/libphosphor.so firmware/libphosphor.so
 COPY --from=firmware /usb/ manager/static/usb/
 COPY --from=frontend /src/manager/frontend/node_modules/esptool-js/bundle.js manager/static/usb/esptool.js
 COPY --from=frontend /src/manager/frontend/node_modules/esptool-js/LICENSE manager/static/usb/ESPLICENSE

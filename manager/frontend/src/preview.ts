@@ -2,7 +2,7 @@ import * as plan from "./plan";
 import { sendJson } from "./api";
 import { color } from "./plan";
 import * as engine from "./engine";
-import { cueMs, loopMs, type Cue, type Place } from "./model";
+import type { Cue, Place } from "./model";
 
 const STRIP_SAMPLES = 64;
 const ROOM_CENTER = [128, 128] as const;
@@ -15,7 +15,7 @@ export async function fetchShow(places: Place[], cues: Cue[]) {
   }
   const pp01 = new Uint8Array(await response.arrayBuffer());
   await engine.load();
-  return new engine.Show(pp01);
+  return new engine.Show(pp01, cues);
 }
 
 export function drawPreview(
@@ -43,6 +43,7 @@ export function drawPreview(
 export function drawStrip(
   canvas: HTMLCanvasElement,
   all: Cue[],
+  timing: engine.Timing,
   show: engine.Show | null,
   selected: number,
   ms: number,
@@ -54,12 +55,12 @@ export function drawStrip(
   ctx.fillStyle = color("--workspace");
   ctx.fillRect(0, 0, width, height);
 
-  const total = loopMs(all);
+  const total = timing.length;
   if (!total) return;
   let x = 0;
   let startMs = 0;
   all.forEach((cue, i) => {
-    const cueLength = cueMs(cue);
+    const cueLength = timing.durations[i];
     const span = (width * cueLength) / total;
     ctx.fillStyle = i === selected ? color("--leaf") : color("--paper");
     ctx.fillRect(x, 3, Math.max(1, span - 2), height - 12);

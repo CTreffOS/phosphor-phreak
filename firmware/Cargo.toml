@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "phosphor"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "engine.rs"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
