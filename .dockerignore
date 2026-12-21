@@ -4,6 +4,7 @@
 !uv.lock
 !manager/
 !firmware/build-engine.sh
+!firmware/bundle.py
 !firmware/CMakeLists.txt
 !firmware/engine.rs
 !firmware/main/CMakeLists.txt

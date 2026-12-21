@@ -54,6 +54,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 COPY manager/phosphor-phreak.svg manager/
 COPY manager/fonts manager/fonts
 COPY manager/*.py manager/
+COPY firmware/bundle.py firmware/
 COPY --from=frontend /src/manager/static/ui/ manager/static/ui/
 COPY --from=engine /src/engine.wasm manager/static/engine.wasm
 COPY --from=firmware /usb/ manager/static/usb/
