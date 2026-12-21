@@ -58,9 +58,6 @@ extern const uint8_t isrg_root_x1_end[] asm("_binary_isrg_root_x1_pem_end");
 #define MANAGER_RANGE_URL "https://manager.phosphor-phreak.de/stand/v1/firmware/range"
 extern const char manager_roots_start[] asm("_binary_manager_roots_pem_start");
 
-/* After a disconnect, wait this long before joining again; give one attempt
- * this long before starting another. */
-enum { REJOIN_US = 2000000, ATTEMPT_US = 15000000 };
 typedef struct {
   uint16_t n;
   uint8_t b[STAND_MAX_SHOW];
@@ -79,8 +76,6 @@ static bool has_key;
 static char boot_id[17];
 /* Wi-Fi as the event handler last saw it. */
 static atomic_bool associated, has_ipv4, scan_done, dropped;
-/* When the network task joins next (local µs); only it uses this. */
-static int64_t join_at;
 static nvs_handle_t store;
 static esp_netif_t *station;
 /* The stored test network; no SSID without one. */
@@ -257,7 +252,7 @@ static bool global_ipv6(esp_ip6_addr_t *address) {
 /* Leave the current network or attempt and set up the station for `n`; the
  * network task joins it shortly, and again after each disconnect. The core
  * decides when to switch. Switching pauses polls only: the show plays on. */
-static void join(StandNetwork n, int64_t t) {
+static void join(StandNetwork n) {
   wifi_config_t cfg = {0};
   cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
   cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
@@ -272,7 +267,6 @@ static void join(StandNetwork n, int64_t t) {
   }
   esp_wifi_disconnect();
   associated = has_ipv4 = false;
-  join_at = t + REJOIN_US;
   if (n == STAND_NETWORK_40C3)
     esp_wifi_sta_enterprise_enable();
   else
@@ -355,7 +349,7 @@ static void network_task(void *arg) {
       wifi_setup_request(store);
     if (dropped) {
       dropped = false;
-      join_at = t + REJOIN_US;
+      stand_wifi_dropped(&wifi, t);
     }
     bool ipv4 = has_ipv4, ipv6 = global_ipv6(NULL), online = ipv4 || ipv6;
     stand_wifi_address(&wifi, online, t);
@@ -374,11 +368,9 @@ static void network_task(void *arg) {
         scanning = esp_wifi_scan_start(&scan, false) == ESP_OK;
     }
     if (next != STAND_NETWORK_NONE) {
-      join(next, t);
+      join(next);
       ipv4 = ipv6 = online = false;
-    } else if (wifi.target != STAND_NETWORK_NONE && !associated && t >= join_at &&
-             !scanning) {
-      join_at = t + ATTEMPT_US;
+    } else if (stand_wifi_connect_due(&wifi, associated, scanning, t)) {
       esp_wifi_connect();
     }
     if (online && wifi.target == STAND_NETWORK_TEST)
@@ -604,7 +596,7 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
   if (global_ipv6(&ip6))
     snprintf(status.ipv6_address, sizeof(status.ipv6_address), IPV6STR, IPV62STR(ip6));
   xSemaphoreTake(mutex, portMAX_DELAY);
-  bool ipv4 = stand.ipv4;
+  bool ipv4 = stand.connection.ipv4;
   xSemaphoreGive(mutex);
   bool new_connection = ready_client(ipv4);
   /* t1 as late as the body allows: a delay before sending would bias the
@@ -674,7 +666,7 @@ static void poll_task(void *arg) {
   StandNetwork polled_on = STAND_NETWORK_NONE;
   for (;;) {
     xSemaphoreTake(mutex, portMAX_DELAY);
-    StandNetwork network = stand.network;
+    StandNetwork network = stand.connection.network;
     int64_t wait = stand_poll_wait(&stand, jitter);
     xSemaphoreGive(mutex);
     if (network != polled_on) {
@@ -1010,7 +1002,7 @@ static void download_task(void *arg) {
       continue;
     }
     xSemaphoreTake(mutex, portMAX_DELAY);
-    bool ipv4 = stand.ipv4;
+    bool ipv4 = stand.connection.ipv4;
     xSemaphoreGive(mutex);
     if (http && ipv4 != http_ipv4) { esp_http_client_cleanup(http); http = NULL; }
     if (!http) {

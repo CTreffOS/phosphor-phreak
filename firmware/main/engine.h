@@ -17,6 +17,20 @@ typedef struct {
 } StandDisplay;
 
 typedef struct {
+  uint32_t network, dns, identify_seen;
+  uint8_t poll, unreachable;
+  bool answered, has_key, ipv4, ipv6_global;
+} StandConnection;
+
+void pp_boot_identity(StandConnection *connection, StandDisplay *display, uint16_t provisioned,
+                      bool has_key, uint16_t stored, int64_t local);
+void pp_network(StandConnection *connection, uint32_t network);
+void pp_poll_failed(StandConnection *connection, bool refused);
+bool pp_poll_answer(StandConnection *connection, StandDisplay *display, uint16_t number,
+                    uint32_t identify, int64_t local);
+int64_t pp_poll_wait(const StandConnection *connection, uint32_t random);
+
+typedef struct {
   uint64_t playing, stored;
   int64_t offset, rtt, test_remaining;
   int32_t ppb;
@@ -32,4 +46,4 @@ int64_t pp_manager_time(const Playback *player, int64_t local);
 int64_t pp_next_frame(const Playback *player, int64_t local);
 void pp_report(const Playback *player, const StandDisplay *display, int64_t local, PlaybackReport *out);
 void pp_frame(const Playback *player, const StandDisplay *display, int64_t local,
-              const uint8_t *status, uint8_t *grbw);
+              const StandConnection *connection, uint8_t *grbw);

@@ -63,6 +63,10 @@ def library():
         lib.stand_wifi_address.argtypes = [c.c_void_p, c.c_bool, c.c_int64]
         lib.stand_wifi_check.argtypes = [c.c_void_p, c.c_int64]
         lib.stand_wifi_check.restype = c.c_int
+        lib.stand_wifi_dropped.argtypes = [c.c_void_p, c.c_int64]
+        lib.stand_wifi_dropped.restype = None
+        lib.stand_wifi_connect_due.argtypes = [c.c_void_p, c.c_bool, c.c_bool, c.c_int64]
+        lib.stand_wifi_connect_due.restype = c.c_bool
         lib.stand_hotspot.argtypes = [c.c_void_p]
         lib.stand_hotspot_channel.argtypes = [c.c_char_p, c.c_size_t]
         lib.stand_hotspot_channel.restype = c.c_uint8
@@ -237,6 +241,12 @@ class Wifi:
     def check(self, local):
         """The network to switch to now, or NETWORK_NONE to stay."""
         return self.lib.stand_wifi_check(self.state, local)
+
+    def dropped(self, local):
+        self.lib.stand_wifi_dropped(self.state, local)
+
+    def connect_due(self, local, *, associated=False, scanning=False):
+        return self.lib.stand_wifi_connect_due(self.state, associated, scanning, local)
 
 
 class Button(c.Structure):

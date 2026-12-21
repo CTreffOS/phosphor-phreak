@@ -1,6 +1,7 @@
+use crate::connectivity::POLL_US;
+
 const FRAME_US: i64 = 25_000;
 const MAX_RTT_US: i64 = 200_000;
-const POLL_US: i64 = 5_000_000;
 const WINDOW: usize = 8;
 const FIT_SAMPLES: usize = (600_000_000 / POLL_US) as usize + 8;
 const MAX_DRIFT_PPB: i64 = 100_000;

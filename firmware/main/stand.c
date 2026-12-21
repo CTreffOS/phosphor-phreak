@@ -55,17 +55,6 @@ bool stand_verify_download(const uint8_t *image, size_t size, const char *expect
   return true;
 }
 
-/* 40C3 gets this long to give an address before the test network takes over,
- * and is tried again this often from the test network. */
-enum { WIFI_JOIN_US = 60000000, WIFI_RETRY_US = 300000000 };
-/* Polls back off to this while the Manager can't be reached, and wait this
- * long after a refusal. */
-enum { MAX_BACKOFF_US = 60000000 };
-/* With no network to join, scan again this often. */
-enum { WIFI_SCAN_US = 10000000 };
-/* BOOT held this long, then released, opens the setup hotspot. */
-enum { HOTSPOT_HOLD_US = 4000000 };
-
 size_t stand_size(void) { return sizeof(Stand); }
 
 uint32_t stand_trial_recover(uint32_t phase, bool verified, bool previous, bool target,
@@ -339,69 +328,25 @@ int64_t stand_next_frame(const Stand *s, int64_t local) {
 
 void stand_boot_identity(Stand *s, uint16_t provisioned, bool has_key,
                          uint16_t stored, int64_t local) {
-  s->has_key = has_key;
-  s->display.number = stored ? stored : provisioned;
-  if (s->display.number)
-    s->display.number_from = local;
+  pp_boot_identity(&s->connection, &s->display, provisioned, has_key, stored, local);
 }
 
 void stand_network(Stand *s, StandNetwork network) {
-  if (network != s->network) {
-    s->unreachable = 0;
-    if (s->poll != STAND_POLL_REFUSED)
-      s->poll = STAND_POLL_NONE;
-  }
-  s->network = network;
-  if (network == STAND_NETWORK_NONE)
-    stand_addresses(s, false, false, STAND_DNS_NONE);
+  pp_network(&s->connection, network);
 }
 
 void stand_addresses(Stand *s, bool ipv4, bool ipv6_global, StandDns dns) {
-  s->ipv4 = ipv4;
-  s->ipv6_global = ipv6_global;
-  s->dns = dns;
+  s->connection.ipv4 = ipv4;
+  s->connection.ipv6_global = ipv6_global;
+  s->connection.dns = dns;
 }
 
 void stand_poll_failed(Stand *s, bool refused) {
-  s->poll = refused ? STAND_POLL_REFUSED : STAND_POLL_UNREACHABLE;
-  if (!refused && s->unreachable < UINT8_MAX)
-    s->unreachable++;
+  pp_poll_failed(&s->connection, refused);
 }
 
 bool stand_poll_answer(Stand *s, uint16_t number, uint32_t identify, int64_t local) {
-  s->poll = STAND_POLL_ANSWERED;
-  s->unreachable = 0;
-  if (s->answered && identify > s->identify_seen)
-    stand_identify(s, local);
-  s->identify_seen = identify;
-  s->answered = true;
-  if (!number || number == s->display.number)
-    return false;
-  /* Show a new number once, so its sticker can be fixed; Identify, if it
-   * runs, shows it anyway. */
-  s->display.number = number;
-  s->display.number_from = local;
-  return true;
-}
-
-/* The status pixel's colour as R, G, B, W at full level, or NULL when all is
- * well: red without a key or when refused, lilac without Wi-Fi, amber while
- * the Manager doesn't answer. */
-static const uint8_t *status_color(const Stand *s) {
-  static const uint8_t lilac[4] = {0xB7, 0x8F, 0xBF, 0}, amber[4] = {0xE0, 0x9A, 0x2A, 0},
-                       red[4] = {0xFF, 0, 0, 0};
-  if (!s->has_key)
-    return red;
-  if (s->network == STAND_NETWORK_NONE)
-    return lilac;
-  switch (s->poll) {
-  case STAND_POLL_ANSWERED:
-    return NULL;
-  case STAND_POLL_REFUSED:
-    return red;
-  default:
-    return amber;
-  }
+  return pp_poll_answer(&s->connection, &s->display, number, identify, local);
 }
 
 void stand_identify(Stand *s, int64_t local) { s->display.identify_from = local; }
@@ -417,7 +362,7 @@ void stand_set_level(Stand *s, uint8_t percent) {
 }
 
 void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) {
-  pp_frame(&s->playback, &s->display, local, status_color(s), grbw);
+  pp_frame(&s->playback, &s->display, local, &s->connection, grbw);
 }
 
 static PlaybackReport poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
@@ -429,10 +374,10 @@ static PlaybackReport poll_fields(const Stand *s, int64_t local, StandPollFields
   out->clock_rtt = report.rtt;
   out->clock_ppb = report.ppb;
   out->stand_number = s->display.number;
-  out->network = s->network;
-  out->ipv4 = s->ipv4;
-  out->ipv6_global = s->ipv6_global;
-  out->dns = s->dns;
+  out->network = s->connection.network;
+  out->ipv4 = s->connection.ipv4;
+  out->ipv6_global = s->connection.ipv6_global;
+  out->dns = s->connection.dns;
   return report;
 }
 
@@ -541,7 +486,8 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
       s->test_seen, report.test_remaining);
   const char *display = s->display.hotspot ? "setup" : report.identifying ? "identify" :
       report.test_remaining ? "test" : f.playing ? "show" : "offline";
-  add(&j, ",\"identify_seen\":%" PRIu32 ",\"display\":\"%s\"", s->identify_seen, display);
+  add(&j, ",\"identify_seen\":%" PRIu32 ",\"display\":\"%s\"",
+      s->connection.identify_seen, display);
   /* Uptime in whole seconds, for reading; t1 carries the µs. */
   add(&j, ",\"counter\":%" PRIu32 ",\"uptime\":%" PRId64 ",\"stored_revision\":",
       status->counter, local / 1000000);
@@ -582,19 +528,7 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
 }
 
 int64_t stand_poll_wait(const Stand *s, uint32_t random) {
-  int64_t limit = MAX_BACKOFF_US;
-  if (s->has_key && s->poll != STAND_POLL_REFUSED) {
-    if (s->poll == STAND_POLL_NONE)
-      return 0;
-    if (s->poll == STAND_POLL_ANSWERED)
-      return STAND_POLL_US;
-    /* Doubling from 5 s; past 60 s nothing changes, so stop counting. */
-    int doublings = s->unreachable > 0 ? s->unreachable - 1 : 0;
-    limit = doublings >= 4 ? MAX_BACKOFF_US : (int64_t)STAND_POLL_US << doublings;
-    if (limit > MAX_BACKOFF_US)
-      limit = MAX_BACKOFF_US;
-  }
-  return limit - limit / 4 + limit / 4 * random / UINT32_MAX;
+  return pp_poll_wait(&s->connection, random);
 }
 
 /* CRC-32 as zlib computes it (reflected, polynomial 0xEDB88320). */
@@ -642,69 +576,3 @@ bool stand_identity(const uint8_t *record, size_t n, uint16_t *number,
 }
 
 size_t stand_wifi_size(void) { return sizeof(StandWifi); }
-
-void stand_wifi_init(StandWifi *w, bool has_test, int64_t local) {
-  memset(w, 0, sizeof(*w));
-  w->has_test = has_test;
-  w->scan_at = local;
-}
-
-bool stand_wifi_scan_due(const StandWifi *w, int64_t local) {
-  return w->target != STAND_NETWORK_40C3 && local >= w->scan_at;
-}
-
-static StandNetwork join(StandWifi *w, StandNetwork network, int64_t local) {
-  w->target = network;
-  w->addressed = false;
-  w->since = local;
-  if (network == STAND_NETWORK_TEST)
-    w->scan_at = local + WIFI_RETRY_US;
-  return network;
-}
-
-StandNetwork stand_wifi_scanned(StandWifi *w, bool sees_40c3, int64_t local) {
-  if (sees_40c3)
-    return join(w, STAND_NETWORK_40C3, local);
-  if (w->has_test && w->target != STAND_NETWORK_TEST)
-    return join(w, STAND_NETWORK_TEST, local);
-  w->scan_at = local + (w->has_test ? WIFI_RETRY_US : WIFI_SCAN_US);
-  return STAND_NETWORK_NONE;
-}
-
-void stand_wifi_address(StandWifi *w, bool addressed, int64_t local) {
-  if (w->addressed && !addressed)
-    w->since = local;
-  w->addressed = addressed;
-}
-
-StandNetwork stand_wifi_check(StandWifi *w, int64_t local) {
-  if (w->target == STAND_NETWORK_40C3 && !w->addressed && w->has_test &&
-      local - w->since >= WIFI_JOIN_US)
-    return join(w, STAND_NETWORK_TEST, local);
-  return STAND_NETWORK_NONE;
-}
-
-bool stand_button(StandButton *b, bool pressed, int64_t local) {
-  bool released = b->pressed && !pressed;
-  if (pressed && !b->pressed)
-    b->pressed_at = local;
-  b->pressed = pressed;
-  return released && local - b->pressed_at >= HOTSPOT_HOLD_US;
-}
-
-uint8_t stand_hotspot_channel(const uint8_t *heard, size_t n) {
-  /* 20 MHz channels 5 MHz apart overlap when fewer than 4 apart. */
-  static const uint8_t allowed[] = {1, 5, 9};
-  uint8_t best = allowed[0];
-  size_t fewest = SIZE_MAX;
-  for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
-    size_t overlapping = 0;
-    for (size_t j = 0; j < n; j++)
-      overlapping += abs(heard[j] - allowed[i]) < 4;
-    if (overlapping < fewest) {
-      fewest = overlapping;
-      best = allowed[i];
-    }
-  }
-  return best;
-}
