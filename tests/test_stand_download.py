@@ -8,6 +8,21 @@ from test_stand_playback import Crystal, SECOND, START, solid
 
 
 class Download(unittest.TestCase):
+    def test_rejected_ranges_do_not_advance_the_download_or_reset_its_timeout(self):
+        stand = Stand("a0b1c2d3e4f5")
+        offer = stand.lib.stand_download_offer
+        offer.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p, c.c_uint32, c.c_uint32, c.c_int64]
+        offer.restype = c.c_bool
+        chunk = stand.lib.stand_download_chunk
+        chunk.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint32, c.c_int64]
+        chunk.restype = c.c_bool
+        self.assertTrue(offer(stand.state, b"boot", b"boot", 7, 8192, 0))
+        self.assertTrue(chunk(stand.state, 7, 0, 4096, 100))
+        for attempt, offset, size in ((6, 4096, 4096), (7, 0, 4096), (7, 4096, 0),
+                                      (7, 4096, 4097), (7, 4096, 2**32 - 1)):
+            self.assertFalse(chunk(stand.state, attempt, offset, size, 300_000_099))
+        self.assertFalse(chunk(stand.state, 7, 4096, 4096, 300_000_100))
+
     def test_only_the_requested_visible_release_can_accept_a_download(self):
         crystal = Crystal(ppm=0)
         stand = crystal.stand

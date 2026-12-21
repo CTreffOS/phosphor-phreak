@@ -41,15 +41,26 @@ typedef enum { STAND_NETWORK_NONE, STAND_NETWORK_40C3, STAND_NETWORK_TEST } Stan
 typedef enum { STAND_DNS_NONE, STAND_DNS_DHCP, STAND_DNS_RA, STAND_DNS_DHCPV6 } StandDns;
 
 typedef struct {
+  uint32_t seen, size, offset;
+  int64_t progress_at;
+  bool active;
+} StandDownload;
+
+bool pp_download_offer(StandDownload *download, const char *boot, const char *offered_boot,
+                       uint32_t id, uint32_t size, int64_t local);
+bool pp_download_expire(StandDownload *download, int64_t local);
+bool pp_download_chunk(StandDownload *download, uint32_t id, uint32_t offset,
+                       uint32_t size, int64_t local);
+void pp_download_cancel(StandDownload *download, uint32_t id);
+
+typedef struct {
   Playback playback;
   StandDisplay display;
   StandConnection connection;
   uint8_t mac[6];
   uint32_t test_seen;
   /* Volatile download progress: never resumed after a reboot. */
-  uint32_t download_seen, download_size, download_offset;
-  int64_t download_progress_at;
-  bool downloading;
+  StandDownload download;
 } Stand;
 
 /* Fields of the next poll's body that the core decides. */
@@ -177,6 +188,14 @@ typedef struct {
   StandTrial trial;
   char previous_hash[65];
 } StandTrialRecord;
+
+bool stand_trial_record_valid(const StandTrialRecord *record, const uint8_t mac[6]);
+bool pp_trial_switchable(const uint8_t mac[6], const StandTrial *offer, const StandTrial *held,
+                         bool verified, bool fallback, int64_t local);
+bool pp_trial_confirmable(const uint8_t mac[6], const StandTrial *trial,
+                          const StandTrial *ack, int64_t local);
+bool pp_trial_begin_confirmation(StandTrialRecord *record, bool pending, bool rollback_possible,
+                                 bool (*save)(void *, const StandTrialRecord *), void *context);
 
 /* Reconcile a persisted trial after reset. `previous` and `target` match the
  * running hash to the record; `verified` is signature verification of that

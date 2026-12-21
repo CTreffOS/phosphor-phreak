@@ -612,8 +612,8 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
         .firmware_sha256 = running_hash,
         .download_state = download_verified ? "verified" : download_failed ? "failed" : "downloading",
         .download_error = download_error ? download_error : "",
-        .download_id = stand.download_seen,
-        .download_offset = stand.download_offset,
+        .download_id = stand.download.seen,
+        .download_offset = stand.download.offset,
         .fallback = running_verified && download_available && !pending_firmware &&
                     !trial_record.phase && active_slot_recorded() &&
                     esp_ota_get_next_update_partition(NULL),
@@ -768,7 +768,7 @@ static void firmware_offer(const cJSON *offer, const char *boot, int64_t local, 
   xSemaphoreTake(download_mutex, portMAX_DELAY);
   if (!sha) {
     stand_download_cancel(&stand, attempt);
-  } else if (attempt > stand.download_seen) {
+  } else if (attempt > stand.download.seen) {
     bool valid = cJSON_IsString(sha) && strlen(sha->valuestring) == 64 &&
                  cJSON_IsString(url) && !strcmp(url->valuestring, "/stand/v1/firmware/range") &&
                  cJSON_IsNumber(size) && size->valuedouble >= 8192 &&
@@ -857,15 +857,15 @@ static void trial_reply(const cJSON *root, int64_t request_start) {
   int64_t lifetime = cJSON_IsNumber(ttl) && ttl->valuedouble >= 1 && ttl->valuedouble <= 5000000 &&
                      ttl->valuedouble == (int64_t)ttl->valuedouble ? (int64_t)ttl->valuedouble : 0;
   bool needs_restoration = false;
-  StandTrial held = {.id = stand.download_seen, .revision = download_revision};
+  StandTrial held = {.id = stand.download.seen, .revision = download_revision};
   memcpy(held.mac, mac, sizeof(held.mac));
   memcpy(held.previous_boot, boot_id, sizeof(held.previous_boot));
   memcpy(held.sha256, download_hash, sizeof(held.sha256));
   if (!trial_record.phase && !pending_firmware && !trial_storage_fault &&
       stand_trial_authorization_valid(lifetime, request_start, now_us()) && trial_json(offer, &ack, false)) {
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-    bool verified = download_verified && stand.download_offset == stand.download_size && part &&
-                    verify_application(part, stand.download_size, NULL, download_hash);
+    bool verified = download_verified && stand.download.offset == stand.download.size && part &&
+                    verify_application(part, stand.download.size, NULL, download_hash);
     xSemaphoreTake(mutex, portMAX_DELAY);
     bool fallback = running_verified && active_slot_recorded();
     bool valid = stand_trial_authorization_valid(lifetime, request_start, now_us()) &&
@@ -951,9 +951,9 @@ static void download_task(void *arg) {
   RangeReply *r = &reply_buffer;
   for (;;) {
     xSemaphoreTake(download_mutex, portMAX_DELAY);
-    uint32_t checking = stand.download_seen;
+    uint32_t checking = stand.download.seen;
     uint64_t revision = download_revision;
-    bool checking_active = stand.downloading;
+    bool checking_active = stand.download.active;
     xSemaphoreGive(download_mutex);
     if (checking_active) {
       xSemaphoreTake(mutex, portMAX_DELAY);
@@ -961,7 +961,7 @@ static void download_task(void *arg) {
       xSemaphoreGive(mutex);
       if (!visible) {
         xSemaphoreTake(download_mutex, portMAX_DELAY);
-        if (stand.download_seen == checking) {
+        if (stand.download.seen == checking) {
           stand_download_cancel(&stand, checking);
           download_failed = true;
           download_error = "Show is no longer visible";
@@ -975,8 +975,8 @@ static void download_task(void *arg) {
       download_failed = true;
       download_error = "Download timed out";
     }
-    uint32_t id = stand.download_seen, offset = stand.download_offset, size = stand.download_size;
-    bool active = stand.downloading;
+    uint32_t id = stand.download.seen, offset = stand.download.offset, size = stand.download.size;
+    bool active = stand.download.active;
     if (held && (!active || held != id)) {
       esp_ota_abort(ota);
       held = 0;
@@ -984,7 +984,7 @@ static void download_task(void *arg) {
     if (active && !held) {
       part = esp_ota_get_next_update_partition(NULL);
       if (!part || esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
-        stand.downloading = false;
+        stand_download_cancel(&stand, id);
         download_failed = true;
         download_error = "Cannot open inactive slot";
         active = false;
@@ -1033,21 +1033,21 @@ static void download_task(void *arg) {
     bool visible = stand_can_download(&stand, now_us(), revision);
     xSemaphoreGive(mutex);
     xSemaphoreTake(download_mutex, portMAX_DELAY);
-    if (!visible && stand.downloading && stand.download_seen == id) {
+    if (!visible && stand.download.active && stand.download.seen == id) {
       stand_download_cancel(&stand, id);
       download_failed = true;
       download_error = "Show is no longer visible";
     }
-    if (stand.downloading && stand.download_seen == id && stand.download_offset == offset &&
+    if (stand.download.active && stand.download.seen == id && stand.download.offset == offset &&
         err == ESP_OK && code == 200 && !r->overflow && r->n == length) {
       if (esp_ota_write(ota, r->bytes, length) != ESP_OK ||
           !stand_download_chunk(&stand, id, offset, length, now_us())) {
-        stand.downloading = false;
+        stand_download_cancel(&stand, id);
         download_failed = true;
         download_error = "Flash write failed or download timed out";
       }
     }
-    bool complete = stand.downloading && stand.download_seen == id && stand.download_offset == size;
+    bool complete = stand.download.active && stand.download.seen == id && stand.download.offset == size;
     char expected_hash[65];
     if (complete) memcpy(expected_hash, download_hash, sizeof(expected_hash));
     xSemaphoreGive(download_mutex);
@@ -1056,11 +1056,11 @@ static void download_task(void *arg) {
       held = 0;
       valid = valid && verify_application(part, size, NULL, expected_hash);
       xSemaphoreTake(download_mutex, portMAX_DELAY);
-      if (stand.downloading && stand.download_seen == id) {
+      if (stand.download.active && stand.download.seen == id) {
         download_verified = valid;
         download_failed = !download_verified;
         download_error = valid ? NULL : "Image verification failed";
-        stand.downloading = false;
+        stand_download_cancel(&stand, id);
       }
       xSemaphoreGive(download_mutex);
     }
@@ -1140,14 +1140,8 @@ void app_main(void) {
   esp_err_t trial_status = nvs_get_blob(store, "fw_trial", &trial_record, &trial_size);
   if (trial_status == ESP_ERR_NVS_NOT_FOUND) {
     memset(&trial_record, 0, sizeof(trial_record));
-  } else if (trial_status != ESP_OK || trial_size != sizeof(trial_record) || trial_record.version != 1 ||
-             trial_record.phase < TRIAL_PREPARED || trial_record.phase > TRIAL_RESTORING ||
-             !trial_record.trial.id || !trial_record.trial.revision ||
-             memcmp(trial_record.trial.mac, mac, sizeof(mac)) ||
-             !trial_record.trial.previous_boot[0] ||
-             !memchr(trial_record.trial.previous_boot, 0, sizeof(trial_record.trial.previous_boot)) ||
-             !memchr(trial_record.trial.boot, 0, sizeof(trial_record.trial.boot)) ||
-             trial_record.trial.sha256[64] || trial_record.previous_hash[64]) {
+  } else if (trial_status != ESP_OK || trial_size != sizeof(trial_record) ||
+             !stand_trial_record_valid(&trial_record, mac)) {
     trial_storage_fault = true;
     memset(&trial_record, 0, sizeof(trial_record));
   }

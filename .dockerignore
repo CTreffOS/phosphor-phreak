@@ -13,6 +13,8 @@
 !firmware/playback.rs
 !firmware/poll.rs
 !firmware/provisioning.rs
+!firmware/updates.rs
+!firmware/usb_trial.rs
 manager/__pycache__/
 # Built in the image from engine.rs, never copied from a checkout.
 manager/static/engine.wasm

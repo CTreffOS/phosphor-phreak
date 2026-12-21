@@ -1,5 +1,6 @@
 use crate::connectivity::Connection;
 use crate::playback::{Display, Report};
+use crate::updates::Trial;
 use core::ffi::{CStr, c_char};
 use core::fmt::{self, Write};
 use core::mem::MaybeUninit;
@@ -26,16 +27,6 @@ struct Update {
     download_id: u32,
     download_offset: u32,
     fallback: bool,
-}
-
-#[repr(C)]
-struct Trial {
-    id: u32,
-    revision: u64,
-    mac: [u8; 6],
-    previous_boot: [u8; 17],
-    boot: [u8; 17],
-    sha256: [u8; 65],
 }
 
 struct Json<'a> {
