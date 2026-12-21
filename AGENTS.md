@@ -48,8 +48,10 @@ builds; without it the panel says the files are unavailable. The VPS pulls
 that image from GHCR (built by GitHub Actions) instead of building it.
 
 `firmware/clock.rs` synchronizes the stand clock. `firmware/playback.rs`
-schedules releases and renders the strip. `firmware/main/stand.c` handles
-polls, networking and update decisions. Keep ESP-IDF calls out of all three.
+schedules releases and renders the strip. `firmware/connectivity.rs` handles
+Wi-Fi, poll timing, stand numbers and Identify. `firmware/main/stand.c`
+serializes polls and handles provisioning and update decisions. Keep ESP-IDF
+calls in the hardware shell.
 `tests/test_stand.py` (the clock), `tests/test_stand_playback.py`
 (releases, start times, boot) and `tests/test_stand_display.py` (offline
 animation, status pixel, stand number, Identify) and `tests/test_stand_poll.py`

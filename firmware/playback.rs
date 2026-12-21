@@ -208,10 +208,10 @@ impl Playback {
 }
 
 #[repr(C)]
-struct Display {
-    identify_from: i64,
-    number_from: i64,
-    number: u16,
+pub(super) struct Display {
+    pub identify_from: i64,
+    pub number_from: i64,
+    pub number: u16,
     level: u8,
     hotspot: bool,
 }
@@ -361,7 +361,7 @@ extern "C" fn pp_frame(
     player: &Playback,
     display: &Display,
     local: i64,
-    status: Option<&[u8; 4]>,
+    connection: &crate::connectivity::Connection,
     out: &mut MaybeUninit<Frame>,
 ) {
     let frame = out.write([[0; 4]; PIXELS]);
@@ -390,10 +390,10 @@ extern "C" fn pp_frame(
             let mut rgbw = [0; 4];
             pp_offline(local / 1000, &mut rgbw);
             frame.fill(grbw(rgbw, 100));
-            if let Some(rgbw) = status
+            if let Some(rgbw) = connection.status_color()
                 && local % 3_000_000 < 1_000_000
             {
-                frame[PIXELS - 1] = grbw(*rgbw, 35);
+                frame[PIXELS - 1] = grbw(rgbw, 35);
             }
         }
     }

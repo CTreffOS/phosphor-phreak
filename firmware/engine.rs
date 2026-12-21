@@ -4,6 +4,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod clock;
 #[cfg(not(target_arch = "wasm32"))]
+mod connectivity;
+#[cfg(not(target_arch = "wasm32"))]
 mod playback;
 
 #[cfg(target_os = "none")]

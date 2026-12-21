@@ -21,8 +21,6 @@ bool stand_trial_expired(int64_t local);
 
 enum {
   STAND_PIXELS = 12,
-  /* A stand polls the Manager every 5 s. */
-  STAND_POLL_US = 5000000,
   STAND_MAX_PLACES = 255,
   STAND_MAX_CUES = 32,
   STAND_MAX_SHOW = 14 + 8 * STAND_MAX_PLACES + 13 * STAND_MAX_CUES,
@@ -42,34 +40,16 @@ typedef enum { STAND_NETWORK_NONE, STAND_NETWORK_40C3, STAND_NETWORK_TEST } Stan
  * advertisement (RDNSS) or DHCPv6. */
 typedef enum { STAND_DNS_NONE, STAND_DNS_DHCP, STAND_DNS_RA, STAND_DNS_DHCPV6 } StandDns;
 
-/* How the stand's last poll went, for the status pixel. */
-typedef enum {
-  STAND_POLL_NONE, /* none answered on this network yet */
-  STAND_POLL_ANSWERED,
-  STAND_POLL_UNREACHABLE,
-  STAND_POLL_REFUSED,
-} StandPoll;
-
 typedef struct {
   Playback playback;
   StandDisplay display;
+  StandConnection connection;
   uint8_t mac[6];
   uint32_t test_seen;
-  uint32_t identify_seen;
-  bool answered;
   /* Volatile download progress: never resumed after a reboot. */
   uint32_t download_seen, download_size, download_offset;
   int64_t download_progress_at;
   bool downloading;
-  /* Whether the identity record holds a key; the network, its address
-   * families and DNS source; the last poll. */
-  bool has_key;
-  StandNetwork network;
-  bool ipv4, ipv6_global;
-  StandDns dns;
-  StandPoll poll;
-  /* Polls in a row the Manager couldn't be reached for, on this network. */
-  uint8_t unreachable;
 } Stand;
 
 /* Fields of the next poll's body that the core decides. */
@@ -295,7 +275,7 @@ typedef struct {
   bool has_test, addressed;
   /* Local times: when the stand began to join `target` or lost its address
    * there, and the next scan. */
-  int64_t since, scan_at;
+  int64_t since, scan_at, join_at;
 } StandWifi;
 
 size_t stand_wifi_size(void);
@@ -309,6 +289,8 @@ StandNetwork stand_wifi_scanned(StandWifi *w, bool sees_40c3, int64_t local);
 void stand_wifi_address(StandWifi *w, bool addressed, int64_t local);
 /* The network to switch to now, or STAND_NETWORK_NONE to stay. */
 StandNetwork stand_wifi_check(StandWifi *w, int64_t local);
+void stand_wifi_dropped(StandWifi *w, int64_t local);
+bool stand_wifi_connect_due(StandWifi *w, bool associated, bool scanning, int64_t local);
 
 /* The setup hotspot's channel, by the venue's access-point rules: 1, 5 or 9
  * (at 20 MHz), whichever the fewest of the `n` access points heard overlap,
