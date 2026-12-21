@@ -7,6 +7,8 @@ version := "0.4.0"
 idf := env_var_or_default("IDF", env_var("HOME") / "code/esp/scripts/v5.5.7/idf.sh")
 keys := env_var("HOME") / ".config" / "phosphor-phreak"
 signed_build := justfile_directory() / "firmware/build/signed"
+# Git remote for CTreffOS/phosphor-phreak, used by `just tag`.
+upstream := "upstream"
 
 # List available recipes.
 default:
@@ -56,3 +58,38 @@ flash-loop-wifi *args:
 # Install the signed build on an existing provisioned stand over USB (needs its port).
 upgrade port:
     {{python}} -m firmware.upgrade --build {{signed_build}} --public-key {{keys}}/firmware_public.pem --port {{port}}
+
+# Confirm, then tag upstream main and push it, starting the firmware release (`just tag v0.5.0`).
+tag name:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tag='{{name}}'
+    remote='{{upstream}}'
+    if ! [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+        echo "Use a release tag like v0.5.0 (vMAJOR.MINOR.PATCH)." >&2; exit 1
+    fi
+    url=$(git remote get-url "$remote")
+    if ! [[ ${url,,} =~ [:/]ctreffos/phosphor-phreak(\.git)?$ ]]; then
+        echo "Remote $remote is $url, not CTreffOS/phosphor-phreak." >&2; exit 1
+    fi
+    git fetch --quiet "$remote" main
+    if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null \
+        || [ -n "$(git ls-remote --tags "$remote" "refs/tags/$tag")" ]; then
+        echo "Tag $tag already exists. Choose a new version." >&2; exit 1
+    fi
+    commit=$(git rev-parse "$remote/main")
+    echo "Latest commits on $remote/main ($url):"
+    git log --oneline --decorate -3 "$commit"
+    echo
+    echo "Pushing $tag starts the firmware release for ${commit:0:12}."
+    echo "It can't be undone, and the version can't be reused."
+    read -r -p "Tag and push $tag? Type the tag to confirm: " answer
+    if [ "$answer" != "$tag" ]; then
+        echo "Nothing tagged." >&2; exit 1
+    fi
+    git tag -a "$tag" -m "Firmware ${tag#v}" "$commit"
+    if ! git push "$remote" "refs/tags/$tag"; then
+        git tag -d "$tag" >/dev/null
+        echo "Push failed; removed the local tag $tag." >&2; exit 1
+    fi
+    echo "Pushed $tag. Follow the Firmware release run under Actions in CTreffOS/phosphor-phreak."
