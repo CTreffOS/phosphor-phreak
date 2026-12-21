@@ -84,12 +84,21 @@ MANAGER_DATABASE=.manager-local/manager.sqlite3 MANAGER_FLEET_KEY=.manager-local
 ohne Plätze. Lege unter **Room** Plätze an und wähle in **Timeline** die
 Vorschau **Draft** und **Play**. Dafür brauchst du weder Stände noch
 Zugangsdaten zum VPS. Die Vorschau lädt
-`manager/static/engine.wasm`. Die Dateien für **USB setup** baut nur das
-[Container-Image](manager.md).
+`manager/static/engine.wasm`. Für **USB setup** und **USB upgrade** die
+Browser-Bibliothek wie im [Container-Image](manager.md) lokal bereitstellen:
+
+```sh
+mkdir -p manager/static/usb
+cp manager/frontend/node_modules/esptool-js/bundle.js manager/static/usb/esptool.js
+cp manager/frontend/node_modules/esptool-js/LICENSE manager/static/usb/ESPLICENSE
+```
+
+Den öffentlichen Prüfschlüssel konfigurieren und ein [signiertes Bundle
+importieren](firmware.md#firmware-bundle-importieren).
 
 ## Browser-Tests
 
-Optionale Browser-Tests mit Chromium. Beide Skripte starten einen temporären Manager auf
+Optionale Browser-Tests mit Chromium. Die Skripte starten einen temporären Manager auf
 localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nötig.
 
 ```sh
@@ -97,4 +106,5 @@ sh manager/build-wasm.sh
 uv run --locked --group browser playwright install chromium --only-shell
 uv run --locked --group browser python tests/browser_device_test_retry.py
 uv run --locked --group browser python tests/browser_firmware_download.py
+uv run --locked --group browser python tests/browser_usb_bundles.py
 ```

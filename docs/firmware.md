@@ -221,6 +221,22 @@ uv run --locked python -m espsecure verify-signature --version 2 \
 sha256sum "$out/signed.bin"
 ```
 
+## Firmware im Pull Request prüfen
+
+In den Branch-Regeln `firmware-check` als Pflichtprüfung auswählen. Der Job
+vergleicht bei jedem Pull Request den Test-Merge mit seinem ersten Elterncommit.
+Änderungen unter `firmware/`, am Namensgenerator `manager/stand_name.py`, am
+`justfile`, an `rust-toolchain` oder `rust-toolchain.toml` sowie an den
+Workflows `ci.yml` und `firmware.yml` starten
+den ESP32-C3-Build. Bei reinen UI-Änderungen endet der Job nach dem Vergleich
+erfolgreich. Fehler beim Vergleich oder beim Kompilieren lassen die Prüfung
+fehlschlagen.
+
+PR und Release verwenden dasselbe ESP-IDF-Image und `firmware/ci-build.sh`.
+Die PR-Prüfung kompiliert die Update-Konfiguration mit der Testversion `0.0.0`
+ohne Signatur, Veröffentlichung oder Auslieferung. Neue Build-Eingaben außerhalb
+von `firmware/` auch in `ci.yml` und `tests/test_ci.py` ergänzen.
+
 ## Firmware-Bundle importieren
 
 Für **USB setup** und **USB upgrade** ein vollständiges signiertes Firmware-Bundle

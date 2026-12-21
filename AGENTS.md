@@ -41,9 +41,12 @@ with `MANAGER_DATABASE` and `MANAGER_FLEET_KEY` (a hex key file) set. Its
 Timeline preview needs `sh manager/build-wasm.sh` (the engine as WebAssembly,
 kept out of Git; the Docker image builds its own). Its **USB setup** panel
 needs the self-hosted `manager/static/usb/esptool.js` and an imported signed
-firmware bundle. The Docker image still exports legacy standard-firmware files
-until the firmware-build stage is removed; USB setup no longer uses them. The VPS pulls
-that image from GHCR (built by GitHub Actions) instead of building it.
+firmware bundle (see [local setup](docs/entwicklung.md#manager-lokal-starten)).
+The VPS pulls the Manager image from GHCR. The image includes the flashing
+library and verifier. Preserve the `manager-data` volume across replacements
+to retain imported bundles.
+When adding firmware build inputs outside `firmware/`, update the
+[PR check](docs/firmware.md#firmware-im-pull-request-prüfen) and `tests/test_ci.py`.
 
 The stand's decisions live in `firmware/main/stand.c` with no ESP-IDF calls;
 `tests/test_stand.py` (the clock), `tests/test_stand_playback.py`

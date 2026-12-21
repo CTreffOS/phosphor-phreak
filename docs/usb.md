@@ -9,8 +9,10 @@ kannst du ein Testnetz mit WPA2-Personal speichern.
 
 Öffne **Stands → USB setup** in Chrome oder Edge über HTTPS oder auf
 `localhost`. [Importiere ein vollständiges signiertes Firmware-Bundle](firmware.md#firmware-bundle-importieren).
-Der Manager braucht den öffentlichen Prüfschlüssel; USB-Dateien stammen aus dem
-gewählten Bundle, nicht aus einer Standard-Firmware im Container.
+Der Manager braucht den öffentlichen Prüfschlüssel. Das Image liefert die
+Browser-Bibliothek `esptool.js`. Alle Firmware-Dateien stammen aus dem
+gewählten Bundle in der Manager-Datenbank. Ein Image-Update füllt eine
+leere Bibliothek nicht auf.
 
 1. Wähle ein signiertes Bundle aus der Bibliothek. Ein lokales Bundle lädt der
    Browser zuerst zur vollständigen Prüfung in den Manager. Ohne Bundle zeigt

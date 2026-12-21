@@ -36,21 +36,24 @@ neuen VPS [stelle den vorhandenen Schlüssel wieder her](#wiederherstellung).
 
 Der VPS lädt das Manager-Image mit der Timeline-Vorschau aus der GitHub
 Container Registry unter `ghcr.io/ctreffos/phosphor-phreak`.
-GitHub Actions führt auf Pull Requests (auch aus Forks) die Tests aus und
-baut das Image (derzeit noch samt ungenutzter Legacy-Firmware-Exportstufe) nur zur Probe,
-ohne Registry-Login oder Signaturschlüssel. Der Default-Branch `main`
+Das Image enthält die Weboberfläche, Schriften, WebAssembly-Vorschau und
+`esptool.js`. Der Build braucht weder ESP-IDF noch ein Firmware-Bundle.
+GitHub Actions baut und startet das Image auf Pull Requests (auch aus Forks)
+ohne Registry-Login oder Release-Schlüssel. Der Test importiert ein Test-Bundle
+und prüft dessen Dateien nach einem Containerwechsel mit demselben Datenvolume.
+Der Default-Branch `main`
 veröffentlicht `latest` und den vollen Commit-SHA; Git-Tags veröffentlichen
-`git-<tag-slug>` und den Commit-SHA. Bei Tags wie `v0.4.0` trägt die
-Legacy-Firmware im Image die Version `0.4.0`. USB setup und USB upgrade
-verwenden stattdessen importierte signierte Bundles. Die Slugs bleiben wie bisher
+`git-<tag-slug>` und den Commit-SHA. Die Slugs bleiben wie bisher
 kleingeschrieben, mit Bindestrichen statt Sonderzeichen und auf 63 Zeichen
 begrenzt; `v0.4.0` wird also `git-v0-4-0`. Der Image-Job veröffentlicht erst
 nach erfolgreichen Tests. Er nutzt Docker Buildx auf frischen
-GitHub-gehosteten Ubuntu-Runnern, keine eigenen Runner. Der Image-Build
-entfernt vor dem Start von BuildKit die unbenutzten vorinstallierten
-Android-, .NET- und Swift-SDKs, damit das große ESP-IDF-Image Platz zum
-Entpacken hat; der freie Speicher steht davor und danach im Job-Log.
-Der Image-Build benötigt keine Flotten- oder Signaturschlüssel.
+GitHub-gehosteten Ubuntu-Runnern.
+
+Der Manager startet mit leerer Bibliothek. Für **USB setup** und **USB upgrade**
+den öffentlichen Prüfschlüssel einrichten und ein [signiertes Bundle
+importieren](firmware.md#firmware-bundle-importieren). Beim Containerwechsel
+das Volume `manager-data` beibehalten: Die Datenbank enthält auch die
+Installationsdateien und wird mit ihnen gesichert.
 
 Im GitHub-Repository Actions aktivieren; die Organisation muss das
 Veröffentlichen von Packages mit dem `GITHUB_TOKEN` erlauben. Der Workflow

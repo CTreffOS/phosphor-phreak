@@ -4,32 +4,11 @@
 
 # The browser preview's engine: firmware/engine.rs for wasm32-unknown-unknown,
 # built by the same script, with the same flags, as the native library.
-# Pinned, and reused below for the firmware, so both get the same compiler.
 FROM rust:1.100.1-slim AS engine
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
 COPY firmware/engine.rs firmware/build-engine.sh firmware/
 RUN sh firmware/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
-
-# The standard (unsigned) build for the Manager's USB setup. Signed release
-# images are built by .github/workflows/firmware.yml (keep both on the same ESP-IDF).
-FROM espressif/idf:v5.5.6 AS firmware
-ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
-ENV PATH=/usr/local/cargo/bin:$PATH
-COPY --from=engine /usr/local/rustup /usr/local/rustup
-COPY --from=engine /usr/local/cargo /usr/local/cargo
-RUN rustup target add riscv32imc-unknown-none-elf
-# A release tag's version (without "v"); empty keeps firmware/CMakeLists.txt's.
-ARG FIRMWARE_VERSION=
-WORKDIR /src
-COPY manager/stand_name.py manager/
-COPY firmware/CMakeLists.txt firmware/engine.rs firmware/partitions.csv \
-     firmware/provision.py firmware/sdkconfig.defaults firmware/web_bundle.py firmware/
-COPY firmware/main firmware/main
-RUN bash -c '. /opt/esp/idf/export.sh && \
-    idf.py -C firmware -DIDF_TARGET=esp32c3 \
-        ${FIRMWARE_VERSION:+-DPROJECT_VER=$FIRMWARE_VERSION} build && \
-    python -m firmware.web_bundle firmware/build /usb'
 
 FROM node:24-slim AS frontend
 WORKDIR /src/manager/frontend
@@ -57,7 +36,6 @@ COPY manager/*.py manager/
 COPY firmware/bundle.py firmware/
 COPY --from=frontend /src/manager/static/ui/ manager/static/ui/
 COPY --from=engine /src/engine.wasm manager/static/engine.wasm
-COPY --from=firmware /usb/ manager/static/usb/
 COPY --from=frontend /src/manager/frontend/node_modules/esptool-js/bundle.js manager/static/usb/esptool.js
 COPY --from=frontend /src/manager/frontend/node_modules/esptool-js/LICENSE manager/static/usb/ESPLICENSE
 

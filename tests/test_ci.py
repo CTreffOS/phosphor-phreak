@@ -42,9 +42,11 @@ class CI(unittest.TestCase):
         self.assertEqual(image["if"], "github.event_name == 'pull_request'")
         self.assertNotIn("permissions", image)
         self.assertNotIn("secrets.", str(image))
-        build = image["steps"][-1]
+        build = next(s for s in image["steps"] if "docker/build-push-action@" in s.get("uses", ""))
         self.assertEqual(build["with"]["push"], "false")
         self.assertEqual(build["with"]["github-token"], "")
+        self.assertEqual(build["with"]["load"], "true")
+        self.assertIn("tests/check_manager_image.py", image["steps"][-1]["run"])
         self.assertEqual(self.firmware["on"], {"push": {"tags": ["v*"]}})
 
     def test_design_checks_run_before_image_builds(self):
@@ -68,24 +70,62 @@ class CI(unittest.TestCase):
         self.assertEqual(login["with"]["registry"], "ghcr.io")
         self.assertEqual(login["with"]["password"], "${{ secrets.GITHUB_TOKEN }}")
 
-    def test_both_image_jobs_reclaim_disk_before_starting_buildkit(self):
+    def test_manager_images_need_no_firmware_build_or_sdk_cleanup(self):
+        dockerfile = (ROOT / "manager/Dockerfile").read_text()
+        for forbidden in ("espressif/idf", "idf.py", "web_bundle", "FIRMWARE_VERSION", "--from=firmware"):
+            self.assertNotIn(forbidden, dockerfile)
+        for asset in ("manager/fonts", "manager/static/ui/", "manager/static/usb/esptool.js"):
+            self.assertIn(asset, dockerfile)
+        self.assertIn("pnpm test && pnpm run build", dockerfile)
         for name in ("manager-image-check", "manager-image"):
             with self.subTest(job=name):
                 steps = self.ci["jobs"][name]["steps"]
-                cleanup = step(self.ci["jobs"][name], "Free disk space for ESP-IDF")
-                builder = next(
-                    s for s in steps
-                    if s.get("uses", "").startswith("docker/setup-buildx-action@")
-                )
-                self.assertLess(steps.index(cleanup), steps.index(builder))
-                self.assertEqual(
-                    cleanup["run"].splitlines(),
-                    [
-                        "df -h /",
-                        "sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /usr/share/swift",
-                        "df -h /",
-                    ],
-                )
+                self.assertNotIn("sudo rm", str(steps))
+                self.assertNotIn("FIRMWARE_VERSION", str(steps))
+
+    def test_firmware_check_runs_on_every_pr_and_only_compiles_relevant_diffs(self):
+        self.assertFalse(self.ci["on"]["pull_request"])
+        job = self.ci["jobs"]["firmware-check"]
+        self.assertEqual(job["if"], "github.event_name == 'pull_request'")
+        self.assertNotIn("needs", job)
+        for forbidden in ("secrets.", "environment", "upload-artifact", "release.py", "permissions"):
+            self.assertNotIn(forbidden, str(job))
+        checkout, select, compile_step = job["steps"]
+        self.assertEqual(checkout["with"]["fetch-depth"], "2")
+        self.assertEqual(compile_step["if"], f"steps.{select['id']}.outputs.compile == 'true'")
+        self.assertIn(self.firmware["jobs"]["firmware-build"]["container"], compile_step["run"])
+        self.assertIn("bash firmware/ci-build.sh", compile_step["run"])
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                                *args], cwd=folder, check=True)
+
+            git("init", "-q")
+            git("commit", "-qm", "base", "--allow-empty")
+            output = Path(folder) / "output"
+
+            def select_inputs():
+                output.write_text("")
+                return subprocess.run(["bash", "-e", "-c", select["run"]], cwd=folder,
+                                      env=os.environ | {"GITHUB_OUTPUT": str(output)}, capture_output=True)
+
+            self.assertNotEqual(select_inputs().returncode, 0)  # Missing base must fail the check.
+            for path in ("firmware/main/node.c", "firmware/main/certs/manager_roots.pem",
+                         "firmware/engine.rs", "firmware/CMakeLists.txt", "firmware/sdkconfig.signed",
+                         "firmware/sdkconfig.defaults", "firmware/partitions.csv", "firmware/ci-build.sh",
+                         "manager/stand_name.py", ".github/workflows/ci.yml", ".github/workflows/firmware.yml",
+                         "rust-toolchain.toml", "justfile",
+                         "manager/Dockerfile", "manager/app.py", "manager/frontend/src/manager.css", "README.md"):
+                with self.subTest(path=path):
+                    target = Path(folder) / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.touch()
+                    git("add", path)
+                    git("commit", "-qm", path)
+                    select_inputs().check_returncode()
+                    expected = path.startswith(("firmware/", ".github/")) or path in (
+                        "manager/stand_name.py", "rust-toolchain.toml", "justfile")
+                    self.assertEqual(output.read_text().strip(), f"compile={str(expected).lower()}")
 
     def test_watchtower_only_runs_after_upstream_main_image_publication(self):
         job = self.ci["jobs"]["watchtower-update"]
@@ -193,25 +233,29 @@ class CI(unittest.TestCase):
         self.assertEqual(upload["retention-days"], "30")
         self.assertEqual(upload["path"], "${{ runner.temp }}/firmware-*.zip")
 
-    def test_firmware_toolchains_match_the_manager_image(self):
+    def test_shared_renderer_uses_the_same_rust_compiler(self):
         dockerfile = (ROOT / "manager/Dockerfile").read_text()
         build = self.firmware["jobs"]["firmware-build"]
-        self.assertIn(f'FROM {build["container"].split("@")[0]} AS firmware', dockerfile)
-        rust = step(build, "Build unsigned application and installation files")["env"]["RUST_TOOLCHAIN"]
-        self.assertIn(f"FROM rust:{rust}-slim AS engine", dockerfile)
+        command = step(build, "Build unsigned application and installation files")["run"]
+        self.assertIn('bash firmware/ci-build.sh "$FIRMWARE_BUILD" "${GITHUB_REF_NAME#v}"', command)
+        script = (ROOT / "firmware/ci-build.sh").read_text()
+        rust = dockerfile.split("FROM rust:")[1].split("-slim")[0]
+        self.assertIn(f"RUST_TOOLCHAIN={rust}\n", script)
+        self.assertIn("-DIDF_TARGET=esp32c3", script)
+        self.assertIn("sdkconfig.defaults;sdkconfig.signed", script)
 
     def test_image_metadata_preserves_deployment_tags_and_lowercases_the_owner(self):
-        script = step(self.ci["jobs"]["manager-image"], "Image tags and firmware version")["run"]
+        script = step(self.ci["jobs"]["manager-image"], "Image tags")["run"]
         cases = [
-            ("branch", "main", "latest", ""),
-            ("tag", "v0.4.0", "git-v0-4-0", "0.4.0"),
-            ("tag", "Preview/USB_Fix", "git-preview-usb-fix", ""),
-            ("tag", "v0.4.0-rc1", "git-v0-4-0-rc1", ""),
-            ("tag", "X" * 100, "git-" + "x" * 63, ""),
+            ("branch", "main", "latest"),
+            ("tag", "v0.4.0", "git-v0-4-0"),
+            ("tag", "Preview/USB_Fix", "git-preview-usb-fix"),
+            ("tag", "v0.4.0-rc1", "git-v0-4-0-rc1"),
+            ("tag", "X" * 100, "git-" + "x" * 63),
         ]
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "output"
-            for ref_type, ref, tag, version in cases:
+            for ref_type, ref, tag in cases:
                 with self.subTest(ref=ref):
                     output.write_text("")
                     subprocess.run(
@@ -228,7 +272,7 @@ class CI(unittest.TestCase):
                     self.assertEqual(
                         output.read_text().splitlines(),
                         [
-                            f"version={version}", "tags<<EOF",
+                            "tags<<EOF",
                             "ghcr.io/ctreffos/phosphor-phreak:" + "a" * 40,
                             f"ghcr.io/ctreffos/phosphor-phreak:{tag}", "EOF",
                         ],
