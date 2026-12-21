@@ -25,15 +25,15 @@ enum Poll {
 
 #[repr(C)]
 pub(super) struct Connection {
-    network: u32,
-    dns: u32,
-    identify_seen: u32,
+    pub network: u32,
+    pub dns: u32,
+    pub identify_seen: u32,
     poll: Poll,
     unreachable: u8,
     answered: bool,
     has_key: bool,
-    ipv4: bool,
-    ipv6_global: bool,
+    pub ipv4: bool,
+    pub ipv6_global: bool,
 }
 
 impl Connection {

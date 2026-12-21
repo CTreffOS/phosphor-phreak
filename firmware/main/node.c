@@ -607,30 +607,26 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
   xSemaphoreGive(mutex);
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
   xSemaphoreTake(download_mutex, portMAX_DELAY);
-  if (n && n < sizeof(body)) {
-    int extra = snprintf(body + n - 1, sizeof(body) - n + 1,
-        ",\"updater\":4,\"restore_rescue\":1,\"firmware_sha256\":\"%s\",\"fallback\":%s,"
-        "\"download_id\":%" PRIu32 ",\"download_offset\":%" PRIu32 ","
-        "\"download_state\":\"%s\",\"download_error\":\"%s\"}", running_hash,
-        running_verified && download_available && !pending_firmware && !trial_record.phase && active_slot_recorded() && esp_ota_get_next_update_partition(NULL) ? "true" : "false",
-        stand.download_seen, stand.download_offset,
-        download_verified ? "verified" : download_failed ? "failed" : "downloading",
-        download_error ? download_error : "");
-    n = extra > 0 && (size_t)extra < sizeof(body) - n + 1 ? n - 1 + extra : 0;
-  }
-  if (n && !trial_storage_fault && (trial_record.phase == TRIAL_PROOF || trial_record.phase == TRIAL_CONFIRMING ||
-            trial_record.phase == TRIAL_MARKING ||
-            trial_record.phase == TRIAL_CONFIRMED ||
-            stand_trial_rollback_reportable(&trial_record, running_verified, running_hash,
-                                            pending_firmware, active_slot_recorded(), boot_id))) {
-    const StandTrial *t = &trial_record.trial;
+  if (n) {
+    StandUpdateStatus update = {
+        .firmware_sha256 = running_hash,
+        .download_state = download_verified ? "verified" : download_failed ? "failed" : "downloading",
+        .download_error = download_error ? download_error : "",
+        .download_id = stand.download_seen,
+        .download_offset = stand.download_offset,
+        .fallback = running_verified && download_available && !pending_firmware &&
+                    !trial_record.phase && active_slot_recorded() &&
+                    esp_ota_get_next_update_partition(NULL),
+    };
+    bool report_trial = !trial_storage_fault &&
+        (trial_record.phase == TRIAL_PROOF || trial_record.phase == TRIAL_CONFIRMING ||
+         trial_record.phase == TRIAL_MARKING || trial_record.phase == TRIAL_CONFIRMED ||
+         stand_trial_rollback_reportable(&trial_record, running_verified, running_hash,
+                                         pending_firmware, active_slot_recorded(), boot_id));
     const char *state = trial_record.phase == TRIAL_CONFIRMED ? "confirmed" :
                         trial_record.phase == TRIAL_ROLLBACK ? "rollback" : "proof";
-    int extra = snprintf(body + n - 1, sizeof(body) - n + 1,
-        ",\"trial_id\":%" PRIu32 ",\"trial_previous_boot\":\"%s\",\"trial_boot\":\"%s\","
-        "\"trial_sha256\":\"%s\",\"trial_revision\":%" PRIu64 ",\"trial_state\":\"%s\"}",
-        t->id, t->previous_boot, t->boot, t->sha256, t->revision, state);
-    n = extra > 0 && (size_t)extra < sizeof(body) - n + 1 ? n - 1 + extra : 0;
+    n = stand_poll_update(body, sizeof(body), n, &update,
+                          report_trial ? &trial_record.trial : NULL, state);
   }
   xSemaphoreGive(download_mutex);
 #endif

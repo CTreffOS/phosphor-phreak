@@ -212,8 +212,8 @@ pub(super) struct Display {
     pub identify_from: i64,
     pub number_from: i64,
     pub number: u16,
-    level: u8,
-    hotspot: bool,
+    pub level: u8,
+    pub hotspot: bool,
 }
 
 impl Display {
@@ -325,15 +325,15 @@ extern "C" fn pp_next_frame(player: &Playback, local: i64) -> i64 {
 }
 
 #[repr(C)]
-struct Report {
-    playing: u64,
-    stored: u64,
-    offset: i64,
-    rtt: i64,
-    test_remaining: i64,
-    ppb: i32,
-    synced: bool,
-    identifying: bool,
+pub(super) struct Report {
+    pub playing: u64,
+    pub stored: u64,
+    pub offset: i64,
+    pub rtt: i64,
+    pub test_remaining: i64,
+    pub ppb: i32,
+    pub synced: bool,
+    pub identifying: bool,
 }
 
 #[unsafe(no_mangle)]

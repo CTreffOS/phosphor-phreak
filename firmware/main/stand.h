@@ -254,6 +254,20 @@ typedef struct {
   char ipv4_address[16], ipv6_address[40];
 } StandPollStatus;
 
+size_t pp_poll_body(const uint8_t mac[6], const StandDisplay *display,
+                    const StandConnection *connection, const PlaybackReport *report,
+                    uint32_t test_seen, int64_t local, const StandPollStatus *status,
+                    char *out, size_t cap);
+
+typedef struct {
+  const char *firmware_sha256, *download_state, *download_error;
+  uint32_t download_id, download_offset;
+  bool fallback;
+} StandUpdateStatus;
+
+size_t stand_poll_update(char *out, size_t cap, size_t len, const StandUpdateStatus *update,
+                         const StandTrial *trial, const char *trial_state);
+
 /* The JSON body of a poll sent at local time `local` (which is its t1) into
  * `out`: its length, or 0 if it doesn't fit in `cap` bytes. The shell signs
  * exactly these bytes. */

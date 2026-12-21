@@ -52,9 +52,10 @@ When adding firmware build inputs outside `firmware/`, update the
 
 `firmware/clock.rs` synchronizes the stand clock. `firmware/playback.rs`
 schedules releases and renders the strip. `firmware/connectivity.rs` handles
-Wi-Fi, poll timing, stand numbers and Identify. `firmware/main/stand.c`
-serializes polls and handles provisioning and update decisions. Keep ESP-IDF
-calls in the hardware shell.
+Wi-Fi, poll timing, stand numbers and Identify. `firmware/poll.rs` serializes
+polls. `firmware/provisioning.rs` reads identity and USB Wi-Fi records.
+`firmware/main/stand.c` handles update decisions. Keep ESP-IDF calls in the
+hardware shell.
 `tests/test_stand.py` (the clock), `tests/test_stand_playback.py`
 (releases, start times, boot) and `tests/test_stand_display.py` (offline
 animation, status pixel, stand number, Identify) and `tests/test_stand_poll.py`

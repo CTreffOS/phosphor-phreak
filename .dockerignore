@@ -11,6 +11,8 @@
 !firmware/clock.rs
 !firmware/connectivity.rs
 !firmware/playback.rs
+!firmware/poll.rs
+!firmware/provisioning.rs
 manager/__pycache__/
 # Built in the image from engine.rs, never copied from a checkout.
 manager/static/engine.wasm
