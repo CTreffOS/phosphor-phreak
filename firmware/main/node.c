@@ -344,7 +344,7 @@ static esp_http_client_handle_t client;
 static bool client_ipv4;
 static char reply[REPLY_MAX];
 static StandResponse response;
-static uint8_t delivered[STAND_MAX_SHOW];
+static StandPayloads payloads;
 
 static esp_err_t http_event(esp_http_client_event_t *e) {
   if (e->event_id == HTTP_EVENT_ON_HEADER)
@@ -389,29 +389,27 @@ static bool ready_client(bool ipv4) {
   return true;
 }
 
-/* A release from a reply, into `delivered`: its size, or 0 if it doesn't
- * decode or its sha256 doesn't match. */
-static size_t decode_release(const cJSON *release, double *start) {
-  const cJSON *pp01 = cJSON_GetObjectItem(release, "pp01"),
-              *sha = cJSON_GetObjectItem(release, "sha256"),
-              *at = cJSON_GetObjectItem(release, "start_time");
-  size_t n = 0;
-  if (!cJSON_IsString(pp01) || !cJSON_IsString(sha) || !cJSON_IsNumber(at) ||
-      mbedtls_base64_decode(delivered, sizeof(delivered), &n,
-                            (const uint8_t *)pp01->valuestring,
-                            strlen(pp01->valuestring)) != 0)
-    return 0;
+static StandJsonField json_field(const void *object, const char *name) {
+  const cJSON *item = cJSON_GetObjectItem(object, name);
+  return (StandJsonField){.object = cJSON_IsObject(item) ? item : NULL,
+                          .text = cJSON_GetStringValue(item),
+                          .number = cJSON_IsNumber(item) ? item->valuedouble : -1,
+                          .present = item != NULL, .null_value = cJSON_IsNull(item),
+                          .numeric = cJSON_IsNumber(item)};
+}
+
+static bool decode_payload(const char *text, uint8_t *out, size_t capacity, size_t *size) {
+  return mbedtls_base64_decode(out, capacity, size, (const uint8_t *)text, strlen(text)) == 0;
+}
+
+static bool release_matches(const uint8_t *bytes, size_t size, const char *expected) {
   uint8_t digest[32];
   char hex[65];
-  if (mbedtls_sha256(delivered, n, digest, 0) != 0)
-    return 0;
+  if (mbedtls_sha256(bytes, size, digest, 0) != 0) return false;
   hex32(digest, hex);
-  if (strcasecmp(hex, sha->valuestring)) {
-    ESP_LOGE("poll", "release sha256 mismatch");
-    return 0;
-  }
-  *start = at->valuedouble;
-  return n;
+  if (!strcasecmp(hex, expected)) return true;
+  ESP_LOGE("poll", "release sha256 mismatch");
+  return false;
 }
 
 static size_t read_release(const char *name, uint8_t *data, size_t capacity) {
@@ -436,27 +434,9 @@ static bool save_level(uint8_t level) {
   return false;
 }
 
-static double reply_number(const cJSON *object, const char *name) {
-  const cJSON *value = cJSON_GetObjectItem(object, name);
-  return cJSON_IsNumber(value) ? value->valuedouble : -1;
-}
-
-static void decode_test(const cJSON *test, StandReply *answer, uint8_t *bytes) {
-  const cJSON *target = cJSON_GetObjectItem(test, "boot_id"),
-              *image = cJSON_GetObjectItem(test, "pp01");
-  if (!cJSON_IsString(target))
-    return;
-  if (image) {
-    if (!cJSON_IsString(image) ||
-        mbedtls_base64_decode(bytes, STAND_MAX_TEST, &answer->test_size,
-                              (const uint8_t *)image->valuestring, strlen(image->valuestring)) != 0)
-      return;
-    answer->test = bytes;
-    answer->test_ttl = reply_number(test, "ttl");
-  }
-  answer->test_id = reply_number(test, "id");
-  answer->test_boot = target->valuestring;
-}
+static const StandReplyOps reply_ops = {
+    .field = json_field, .decode = decode_payload, .matches = release_matches, .save_level = save_level,
+};
 
 static bool answered(int64_t t1, bool new_connection, const char *boot_id) {
   cJSON *root = cJSON_ParseWithLength(reply, response.len);
@@ -464,28 +444,21 @@ static bool answered(int64_t t1, bool new_connection, const char *boot_id) {
     cJSON_Delete(root);
     return false;
   }
-  const cJSON *number = cJSON_GetObjectItem(root, "stand_number");
-  StandReply answer = {
-      .t1 = t1, .t4 = response.first, .new_connection = new_connection,
-      .t2 = reply_number(root, "t2"), .t3 = reply_number(root, "t3"),
-      .number = cJSON_IsNull(number) ? 0 : reply_number(root, "stand_number"),
-      .identify = reply_number(root, "identify"), .level = reply_number(root, "level"),
-      .boot = boot_id, .image = delivered,
-  };
-  if (!stand_prepare_reply(&storage, &answer, save_level)) {
+  StandReply answer = {.t1 = t1, .t4 = response.first, .new_connection = new_connection, .boot = boot_id};
+  if (!stand_decode_reply(root, &reply_ops, &storage, &answer, &payloads)) {
     cJSON_Delete(root);
     return false;
   }
-  const cJSON *release = cJSON_GetObjectItem(root, "release");
-  if (cJSON_IsObject(release))
-    answer.size = decode_release(release, &answer.start);
-  static uint8_t test[STAND_MAX_TEST];
-  decode_test(cJSON_GetObjectItem(root, "device_test"), &answer, test);
+  answer.image = payloads.release;
+  answer.size = payloads.release_size;
+  answer.test_boot = payloads.test_boot;
+  answer.test = payloads.test_size ? payloads.test : NULL;
+  answer.test_size = payloads.test_size;
   xSemaphoreTake(mutex, portMAX_DELAY);
   stand_apply_reply(&stand, &storage, &answer, now_us());
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
   const cJSON *offer = cJSON_GetObjectItem(root, "firmware_download");
-  uint64_t revision = stand_offer_revision(reply_number(offer, "revision"));
+  uint64_t revision = stand_offer_revision(json_field(offer, "revision").number);
   int64_t offer_time = now_us();
   bool visible = revision && stand_can_download(&stand, offer_time, revision);
 #endif
@@ -677,8 +650,8 @@ static const char *reply_string(const cJSON *object, const char *name) {
 
 static StandUpdateMessage update_message(const cJSON *object) {
   return (StandUpdateMessage){
-      .id = reply_number(object, "id"), .revision = reply_number(object, "revision"),
-      .size = reply_number(object, "size"), .ttl = reply_number(object, "ttl"),
+      .id = json_field(object, "id").number, .revision = json_field(object, "revision").number,
+      .size = json_field(object, "size").number, .ttl = json_field(object, "ttl").number,
       .sha256 = reply_string(object, "sha256"), .boot = reply_string(object, "boot_id"),
       .previous_boot = reply_string(object, "previous_boot"), .url = reply_string(object, "url"),
       .mac = reply_string(object, "mac"), .state = reply_string(object, "state"),
