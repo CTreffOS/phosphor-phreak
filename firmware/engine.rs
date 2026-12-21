@@ -6,6 +6,8 @@ mod clock;
 #[cfg(not(target_arch = "wasm32"))]
 mod connectivity;
 #[cfg(not(target_arch = "wasm32"))]
+mod http;
+#[cfg(not(target_arch = "wasm32"))]
 mod playback;
 #[cfg(not(target_arch = "wasm32"))]
 mod poll;

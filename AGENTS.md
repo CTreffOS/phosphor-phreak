@@ -53,7 +53,8 @@ When adding firmware build inputs outside `firmware/`, update the
 `firmware/clock.rs` synchronizes the stand clock. `firmware/playback.rs`
 schedules releases and renders the strip. `firmware/connectivity.rs` handles
 Wi-Fi, poll timing, stand numbers and Identify. `firmware/poll.rs` serializes
-polls. `firmware/reply.rs` applies Manager replies and restores releases.
+polls. `firmware/http.rs` schedules requests and buffers responses.
+`firmware/reply.rs` applies Manager replies and restores releases.
 `firmware/provisioning.rs` reads identity and USB Wi-Fi records.
 `firmware/updates.rs` tracks downloads, trial boots and rollback.
 `firmware/usb_trial.rs` handles USB installation recovery. Keep ESP-IDF

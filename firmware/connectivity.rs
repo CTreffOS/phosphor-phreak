@@ -115,7 +115,7 @@ pub(super) extern "C" fn pp_poll_answer(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_poll_wait(connection: &Connection, random: u32) -> i64 {
+pub(super) extern "C" fn pp_poll_wait(connection: &Connection, random: u32) -> i64 {
     let limit = match (connection.has_key, &connection.poll) {
         (false, _) | (_, Poll::Refused) => MAX_BACKOFF_US,
         (_, Poll::None) => return 0,

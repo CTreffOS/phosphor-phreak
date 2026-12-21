@@ -12,6 +12,7 @@
 !firmware/connectivity.rs
 !firmware/playback.rs
 !firmware/poll.rs
+!firmware/http.rs
 !firmware/provisioning.rs
 !firmware/reply.rs
 !firmware/updates.rs
