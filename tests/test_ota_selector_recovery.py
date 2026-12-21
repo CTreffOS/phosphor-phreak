@@ -1,4 +1,4 @@
-"""Power-cut model of IDF 5.5.6's two otadata sectors, driven by stand.c.
+"""Power-cut model of IDF 5.5.6's two otadata sectors, driven by the stand core.
 
 Models esp_rewrite_ota_data/rewrite_ota_seq and the bootloader's NEW/PENDING
 handling and ota_0 fallback. Images and NVS writes are assumed intact. It is

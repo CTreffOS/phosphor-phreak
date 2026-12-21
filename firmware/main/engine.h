@@ -45,5 +45,7 @@ void pp_time_sample(Playback *player, int64_t t1, int64_t t2, int64_t t3, int64_
 int64_t pp_manager_time(const Playback *player, int64_t local);
 int64_t pp_next_frame(const Playback *player, int64_t local);
 void pp_report(const Playback *player, const StandDisplay *display, int64_t local, PlaybackReport *out);
+bool pp_can_download(const Playback *player, const StandDisplay *display, int64_t local,
+                     uint64_t revision);
 void pp_frame(const Playback *player, const StandDisplay *display, int64_t local,
               const StandConnection *connection, uint8_t *grbw);

@@ -11,6 +11,10 @@ mod playback;
 mod poll;
 #[cfg(not(target_arch = "wasm32"))]
 mod provisioning;
+#[cfg(not(target_arch = "wasm32"))]
+mod updates;
+#[cfg(not(target_arch = "wasm32"))]
+mod usb_trial;
 
 #[cfg(target_os = "none")]
 #[panic_handler]

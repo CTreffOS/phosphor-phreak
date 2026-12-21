@@ -41,6 +41,47 @@ class TrialRecovery(unittest.TestCase):
                                    c.c_bool, c.c_bool, USBErase, USBSaveReceipt, USBAction, USBAction, c.c_void_p]
         self.bootstrap.restype = c.c_int
 
+    def test_stored_trial_must_match_the_stand_and_have_bounded_fields(self):
+        valid = self.lib.stand_trial_record_valid
+        valid.argtypes = [c.POINTER(TrialRecord), c.c_char_p]
+        valid.restype = c.c_bool
+        mac = bytes.fromhex(MAC)
+        trial = Trial(7, 42, (c.c_uint8 * 6).from_buffer_copy(mac), b"old", b"", b"a" * 64)
+        record = TrialRecord(1, 1, trial, b"b" * 64)
+        self.assertTrue(valid(record, mac))
+        self.assertFalse(valid(record, bytes(6)))
+        for field, value in (("version", 2), ("phase", 0), ("phase", 8),
+                             ("previous_hash", b"b" * 65)):
+            with self.subTest(field=field, value=value):
+                bad = TrialRecord.from_buffer_copy(record)
+                setattr(bad, field, value)
+                self.assertFalse(valid(bad, mac))
+        for field, value in (("id", 0), ("revision", 0), ("previous_boot", b""),
+                             ("previous_boot", b"x" * 17), ("boot", b"x" * 17),
+                             ("sha256", b"a" * 65)):
+            with self.subTest(field=field, value=value):
+                bad = TrialRecord.from_buffer_copy(record)
+                setattr(bad.trial, field, value)
+                self.assertFalse(valid(bad, mac))
+
+    def test_failed_proof_write_keeps_the_prepared_record_until_retry(self):
+        trial = Trial(7, 42, (c.c_uint8 * 6)(), b"old", b"", b"a" * 64)
+        record = TrialRecord(1, 1, trial, b"b" * 64)
+        original = bytes(record)
+        writes = []
+
+        @SaveTrial
+        def save(_, candidate):
+            writes.append(bytes(candidate.contents))
+            return len(writes) == 2
+
+        args = (c.byref(record), True, b"a" * 64, True, False, True, b"1" * 16, save, None)
+        self.assertFalse(self.reconcile(*args))
+        self.assertEqual(bytes(record), original)
+        self.assertTrue(self.reconcile(*args))
+        self.assertEqual((record.phase, record.trial.boot), (2, b"1" * 16))
+        self.assertEqual(writes, [bytes(record), bytes(record)])
+
     def test_interrupted_trial_reports_only_verified_running_fallback(self):
         # PREPARED includes power loss before or after selecting the new slot;
         # PROOF and CONFIRMING include a reset during trial or confirmation.

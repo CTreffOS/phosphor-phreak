@@ -337,6 +337,22 @@ pub(super) struct Report {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn pp_can_download(
+    player: &Playback,
+    display: &Display,
+    local: i64,
+    revision: u64,
+) -> bool {
+    revision != 0
+        && !display.hotspot
+        && !display.identifying(local)
+        && player.test_remaining(local) == 0
+        && player
+            .visible(player.clock.at(local))
+            .is_some_and(|release| release.revision() == revision)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn pp_report(
     player: &Playback,
     display: &Display,
