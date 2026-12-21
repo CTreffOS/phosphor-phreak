@@ -6,7 +6,7 @@ use core::fmt::{self, Write};
 use core::mem::MaybeUninit;
 
 #[repr(C)]
-struct Status {
+pub(super) struct Status {
     firmware: *const c_char,
     build: *const c_char,
     boot_id: *const c_char,
@@ -115,7 +115,7 @@ unsafe fn write_body(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pp_poll_body(
+pub(super) unsafe extern "C" fn pp_poll_body(
     mac: &[u8; 6],
     display: &Display,
     connection: &Connection,

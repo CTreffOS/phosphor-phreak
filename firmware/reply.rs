@@ -7,7 +7,7 @@ const MAX_TIME: i64 = (1 << 53) - 1;
 const MAX_TEST_TTL: i64 = 15_000_000;
 
 #[repr(C)]
-struct Reply {
+pub(super) struct Reply {
     t1: i64,
     t4: i64,
     t2: f64,
@@ -37,7 +37,7 @@ struct Record {
     len: usize,
 }
 
-type Read = extern "C" fn(*const c_char, *mut u8, usize) -> usize;
+pub(super) type Read = extern "C" fn(*const c_char, *mut u8, usize) -> usize;
 type Write = extern "C" fn(*const c_char, *const u8, usize) -> bool;
 
 impl Record {
@@ -64,16 +64,21 @@ impl Record {
 }
 
 #[repr(C)]
-struct Storage {
+pub(super) struct Storage {
     newest: Record,
     previous: Record,
     pending_number: u16,
     pending_release: bool,
-    level: u8,
+    pub level: u8,
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_restore(player: &mut Playback, storage: &mut Storage, read: Read, local: i64) {
+pub(super) extern "C" fn pp_restore(
+    player: &mut Playback,
+    storage: &mut Storage,
+    read: Read,
+    local: i64,
+) {
     let newest = &mut storage.newest;
     if !newest.load(read, c"newest") {
         let image = &mut newest.bytes[8..];
@@ -114,7 +119,7 @@ extern "C" fn stand_prepare_reply(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pp_offer_test(
+pub(super) unsafe extern "C" fn pp_offer_test(
     player: &mut Playback,
     seen: &mut u32,
     boot: *const c_char,
@@ -168,7 +173,7 @@ impl Storage {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pp_apply_reply(
+pub(super) unsafe extern "C" fn pp_apply_reply(
     player: &mut Playback,
     display: &mut Display,
     connection: &mut Connection,
