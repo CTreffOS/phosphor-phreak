@@ -7,43 +7,65 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   FIRMWARE_BUILD: firmware/build/ci-signed
 
 jobs:
   firmware-build:
-    if: github.ref_protected
-    # Fresh GitHub-hosted runners only; never run PRs on a signing machine.
+    if: >-
+      github.repository == 'CTreffOS/phosphor-phreak' &&
+      github.event_name == 'push' && github.event.created &&
+      github.ref_type == 'tag' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    container: espressif/idf:v5.5.6
+    permissions:
+      contents: read
+      actions: read
+    container: espressif/idf:v5.5.6@sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84
     defaults:
       run:
         shell: bash
+    outputs:
+      source: ${{ steps.plan.outputs.source }}
+      source_commit: ${{ steps.ancestry.outputs.source_commit }}
+      build_artifact: firmware-build-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check release tag
+      - name: Check default-branch ancestry
+        id: ancestry
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          SOURCE_COMMIT=$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)
           git -c safe.directory="$GITHUB_WORKSPACE" merge-base --is-ancestor \
-            "$GITHUB_SHA" "refs/remotes/origin/$DEFAULT_BRANCH"
-          version="${GITHUB_REF_NAME#v}"
-          # The application descriptor has 32 bytes including its NUL.
-          test "${#version}" -le 31
-      - name: Build unsigned application
+            "$SOURCE_COMMIT" "refs/remotes/origin/$DEFAULT_BRANCH"
+          echo "source_commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+      - name: Check protection, version and retry source
+        id: plan
         env:
-          # Keep in step with the rust image in manager/Dockerfile.
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ steps.ancestry.outputs.source_commit }}
+        run: |
+          python3 -I firmware/release.py plan >> "$GITHUB_OUTPUT"
+      - name: Build unsigned application and installation files
+        if: steps.plan.outputs.source == 'build'
+        env:
           RUST_TOOLCHAIN: '1.100.1'
         run: |
           set -eo pipefail
-          curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/rustup-init.sh" https://sh.rustup.rs
-          sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --no-modify-path \
+          curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/rustup-init" \
+            https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+          echo "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  $RUNNER_TEMP/rustup-init" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          "$RUNNER_TEMP/rustup-init" -y --profile minimal --no-modify-path \
             --default-toolchain "$RUST_TOOLCHAIN" --target riscv32imc-unknown-none-elf
           export PATH="$HOME/.cargo/bin:$PATH"
           . /opt/esp/idf/export.sh
@@ -52,61 +74,147 @@ jobs:
             '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.signed' \
             -DIDF_TARGET=esp32c3 -DPROJECT_VER="${GITHUB_REF_NAME#v}" build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.source == 'build'
         with:
-          name: firmware-build
+          name: firmware-build-${{ github.run_attempt }}
           if-no-files-found: error
           retention-days: 30
           path: |
             ${{ env.FIRMWARE_BUILD }}/phosphor_phreak.bin
-            ${{ env.FIRMWARE_BUILD }}/config/sdkconfig.json
+            ${{ env.FIRMWARE_BUILD }}/bootloader/bootloader.bin
+            ${{ env.FIRMWARE_BUILD }}/partition_table/partition-table.bin
+            ${{ env.FIRMWARE_BUILD }}/ota_data_initial.bin
 
   firmware-sign:
-    if: github.ref_protected
+    if: needs.firmware-build.outputs.source == 'build'
     needs: firmware-build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    container: espressif/idf:v5.5.6
-    # Configure required reviewers and allow only v* tags BEFORE adding the key.
+    # Selected TAG rule v* only, no reviewers, wait timer or manual release gate.
     environment: firmware-signing
     defaults:
       run:
         shell: bash
     steps:
-      # No checkout or artifact from another workflow/run is used for signing.
+      - name: Never re-sign on a rerun without a retained signed artifact
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1 || {
+            echo "::error::No durable signed output from the first attempt; refusing to sign again. Recover the exact original signed bundle through trusted recovery, or release a new version."
+            exit 1
+          }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.17'
+          enable-cache: false
+      - name: Install trusted pinned bundle tooling before exposing the key
+        env:
+          SOURCE_COMMIT: ${{ needs.firmware-build.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          trusted="$RUNNER_TEMP/trusted"
+          mkdir -p "$trusted/firmware" "$trusted/manager"
+          for file in firmware/bundle.py manager/firmware.py pyproject.toml uv.lock; do
+            curl --proto '=https' --tlsv1.2 -fsSLo "$trusted/$file" \
+              "https://raw.githubusercontent.com/CTreffOS/phosphor-phreak/$SOURCE_COMMIT/$file"
+          done
+          # Pin reviewed file bytes independently of tag or merge strategy.
+          cd "$trusted"
+          sha256sum -c - <<'PINS'
+          8b7a9cb215d6e11094901df7c31547410e2193b08f519d2e6410fe9e79221823  firmware/bundle.py
+          dd1473f7b15f320aaea84f8b9d95b7afcf344769ebbc31f30e8b5d205926f392  manager/firmware.py
+          d69131d26b412df5110f1f0438aeeb9750c56caf1e6aab28465c9c965210c6f7  pyproject.toml
+          c29db0b4c85ed4622d913d704946658255ef0a9f0d9b6caa394d472a7895005f  uv.lock
+          PINS
+          touch "$trusted/firmware/__init__.py" "$trusted/manager/__init__.py"
+          uv sync --project "$trusted" --locked --no-dev --no-install-project --python 3.13
+      # Fixed data filenames only, from this workflow run; never execute build scripts.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: firmware-build
-          path: ${{ env.FIRMWARE_BUILD }}
-      - name: Sign and verify application
-        working-directory: ${{ env.FIRMWARE_BUILD }}
+          name: ${{ needs.firmware-build.outputs.build_artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign application and assemble verified complete bundle
+        working-directory: ${{ runner.temp }}/trusted
         env:
           FIRMWARE_SIGNING_KEY_B64: ${{ secrets.FIRMWARE_SIGNING_KEY_B64 }}
           FIRMWARE_PUBLIC_KEY: ${{ vars.FIRMWARE_PUBLIC_KEY }}
+          SOURCE_COMMIT: ${{ needs.firmware-build.outputs.source_commit }}
+          PYTHONPATH: ''
         run: |
-          set -eo pipefail
+          set -euo pipefail
           umask 077
           : "${FIRMWARE_SIGNING_KEY_B64:?Set the firmware-signing environment secret.}"
-          : "${FIRMWARE_PUBLIC_KEY:?Set the firmware-signing environment variable.}"
+          : "${FIRMWARE_PUBLIC_KEY:?Set the trusted public PEM variable.}"
           key=$(mktemp "$RUNNER_TEMP/firmware-key.XXXXXX")
           public=$(mktemp "$RUNNER_TEMP/firmware-public.XXXXXX")
           trap 'rm -f "$key" "$public"' EXIT
           printf '%s' "$FIRMWARE_SIGNING_KEY_B64" | base64 -d > "$key"
           printf '%s' "$FIRMWARE_PUBLIC_KEY" > "$public"
           unset FIRMWARE_SIGNING_KEY_B64 FIRMWARE_PUBLIC_KEY
-          . /opt/esp/idf/export.sh
-          python -m espsecure sign_data --version 2 \
-            --keyfile "$key" --output signed.bin phosphor_phreak.bin
+          build="$RUNNER_TEMP/unsigned"
+          output="$RUNNER_TEMP/firmware-${GITHUB_REF_NAME#v}.zip"
+          .venv/bin/python -I -m espsecure sign_data --version 2 \
+            --keyfile "$key" --output "$build/signed.bin" "$build/phosphor_phreak.bin"
+          .venv/bin/python -I -m espsecure verify_signature --version 2 \
+            --keyfile "$public" "$build/signed.bin"
+          .venv/bin/python -m firmware.bundle --build "$build" --key "$key" \
+            --source-commit "$SOURCE_COMMIT" --output "$output"
           rm -f "$key"
-          # Application slot size (manager/firmware.py SLOT, partitions.csv).
-          test "$(wc -c < signed.bin)" -le 1966080
-          python -m espsecure verify_signature --version 2 \
-            --keyfile "$public" signed.bin
-          sha256sum signed.bin | tee SHA256SUMS
+          .venv/bin/python -c 'import os,sys; from firmware.bundle import load; assert load(sys.argv[1], open(sys.argv[2], "rb").read())["version"] == os.environ["GITHUB_REF_NAME"][1:]' "$output" "$public"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: firmware-signed
+          name: firmware-bundle
           if-no-files-found: error
           retention-days: 30
-          path: |
-            ${{ env.FIRMWARE_BUILD }}/signed.bin
-            ${{ env.FIRMWARE_BUILD }}/SHA256SUMS
+          path: ${{ runner.temp }}/firmware-*.zip
+
+  firmware-publish:
+    if: >-
+      always() && needs.firmware-build.result == 'success' &&
+      (needs.firmware-sign.result == 'success' || needs.firmware-sign.result == 'skipped')
+    needs: [firmware-build, firmware-sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    # Separate upload-only secret; no required reviewers or other manual gate.
+    environment: firmware-delivery
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.17'
+          enable-cache: false
+      - run: uv sync --locked --no-dev --no-install-project --python 3.13
+      - name: Recheck durable Release before downloading a possibly expired artifact
+        id: retry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.firmware-build.outputs.source_commit }}
+        shell: bash
+        run: uv run --locked --no-sync python -m firmware.release plan >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.retry.outputs.source == 'artifact'
+        with:
+          artifact-ids: ${{ steps.retry.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/signed
+      - name: Publish once, require GitHub immutability, then deliver exact Release bytes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.firmware-build.outputs.source_commit }}
+          FIRMWARE_PUBLIC_KEY: ${{ vars.FIRMWARE_PUBLIC_KEY }}
+          MANAGER_FIRMWARE_UPLOAD_URL: ${{ vars.MANAGER_FIRMWARE_UPLOAD_URL }}
+          MANAGER_FIRMWARE_UPLOAD_TOKEN: ${{ secrets.MANAGER_FIRMWARE_UPLOAD_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Platform prerequisite: Settings -> General -> Releases -> immutable releases.
+          # Upload to a draft first; publication locks the tag and assets permanently.
+          public=$(mktemp "$RUNNER_TEMP/firmware-public.XXXXXX")
+          trap 'rm -f "$public"' EXIT
+          printf '%s' "$FIRMWARE_PUBLIC_KEY" > "$public"
+          uv run --locked --no-sync python -m firmware.release publish \
+            --bundle "$RUNNER_TEMP/signed/firmware-${GITHUB_REF_NAME#v}.zip" --public-key "$public"

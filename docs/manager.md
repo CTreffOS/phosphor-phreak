@@ -3,7 +3,8 @@
 Der **Manager** läuft als Container hinter dem vorhandenen Traefik im
 externen Netz `proxy-net`, ohne eigene Host-Ports. Die Datenbank liegt im
 benannten Volume `manager-data`. Basicauth schützt jeden Pfad außer
-`/stand/`. Die Stände signieren ihre Abfragen selbst.
+`/stand/` und exakt `POST /api/ci/firmware-bundles`. Die Stände signieren ihre
+Abfragen selbst; der Upload prüft einen eigenen Bearer-Token im Manager.
 
 ## VPS einrichten
 
@@ -36,11 +37,12 @@ neuen VPS [stelle den vorhandenen Schlüssel wieder her](#wiederherstellung).
 Der VPS lädt das Manager-Image mit der Timeline-Vorschau aus der GitHub
 Container Registry unter `ghcr.io/ctreffos/phosphor-phreak`.
 GitHub Actions führt auf Pull Requests (auch aus Forks) die Tests aus und
-baut das Image samt Standard-Firmware für das USB-Setup nur zur Probe,
+baut das Image (derzeit noch samt ungenutzter Legacy-Firmware-Exportstufe) nur zur Probe,
 ohne Registry-Login oder Signaturschlüssel. Der Default-Branch `main`
 veröffentlicht `latest` und den vollen Commit-SHA; Git-Tags veröffentlichen
 `git-<tag-slug>` und den Commit-SHA. Bei Tags wie `v0.4.0` trägt die
-Standard-Firmware im Image die Version `0.4.0`. Die Slugs bleiben wie bisher
+Legacy-Firmware im Image die Version `0.4.0`. USB setup und USB upgrade
+verwenden stattdessen importierte signierte Bundles. Die Slugs bleiben wie bisher
 kleingeschrieben, mit Bindestrichen statt Sonderzeichen und auf 63 Zeichen
 begrenzt; `v0.4.0` wird also `git-v0-4-0`. Der Image-Job veröffentlicht erst
 nach erfolgreichen Tests. Er nutzt Docker Buildx auf frischen
@@ -67,8 +69,8 @@ Bereitstellen und aktualisieren, im Checkout auf dem VPS (gegebenenfalls
 vorher `MANAGER_IMAGE` anpassen):
 `git pull && docker compose pull && docker compose up -d`. Eine laufende
 Show auf den Ständen bemerkt einen Neustart des Managers nicht. Ein neues
-Image kann auch eine neue Standard-Firmware für das USB-Setup enthalten;
-sie vor weiteren Einrichtungen an einem Stand prüfen.
+Manager-Image ersetzt keine importierten Bundles. Neue Firmware vor weiteren
+Einrichtungen an einem Stand prüfen.
 
 ## Automatisch mit Watchtower aktualisieren
 
@@ -117,8 +119,10 @@ Commit-SHA oder Release-Tag statt `latest` verwenden.
    unverändert. Manager und USB-Setup prüfen; neue Firmware zuerst an einem
    spielenden Teststand prüfen, nicht gleich in der Flotte.
 4. Einen Firmware-Tag erst nach erfolgreichen Tests des Commits setzen.
-   Den Lauf **Firmware release** einschließlich manueller Freigabe und
-   Signaturprüfung erproben, bevor die alten CI-Zugangsdaten entfernt werden.
+    Zuvor [Bundle-Upload und Repository-Schutzregeln](firmware.md#github-für-firmware-signaturen-einrichten)
+    einrichten. Der Lauf **Firmware release** signiert und liefert automatisch,
+    ohne zusätzliche manuelle Freigabe. Erst nach erfolgreicher Prüfung die
+    alten CI-Zugangsdaten entfernen.
 
 Bei Fehlern den notierten alten `MANAGER_IMAGE`-Wert wieder einsetzen und
 `docker compose pull && docker compose up -d` ausführen. Alte Registry-Images
@@ -187,9 +191,14 @@ VPS mit leerem Datenvolume voraus. Starte den Manager erst nach dem Import.
       die Firmware sie eingebettet hat (Root YR).
 - [ ] chrony läuft auf dem VPS und ist synchron (`chronyc tracking`,
       `Leap status : Normal`). Die Uhr des Managers ist die Uhr der Show.
-- [ ] Basicauth überall außer `/stand/`:
+- [ ] Basicauth überall außer `/stand/` und dem exakten CI-Upload-POST:
       `curl -s -o /dev/null -w '%{http_code}\n' https://manager.phosphor-phreak.de/api/draft`
       ergibt `401`, und
       `curl -s -X POST -d '{}' https://manager.phosphor-phreak.de/stand/v1/poll`
-      ergibt `{"error":"malformed poll"}` vom Manager, nicht `401`.
+       ergibt `{"error":"malformed poll"}` vom Manager, nicht `401`.
+- [ ] `POST /api/ci/firmware-bundles` ohne Bearer ergibt Manager-JSON mit
+      `Invalid firmware upload credential.`, auch ohne Basic Auth.
+      `GET` auf denselben Pfad sowie `POST` auf einen Unterpfad bleiben hinter
+      Basic Auth. Mit dem Upload-Bearer bleiben andere Operatorpfade gesperrt.
+      [Upload konfigurieren](firmware.md#manager-upload-vor-dem-ersten-tag-einrichten).
 - [ ] Die [Sicherung](#sicherung) listet `manager.sqlite3` und `fleet_key`.

@@ -166,46 +166,39 @@ class CI(unittest.TestCase):
                     if item.get("uses", "").startswith("actions/checkout@"):
                         self.assertEqual(item["with"]["persist-credentials"], "false")
 
-    def test_signing_is_gated_and_consumes_only_this_runs_build(self):
+    def test_signing_consumes_only_this_runs_build_and_exports_only_the_bundle(self):
         jobs = self.firmware["jobs"]
         self.assertEqual(self.firmware["permissions"], {"contents": "read"})
-        for job in jobs.values():
-            self.assertEqual(job["if"], "github.ref_protected")
         build, sign = jobs["firmware-build"], jobs["firmware-sign"]
         self.assertNotIn("secrets.", str(build))
         self.assertEqual(sign["needs"], "firmware-build")
         self.assertEqual(sign["environment"], "firmware-signing")
         self.assertFalse(any("checkout@" in s.get("uses", "") for s in sign["steps"]))
-        download = sign["steps"][0]
-        self.assertTrue(download["uses"].startswith("actions/download-artifact@"))
+        download = next(s for s in sign["steps"] if "download-artifact@" in s.get("uses", ""))
         self.assertEqual(
             download["with"],
-            {"name": "firmware-build", "path": "${{ env.FIRMWARE_BUILD }}"},
+            {"name": "${{ needs.firmware-build.outputs.build_artifact }}", "path": "${{ runner.temp }}/unsigned"},
         )
-        signing = step(sign, "Sign and verify application")
+        self.assertEqual(build["outputs"]["build_artifact"], build["steps"][-1]["with"]["name"])
+        self.assertEqual(build["outputs"]["source_commit"], "${{ steps.ancestry.outputs.source_commit }}")
+        signing = step(sign, "Sign application and assemble verified complete bundle")
         self.assertEqual(
             signing["env"]["FIRMWARE_SIGNING_KEY_B64"],
             "${{ secrets.FIRMWARE_SIGNING_KEY_B64 }}",
         )
-        self.assertIn("1966080", signing["run"])
+        self.assertIn("-m firmware.bundle", signing["run"])
         self.assertIn("verify_signature", signing["run"])
         self.assertIn("trap 'rm -f", signing["run"])
         upload = sign["steps"][-1]["with"]
         self.assertEqual(upload["retention-days"], "30")
-        self.assertEqual(
-            upload["path"].splitlines(),
-            ["${{ env.FIRMWARE_BUILD }}/signed.bin", "${{ env.FIRMWARE_BUILD }}/SHA256SUMS"],
-        )
+        self.assertEqual(upload["path"], "${{ runner.temp }}/firmware-*.zip")
 
     def test_firmware_toolchains_match_the_manager_image(self):
         dockerfile = (ROOT / "manager/Dockerfile").read_text()
         build = self.firmware["jobs"]["firmware-build"]
-        self.assertIn(f'FROM {build["container"]} AS firmware', dockerfile)
-        rust = step(build, "Build unsigned application")["env"]["RUST_TOOLCHAIN"]
+        self.assertIn(f'FROM {build["container"].split("@")[0]} AS firmware', dockerfile)
+        rust = step(build, "Build unsigned application and installation files")["env"]["RUST_TOOLCHAIN"]
         self.assertIn(f"FROM rust:{rust}-slim AS engine", dockerfile)
-        self.assertEqual(
-            self.firmware["jobs"]["firmware-sign"]["container"], build["container"]
-        )
 
     def test_image_metadata_preserves_deployment_tags_and_lowercases_the_owner(self):
         script = step(self.ci["jobs"]["manager-image"], "Image tags and firmware version")["run"]
@@ -241,8 +234,8 @@ class CI(unittest.TestCase):
                         ],
                     )
 
-    def test_release_guard_rejects_non_releases_and_unmerged_commits(self):
-        script = step(self.firmware["jobs"]["firmware-build"], "Check release tag")["run"]
+    def test_release_guard_rejects_unmerged_commits_before_running_project_code(self):
+        script = step(self.firmware["jobs"]["firmware-build"], "Check default-branch ancestry")["run"]
         with tempfile.TemporaryDirectory() as folder:
             def git(*args):
                 return subprocess.check_output(["git", "-C", folder, *args], text=True).strip()
@@ -255,22 +248,20 @@ class CI(unittest.TestCase):
             git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
                 "commit", "-qm", "Not merged", "--allow-empty")
             unmerged = git("rev-parse", "HEAD")
-            for tag, sha, allowed in [
-                ("v0.4.0", reviewed, True),
-                ("v0.4.0", unmerged, False),
-                ("preview", reviewed, False),
-                ("v0.4.0-rc1", reviewed, False),
-                ("v" + "1" * 32 + ".0.0", reviewed, False),
-            ]:
-                with self.subTest(tag=tag, sha=sha):
+            for sha, allowed in [(reviewed, True), (unmerged, False)]:
+                with self.subTest(sha=sha):
+                    git("checkout", "-q", "--detach", sha)
+                    output = Path(folder) / "output"
+                    output.write_text("")
                     result = subprocess.run(
                         ["bash", "-c", script], cwd=folder, capture_output=True,
                         env=os.environ | {
                             "GITHUB_WORKSPACE": folder, "GITHUB_SHA": sha,
-                            "GITHUB_REF_NAME": tag, "DEFAULT_BRANCH": "main",
+                            "GITHUB_OUTPUT": str(output), "DEFAULT_BRANCH": "main",
                         },
                     )
                     self.assertEqual(result.returncode == 0, allowed, result.stderr)
+                    self.assertEqual(output.read_text(), f"source_commit={sha}\n" if allowed else "")
 
 
 if __name__ == "__main__":

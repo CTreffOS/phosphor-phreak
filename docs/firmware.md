@@ -48,14 +48,14 @@ Prüfschlüssel nach einer Wiederherstellung erneut installieren.
 
 ## GitHub für Firmware-Signaturen einrichten
 
-Der Signaturschlüssel liegt ausschließlich im Environment `firmware-signing`;
-ein erforderlicher Reviewer gibt den Signierjob nach dem Build frei
-([ADR 0005](adr/0005-sign-firmware-in-a-protected-github-environment.md)).
+Der Signaturschlüssel liegt ausschließlich im Environment `firmware-signing`.
+Das Erstellen des geschützten Versionstags ist die **einzige manuelle
+Veröffentlichungsfreigabe**; danach folgen Signieren, Release und Upload automatisch
+([ADR 0006](adr/0006-protected-tags-authorize-firmware-bundles.md)).
 **Diese Einstellungen vor dem Hinterlegen des Schlüssels vornehmen.**
 Ein im Workflow genanntes, noch nicht vorhandenes Environment wird von
-GitHub sonst ohne Schutzregeln angelegt. Required Reviewers müssen im
-GitHub-Tarif für dieses Repository verfügbar sein (bei öffentlichen
-Repositories auch in Free); ohne diese Funktion nur lokal signieren.
+GitHub sonst ohne Schutzregeln angelegt. Workflow-Dateien konfigurieren weder
+Rulesets noch Environment-Regeln noch die Release-Unveränderlichkeit.
 
 1. Unter **Settings → Rules → Rulesets** zwei aktive Tag-Rulesets für `v*`
    anlegen: eines sperrt das Erstellen mit einer eng begrenzten Bypass-Liste
@@ -64,15 +64,17 @@ Repositories auch in Free); ohne diese Funktion nur lokal signieren.
    vorhandener Tags. Der
    Firmware-Workflow läuft nur, wenn GitHub den Tag als geschützt meldet
    (`github.ref_protected`), akzeptiert ausschließlich `vMAJOR.MINOR.PATCH`
-   und prüft, dass der Commit im Default-Branch liegt.
+   ohne führende Nullen (höchstens 31 ASCII-Bytes ohne `v`) und prüft, dass der
+   Commit im geschützten Default-Branch liegt. Nur das kanonische Repository
+   `CTreffOS/phosphor-phreak` darf veröffentlichen.
 2. `main` durch erforderliche PR-Reviews und den Statuscheck `tests` schützen,
    direkte und erzwungene Pushes sowie Löschen sperren. Workflow-Änderungen
    unter `.github/workflows/` besonders prüfen. Schreibrechte allein dürfen
-   weder zum Erstellen von Firmware-Tags noch zum Umgehen der Freigabe reichen.
+   weder zum Erstellen von Firmware-Tags noch zum Ändern der Schutzregeln reichen.
 3. Unter **Settings → Environments** `firmware-signing` anlegen. Unter
-   **Required reviewers** Firmware-Verantwortliche eintragen, Administrator-
-   Bypass deaktivieren; bei mehreren Verantwortlichen **Prevent self-review**
-   aktivieren. Unter **Deployment branches and tags → Selected branches and
+   **Required reviewers** alle Anforderungen entfernen; auch keinen Wait Timer
+   oder benutzerdefinierten Deployment-Schutz als zusätzliche Freigabe verwenden.
+   Unter **Deployment branches and tags → Selected branches and
    tags** ausschließlich eine **Tag**-Regel `v*` anlegen, keine Branch-Regel.
 4. Nur in diesem Environment hinterlegen, nicht als Repository- oder
    Organization-Secret:
@@ -86,9 +88,20 @@ Repositories auch in Free); ohne diese Funktion nur lokal signieren.
    Schlüsselwerte nie in die Shell-History, Logs oder Build-Artefakte schreiben
    und keine Actions-Debug-Logs aktivieren. Kein anderer Job darf auf das
    Signier-Environment zugreifen.
+5. Ein zweites Environment `firmware-delivery` mit derselben ausschließlichen
+   Tag-Regel `v*` und **ohne** Reviewer, Wartezeit oder weitere Freigabe anlegen.
+   Hier ebenfalls `FIRMWARE_PUBLIC_KEY` als öffentliche PEM-Variable hinterlegen;
+   der Veröffentlichungsjob prüft damit das Release-Asset erneut. Das private
+   Schlüssel-Secret bleibt ausschließlich in `firmware-signing`.
+6. Unter den Repository-Release-Einstellungen **immutable releases** aktivieren,
+   bevor der erste neue Release entsteht. Bestehende veröffentlichte Assets
+   nicht ersetzen oder löschen. Auch Tags gegen Änderung und Löschung schützen;
+   Release-Unveränderlichkeit ersetzt keine Tag-Erstellungsregeln.
+7. [Manager und Upload-Zugang zuerst bereitstellen](#manager-upload-vor-dem-ersten-tag-einrichten).
+   Erst danach den ersten automatisch ausgelieferten Tag erstellen.
 
-Build und Signierung laufen auf getrennten, frischen GitHub-gehosteten
-Runnern mit demselben ESP-IDF-Image; keine eigenen, wiederverwendeten Runner
+Build, Signierung und Veröffentlichung laufen auf getrennten, frischen
+GitHub-gehosteten Runnern; keine eigenen, wiederverwendeten Runner
 einsetzen. GitHub und seine Runner-Infrastruktur gehören damit zum
 Vertrauensbereich. Wer die Schutzregeln ändern oder einen manipulierten
 Workflow freigeben kann, kann den Schlüssel auslesen. Ein öffentlicher
@@ -97,21 +110,95 @@ Schlüssel auf dem Manager ersetzt diese Schutzregeln nicht.
 ## In GitHub Actions signieren
 
 Für einen Firmware-Release nach erfolgreicher CI einen geschützten Tag wie
-`v0.4.0` auf einem geprüften Commit von `main` erstellen. Im Lauf **Firmware
-release** baut `firmware-build` zuerst ohne Schlüssel; anschließend unter
-**Review deployments** den Job `firmware-sign` freigeben. Vor der Freigabe
-Tag, Commit, Workflow und Build prüfen. Die Firmware-Version entspricht dem
-Tag ohne `v`. Das Artefakt `firmware-signed` enthält `signed.bin` und
-`SHA256SUMS`; für USB zusätzlich `phosphor_phreak.bin` und
-`config/sdkconfig.json` aus `firmware-build` **desselben Workflow-Laufs**
-herunterladen und zusammen aufbewahren. Nicht die Artefakte des separaten
-CI-/Container-Laufs verwenden. Die Aufbewahrungsfrist beträgt 30 Tage.
-Bei öffentlichen Repositories können angemeldete Leser auch diese
-Artefakte herunterladen; sie enthalten nur unprovisionierte Firmware und
-keine Flotten-, WLAN- oder Signaturschlüssel.
-Nur `signed.bin` ist für den Upload bestimmt. Den SHA-256-Wert vor dem
-Upload prüfen (`sha256sum -c SHA256SUMS`). GitHub Actions veröffentlicht keine
-Firmware auf den Ständen; der Firmware-Rollout bleibt manuell im Manager.
+`v0.4.0` auf einem geprüften Commit von `main` erstellen. **Vor** dem Erstellen
+Tag, Commit und Workflow prüfen: es gibt danach keine zweite Freigabe und keinen
+manuellen Workflow-Dispatch. Die Firmware-Version entspricht dem Tag ohne `v`,
+das signierte Manifest enthält den vollständigen Quell-Commit.
+
+Im Lauf **Firmware release** baut `firmware-build` ohne Secrets,
+`firmware-sign` signiert Anwendung und vollständiges Bundle, und der getrennte
+Veröffentlichungsjob lädt genau dieses Bundle in den GitHub Release und Manager.
+Signieren führt weder Repository-Checkout noch Skripte aus dem Build-Artefakt
+aus. Aus dem geprüften Commit werden nur `firmware/bundle.py`, `manager/firmware.py`,
+`pyproject.toml` und `uv.lock` über die öffentlichen GitHub-Rohdateien geladen.
+Vor der Installation prüft der Job alle vier SHA-256-Werte gegen feste Pins im
+Workflow. Bei Änderungen diese Dateien gemeinsam überprüfen und Pins aktualisieren.
+Build-Artefakte stammen ausschließlich aus demselben Lauf. Öffentlich zugängliche
+Artefakte enthalten nur unprovisionierte Firmware, keine Zugangsdaten.
+
+Ein fehlgeschlagener Manager-Upload lässt den Workflow fehlschlagen, entfernt
+aber nicht den Release. **Re-run failed jobs** verwendet das signierte Artefakt
+erneut; nach Ablauf temporärer Artefakte dient das vorhandene Release-Asset als
+dauerhafte Quelle. Auch ein vollständiger Wiederholungslauf darf einen bereits
+veröffentlichten Stand nicht erneut signieren oder überschreiben. Sind weder das
+30 Tage aufbewahrte `firmware-bundle`-Artefakt noch das unveränderliche
+`firmware-<Version>.zip` im Release verfügbar, bricht ein Wiederholungslauf ab;
+das gilt auch bei einem Abbruch vor dem ersten erfolgreichen Signieren. In diesem
+Fall oder bei Konflikten eine neue Version verwenden. Das Release-Bundle lässt sich bei
+Manager-Ausfall auch offline prüfen und installieren oder manuell importieren.
+Veröffentlichung und Upload starten niemals einen Firmware-Rollout.
+
+## Manager-Upload vor dem ersten Tag einrichten
+
+1. Datenbank und Flottenschlüssel sichern, vorhandenen Image-Pin für den Rückweg
+   aufbewahren. Alte Registry-Images, Anwendungen und Rollout-Historie nicht löschen.
+2. Zuerst ein Manager-Image mit Bundle-Unterstützung bereitstellen und den
+   öffentlichen Firmware-Schlüssel wie oben installieren. Der private
+   Signaturschlüssel darf nie auf den VPS.
+3. Einen **neuen, ausschließlich hierfür verwendeten** zufälligen Token außerhalb
+   von Git anlegen:
+
+   ```sh
+   sudo sh -c 'umask 077; set -C; openssl rand -hex 32 > /etc/phosphor-phreak/firmware_upload_token'
+   sudo chown 10001:10001 /etc/phosphor-phreak/firmware_upload_token
+   ```
+
+   Token nicht in Logs oder Shell-History ausgeben. Nicht Flottenschlüssel,
+   Operator-Passwort, Watchtower-Token oder Stand-Zugangsdaten wiederverwenden.
+   Mit `COMPOSE_FILE=compose.yaml:compose.firmware.yaml:compose.firmware-upload.yaml`
+   beide Secrets einbinden
+   und aktualisierte Proxy-Labels durch `docker compose up -d` anwenden.
+   Der zusätzliche Upload-Overlay ist optional: bestehende Installationen mit
+   nur `compose.firmware.yaml` können weiterhin manuell importieren.
+4. Ohne Docker den Dateipfad mit `MANAGER_FIRMWARE_UPLOAD_TOKEN_FILE` setzen.
+   Die Datei enthält 32 bis 256 druckbare ASCII-Zeichen ohne Leerzeichen
+   (abschließender Zeilenumbruch erlaubt). Fehlende oder ungültige Konfiguration
+   sperrt CI-Uploads; ein fehlender öffentlicher Schlüssel sperrt beide Imports.
+5. Ausschließlich im Environment `firmware-delivery` den identischen Token als
+   Secret `MANAGER_FIRMWARE_UPLOAD_TOKEN` hinterlegen; als Environment-Variable
+   `MANAGER_FIRMWARE_UPLOAD_URL` die vollständige HTTPS-Adresse
+   `https://manager.phosphor-phreak.de/api/ci/firmware-bundles` einrichten.
+   Der Signierjob erhält diesen Token nicht; der Veröffentlichungsjob erhält
+   weder privaten Signaturschlüssel noch Operator-/Flottenzugang.
+6. Vor dem Tag live prüfen: ausschließlich **POST auf exakt diesen Pfad**
+   umgeht Basic Auth. Der Manager verlangt `Authorization: Bearer <token>` und
+   `Content-Type: application/zip` mit dem vollständigen Bundle als Body
+   (höchstens 3 MiB). Erfolgreicher Erstimport ergibt `201`, identischer
+   Wiederholungsimport `200`. Falscher/fehlender Token ergibt `401`, falscher
+   Medientyp `415`, Übergröße `413`, ungültiges oder kollidierendes Bundle `400`.
+   Andere Methoden, Unterpfade und Operatorrouten bleiben hinter Basic Auth;
+   der Bearer erlaubt im Manager keine anderen Routen, auch nicht zusammen mit
+   `X-Manager: 1`. HTTP-Weiterleitungen dürfen nicht zum Credential-Transport
+   verwendet werden.
+7. Mit einem bereits lokal geprüften Bundle manuellen und CI-Import sowie
+   Wiederholung prüfen, dann Repository-Regeln und Secret-Isolation kontrollieren.
+   Erst danach den ersten geschützten Versionstag erstellen. Dies ist eine
+   Bereitstellungsanleitung, kein Nachweis bereits geänderter Live-Einstellungen.
+
+Der Endpoint kann ausschließlich Bundles importieren, weder lesen oder löschen
+noch Stände einrichten, Shows ändern oder Rollouts steuern. Derselbe Validator
+und dieselben dauerhaften Versionsreservierungen gelten beim manuellen Import.
+Die bestehende Manager-Sicherung enthält Bundle-Dateien und Historie. Nach
+Wiederherstellung öffentlichen Schlüssel und dedizierten Upload-Token separat
+installieren beziehungsweise Token auf VPS und in Actions gemeinsam erneuern.
+Der Manager liest Schlüssel und Token beim Start; nach einer Änderung den
+Container neu erstellen beziehungsweise den Prozess neu starten.
+
+Der lokale Proxy-Vertrag lässt sich zusätzlich mit einem installierten Traefik
+prüfen (kein Live-Zugriff, HTTP-Testlistener auf Loopback):
+`TRAEFIK_BIN=/pfad/zu/traefik uv run --locked python -m unittest discover -s tests -p test_firmware_ci_proxy.py`.
+Der Test verwendet dieselben Routerregeln wie Compose; TLS, Docker-Provider und
+die tatsächliche VPS-Konfiguration bleiben separate Bereitstellungsprüfungen.
 
 ## Alternativ lokal bauen und signieren
 

@@ -39,7 +39,7 @@ der angezeigten Standnummer anbringen. Falls der Browser beim Verbinden
 scheitert, BOOT halten, Reset kurz drücken und den Port erneut auswählen.
 
 Der Browser vertraut dem Manager und prüft die Signatur nicht selbst
-([ADR 0005](adr/0005-sign-firmware-in-a-protected-github-environment.md)).
+([ADR 0006](adr/0006-protected-tags-authorize-firmware-bundles.md)).
 Der [USB-Upgrader](rettung.md) prüft sie gegen deinen eigenen öffentlichen Schlüssel.
 
 ### Abnahme für signierte Images

@@ -5,7 +5,8 @@ Ein Bundle enthält denselben signierten Anwendungsstand für [USB setup](usb.md
 WLAN-Zugangsdaten oder privaten Schlüssel. Signierte Anwendungen behalten ihre
 bisherige ESP-IDF-v2-Signatur; zusätzlich schützt eine Manifest-Signatur alle
 USB-Dateien. Die Freigabe- und Signierregeln in [Firmware](firmware.md) gelten
-weiterhin. Dieses Format ändert keine Veröffentlichungsberechtigung.
+weiterhin. Die Veröffentlichung wird allein durch das Erstellen eines geschützten
+Versionstags autorisiert ([ADR 0006](adr/0006-protected-tags-authorize-firmware-bundles.md)).
 
 ## Lokal zusammenstellen
 
