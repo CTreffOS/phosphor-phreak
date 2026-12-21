@@ -355,25 +355,15 @@ enum { BODY_MAX = 1536, REPLY_MAX = (STAND_MAX_SHOW + 2) / 3 * 4 +
                                     (STAND_MAX_TEST + 2) / 3 * 4 + 1024 };
 static esp_http_client_handle_t client;
 static bool client_ipv4;
-/* The reply as it arrives, and when its first bytes did (t4). */
 static char reply[REPLY_MAX];
-static size_t reply_n;
-static bool reply_overflow;
-static int64_t reply_t4;
+static StandResponse response;
 static uint8_t delivered[STAND_MAX_SHOW];
 
 static esp_err_t http_event(esp_http_client_event_t *e) {
-  if ((e->event_id == HTTP_EVENT_ON_HEADER || e->event_id == HTTP_EVENT_ON_DATA) &&
-      !reply_t4)
-    reply_t4 = now_us();
-  if (e->event_id == HTTP_EVENT_ON_DATA) {
-    if (reply_n + e->data_len > sizeof(reply))
-      reply_overflow = true;
-    else {
-      memcpy(reply + reply_n, e->data, e->data_len);
-      reply_n += e->data_len;
-    }
-  }
+  if (e->event_id == HTTP_EVENT_ON_HEADER)
+    stand_http_receive(e->user_data, now_us(), NULL, 0);
+  else if (e->event_id == HTTP_EVENT_ON_DATA)
+    stand_http_receive(e->user_data, now_us(), e->data, e->data_len);
   return ESP_OK;
 }
 
@@ -402,6 +392,7 @@ static bool ready_client(bool ipv4) {
       .cert_pem = manager_roots_start,
       .timeout_ms = 10000,
       .event_handler = http_event,
+      .user_data = &response,
       .addr_type = ipv4 ? HTTP_ADDR_TYPE_UNSPEC : HTTP_ADDR_TYPE_INET6,
   };
   client = esp_http_client_init(&cfg);
@@ -481,14 +472,14 @@ static void decode_test(const cJSON *test, StandReply *answer, uint8_t *bytes) {
 }
 
 static bool answered(int64_t t1, bool new_connection, const char *boot_id) {
-  cJSON *root = cJSON_ParseWithLength(reply, reply_n);
+  cJSON *root = cJSON_ParseWithLength(reply, response.len);
   if (!cJSON_IsObject(root)) {
     cJSON_Delete(root);
     return false;
   }
   const cJSON *number = cJSON_GetObjectItem(root, "stand_number");
   StandReply answer = {
-      .t1 = t1, .t4 = reply_t4, .new_connection = new_connection,
+      .t1 = t1, .t4 = response.first, .new_connection = new_connection,
       .t2 = reply_number(root, "t2"), .t3 = reply_number(root, "t3"),
       .number = cJSON_IsNull(number) ? 0 : reply_number(root, "stand_number"),
       .identify = reply_number(root, "identify"), .level = reply_number(root, "level"),
@@ -589,15 +580,13 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
   if (client && n) {
     esp_http_client_set_header(client, "X-Stand-Signature", signature);
     esp_http_client_set_post_field(client, body, n);
-    reply_n = 0;
-    reply_overflow = false;
-    reply_t4 = 0;
+    response = (StandResponse){.bytes = (uint8_t *)reply, .capacity = sizeof(reply)};
     err = esp_http_client_perform(client);
   }
   int code = err == ESP_OK ? esp_http_client_get_status_code(client) : 0;
   if (err != ESP_OK)
     drop_client(); /* a new TLS connection only after an error */
-  bool ok = code == 200 && !reply_overflow && reply_t4 && answered(t1, new_connection, boot_id);
+  bool ok = stand_http_ok(&response, code) && answered(t1, new_connection, boot_id);
   if (!ok) {
     ESP_LOGW("poll", "poll failed: %s, HTTP %d", esp_err_to_name(err), code);
     xSemaphoreTake(mutex, portMAX_DELAY);
@@ -608,24 +597,16 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
 
 /* Polls whenever the core says one is due, while the stand has a network. */
 static void poll_task(void *arg) {
-  uint32_t counter = 0, jitter = esp_random();
-  int64_t last = 0;
-  StandNetwork polled_on = STAND_NETWORK_NONE;
+  uint32_t jitter = esp_random();
+  StandSchedule schedule = {0};
   for (;;) {
     xSemaphoreTake(mutex, portMAX_DELAY);
-    StandNetwork network = stand.connection.network;
-    int64_t wait = stand_poll_wait(&stand, jitter);
+    bool due = stand_poll_due(&schedule, &stand.connection, now_us(), jitter);
     xSemaphoreGive(mutex);
-    if (network != polled_on) {
+    if (schedule.reset_client)
       drop_client();
-      polled_on = network;
-    }
-    /* Waits count from the start of the last poll, so answered polls come
-     * every 5 s however long each takes. */
-    int64_t t = now_us();
-    if (network != STAND_NETWORK_NONE && t >= last + wait) {
-      last = t;
-      poll_manager(boot_id, ++counter);
+    if (due) {
+      poll_manager(boot_id, schedule.counter);
       jitter = esp_random();
     }
     vTaskDelay(pdMS_TO_TICKS(250));
@@ -880,16 +861,6 @@ static void retry_prepared(void) {
   xSemaphoreGive(mutex);
 }
 
-typedef struct { uint8_t bytes[4096]; size_t n; bool overflow; } RangeReply;
-static esp_err_t range_event(esp_http_client_event_t *event) {
-  RangeReply *r = event->user_data;
-  if (event->event_id == HTTP_EVENT_ON_DATA) {
-    if (event->data_len < 0 || r->n + event->data_len > sizeof(r->bytes)) r->overflow = true;
-    else { memcpy(r->bytes + r->n, event->data, event->data_len); r->n += event->data_len; }
-  }
-  return ESP_OK;
-}
-
 /* The show and poll tasks run independently; only successful sequential writes
  * advance the volatile offset. No operation here changes boot selection. */
 static void download_task(void *arg) {
@@ -898,8 +869,8 @@ static void download_task(void *arg) {
   uint32_t held = 0;
   esp_http_client_handle_t http = NULL;
   bool http_ipv4 = false;
-  static RangeReply reply_buffer;
-  RangeReply *r = &reply_buffer;
+  static uint8_t bytes[4096];
+  StandResponse range = {0};
   for (;;) {
     xSemaphoreTake(download_mutex, portMAX_DELAY);
     uint32_t checking = stand.download.seen;
@@ -941,9 +912,10 @@ static void download_task(void *arg) {
         active = false;
       } else held = id;
     }
-    uint32_t counter = active ? ++range_counter : 0;
+    uint32_t length = active ? stand_range_length(offset, size, sizeof(bytes), &range_counter) : 0;
+    uint32_t counter = range_counter;
     xSemaphoreGive(download_mutex);
-    if (!active) {
+    if (!length) {
       if (http) { esp_http_client_cleanup(http); http = NULL; }
       vTaskDelay(pdMS_TO_TICKS(250));
       continue;
@@ -955,14 +927,13 @@ static void download_task(void *arg) {
     if (!http) {
       esp_http_client_config_t config = {.url = MANAGER_RANGE_URL, .method = HTTP_METHOD_POST,
           .cert_pem = manager_roots_start, .timeout_ms = 10000,
-          .event_handler = range_event, .user_data = r,
+          .event_handler = http_event, .user_data = &range,
           .disable_auto_redirect = true,
           .addr_type = ipv4 ? HTTP_ADDR_TYPE_UNSPEC : HTTP_ADDR_TYPE_INET6};
       http = esp_http_client_init(&config);
       http_ipv4 = ipv4;
       if (http) esp_http_client_set_header(http, "Content-Type", "application/json");
     }
-    uint32_t length = size - offset < 4096 ? size - offset : 4096;
     char body[256], signature[65]; uint8_t digest[32];
     int n = snprintf(body, sizeof(body), "{\"mac\":\"%02x%02x%02x%02x%02x%02x\","
         "\"boot_id\":\"%s\",\"id\":%" PRIu32 ",\"counter\":%" PRIu32
@@ -971,7 +942,7 @@ static void download_task(void *arg) {
     mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, sizeof(key),
                     (const uint8_t *)body, n, digest);
     hex32(digest, signature);
-    r->n = 0; r->overflow = false;
+    range = (StandResponse){.bytes = bytes, .capacity = sizeof(bytes)};
     esp_err_t err = ESP_FAIL;
     if (http) {
       esp_http_client_set_header(http, "X-Stand-Signature", signature);
@@ -979,6 +950,7 @@ static void download_task(void *arg) {
       err = esp_http_client_perform(http);
     }
     int code = err == ESP_OK ? esp_http_client_get_status_code(http) : 0;
+    uint32_t retry_ms = stand_range_retry_ms(&range, code, length);
     if (err != ESP_OK && http) { esp_http_client_cleanup(http); http = NULL; }
     xSemaphoreTake(mutex, portMAX_DELAY);
     bool visible = stand_can_download(&stand, now_us(), revision);
@@ -990,8 +962,8 @@ static void download_task(void *arg) {
       download_error = "Show is no longer visible";
     }
     if (stand.download.active && stand.download.seen == id && stand.download.offset == offset &&
-        err == ESP_OK && code == 200 && !r->overflow && r->n == length) {
-      if (esp_ota_write(ota, r->bytes, length) != ESP_OK ||
+        !retry_ms) {
+      if (esp_ota_write(ota, bytes, length) != ESP_OK ||
           !stand_download_chunk(&stand, id, offset, length, now_us())) {
         stand_download_cancel(&stand, id);
         download_failed = true;
@@ -1015,8 +987,7 @@ static void download_task(void *arg) {
       }
       xSemaphoreGive(download_mutex);
     }
-    if (err != ESP_OK || code != 200) vTaskDelay(pdMS_TO_TICKS(2000));
-    else vTaskDelay(1);
+    vTaskDelay(retry_ms ? pdMS_TO_TICKS(retry_ms) : 1);
   }
 }
 #endif

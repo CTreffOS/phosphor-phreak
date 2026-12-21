@@ -335,6 +335,26 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
  * recovering Manager together. */
 int64_t stand_poll_wait(const Stand *s, uint32_t random);
 
+typedef struct {
+  uint8_t *bytes;
+  size_t capacity, len;
+  int64_t first;
+  bool overflow;
+} StandResponse;
+
+typedef struct {
+  int64_t last;
+  uint32_t network, counter;
+  bool reset_client;
+} StandSchedule;
+
+void stand_http_receive(StandResponse *response, int64_t local, const void *data, int32_t len);
+bool stand_http_ok(const StandResponse *response, int32_t status);
+uint32_t stand_range_retry_ms(const StandResponse *response, int32_t status, size_t expected);
+bool stand_poll_due(StandSchedule *schedule, const StandConnection *connection,
+                    int64_t local, uint32_t jitter);
+uint32_t stand_range_length(uint32_t offset, uint32_t size, uint32_t capacity, uint32_t *counter);
+
 /* Which network to join: 40C3 when a scan sees it, otherwise the stored test
  * network. The shell scans when asked, joins what these calls return, and
  * reports whether it has an address (IPv4 or global IPv6). */
