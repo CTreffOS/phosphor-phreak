@@ -1,14 +1,11 @@
 #pragma once
 #include "esp_http_server.h"
 #include "nvs.h"
+#include "stand.h"
 
 /* The test network (WPA2-Personal), as stored in NVS. `channel` is no longer
  * used; it stays so settings stored by older firmware still load. */
-typedef struct {
-  char ssid[33];
-  char password[64];
-  uint8_t channel;
-} network_settings_t;
+typedef StandProfile network_settings_t;
 
 /* A pending profile is consumed once. The last confirmed profile survives a
  * failed trial or power loss. All profile writes run before restart or at boot. */

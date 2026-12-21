@@ -13,7 +13,7 @@ enum Form {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn stand_wifi_valid(ssid: &[u8; 33], password: &[u8; 64]) -> bool {
+pub(super) extern "C" fn stand_wifi_valid(ssid: &[u8; 33], password: &[u8; 64]) -> bool {
     ssid[0] != 0 && ssid.contains(&0) && !password[..8].contains(&0) && password.contains(&0)
 }
 
@@ -110,7 +110,7 @@ unsafe extern "C" fn stand_identity(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_usb_wifi(
+pub(super) unsafe extern "C" fn stand_usb_wifi(
     record: *const u8,
     n: usize,
     tag: &mut [u8; 7],

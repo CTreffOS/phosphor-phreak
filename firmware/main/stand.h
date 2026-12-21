@@ -127,6 +127,16 @@ typedef enum {
 StandForm stand_wifi_form(const char *body, size_t len, const char nonce[33],
                           char ssid[33], char password[64]);
 bool stand_wifi_valid(const char ssid[33], const char password[64]);
+typedef struct {
+  char ssid[33], password[64];
+  uint8_t channel;
+} StandProfile;
+bool stand_boot_wifi(StandProfile *network, bool (*read)(const char *, StandProfile *),
+                     bool (*consume)(void), bool *testing);
+bool stand_import_wifi(StandProfile *network, const uint8_t *record, size_t len, uint8_t tag[7],
+                       const void *partition, bool (*save)(const StandProfile *),
+                       bool (*erase)(const void *), bool (*remember)(const uint8_t *));
+bool stand_setup_allowed(bool has_key, bool pending);
 
 size_t stand_size(void);
 void stand_init(Stand *s, const uint8_t mac[6]);
@@ -231,6 +241,14 @@ typedef struct {
   StandTrial trial;
   char previous_hash[65];
 } StandTrialRecord;
+
+typedef struct {
+  char seed[65];
+  bool missing, complete, verified, trial, pending, valid, unregistered, selected;
+} StandFallback;
+bool stand_boot_record(StandTrialRecord *record, const uint8_t mac[6], bool missing, bool complete);
+bool stand_boot_fallback(StandFallback *slot, const char running_hash[65],
+                         bool (*save)(void), bool (*select)(void), bool (*mark)(void), bool (*clear)(void));
 
 typedef struct {
   double id, revision, size, ttl;

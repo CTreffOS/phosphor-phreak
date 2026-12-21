@@ -9,6 +9,7 @@
 !firmware/Cargo.lock
 !firmware/engine.rs
 !firmware/clock.rs
+!firmware/boot.rs
 !firmware/connectivity.rs
 !firmware/playback.rs
 !firmware/poll.rs

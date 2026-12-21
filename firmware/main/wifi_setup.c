@@ -19,22 +19,18 @@ static bool testing;
 static nvs_handle_t storage;
 static char nonce[33];
 
-static bool load(nvs_handle_t store, const char *name, network_settings_t *out) {
-  network_settings_t value;
-  size_t size = sizeof(value);
-  if (nvs_get_blob(store,name,&value,&size) != ESP_OK ||
-      size != sizeof(value) || !stand_wifi_valid(value.ssid, value.password)) return false;
-  *out=value;
-  return true;
+static bool load(const char *name, network_settings_t *out) {
+  size_t size = sizeof(*out);
+  return nvs_get_blob(storage, name, out, &size) == ESP_OK && size == sizeof(*out);
+}
+
+static bool consume_profile(void) {
+  return nvs_erase_key(storage, "wifi_trial") == ESP_OK && nvs_commit(storage) == ESP_OK;
 }
 
 void wifi_setup_load(nvs_handle_t store, network_settings_t *network) {
-  load(store,"wifi_ok",network);
-  testing=load(store,"wifi_trial",network);
-  if (testing) {
-    ESP_ERROR_CHECK(nvs_erase_key(store,"wifi_trial"));
-    ESP_ERROR_CHECK(nvs_commit(store));
-  }
+  storage = store;
+  ESP_ERROR_CHECK(stand_boot_wifi(network, load, consume_profile, &testing) ? ESP_OK : ESP_FAIL);
 }
 
 bool wifi_setup_testing(void) { return testing; }
