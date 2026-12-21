@@ -1,5 +1,7 @@
 use crate::connectivity::{Connection, pp_poll_answer};
-use crate::playback::{Display, Playback, device_test, pp_time_sample};
+use crate::image::Image;
+use crate::playback::{Display, MAX_TEST, Playback, device_test, pp_time_sample};
+use crate::strings::CStrRef;
 use crate::{pp_max_image, validated_cues};
 use core::ffi::{CStr, c_char};
 
@@ -7,7 +9,7 @@ const MAX_TIME: i64 = (1 << 53) - 1;
 const MAX_TEST_TTL: i64 = 15_000_000;
 
 #[repr(C)]
-pub(super) struct Reply {
+pub(super) struct Reply<'a> {
     t1: i64,
     t4: i64,
     t2: f64,
@@ -18,12 +20,10 @@ pub(super) struct Reply {
     start: f64,
     test_id: f64,
     test_ttl: f64,
-    image: *const u8,
-    size: usize,
-    boot: *const c_char,
-    test_boot: *const c_char,
-    test: *const u8,
-    test_size: usize,
+    image: crate::ShowImage<'a>,
+    boot: Option<CStrRef<'a>>,
+    test_boot: Option<CStrRef<'a>>,
+    test: Image<'a, MAX_TEST>,
     new_connection: bool,
 }
 
@@ -99,7 +99,7 @@ pub(super) extern "C" fn pp_restore(
 #[unsafe(no_mangle)]
 extern "C" fn stand_prepare_reply(
     storage: &mut Storage,
-    reply: &Reply,
+    reply: &Reply<'_>,
     save_level: extern "C" fn(u8) -> bool,
 ) -> bool {
     if !integer(reply.t2, MAX_TIME)
@@ -122,8 +122,8 @@ extern "C" fn stand_prepare_reply(
 pub(super) unsafe extern "C" fn pp_offer_test(
     player: &mut Playback,
     seen: &mut u32,
-    boot: *const c_char,
-    target: *const c_char,
+    boot: Option<CStrRef<'_>>,
+    target: Option<CStrRef<'_>>,
     id: u32,
     image: *const u8,
     size: usize,
@@ -131,23 +131,50 @@ pub(super) unsafe extern "C" fn pp_offer_test(
     t1: i64,
     local: i64,
 ) {
-    if boot.is_null()
-        || target.is_null()
-        || id < *seen
-        || unsafe { CStr::from_ptr(boot) != CStr::from_ptr(target) }
-    {
-        return;
+    let image = unsafe { Image::from_raw(image, size) };
+    TestOffer {
+        target,
+        id,
+        image: &image,
+        ttl,
+        t1,
     }
-    if !image.is_null()
-        && (id == *seen
-            || !(1..=MAX_TEST_TTL).contains(&ttl)
-            || local < t1
-            || local.saturating_sub(t1) >= ttl)
-    {
-        return;
-    }
-    if unsafe { device_test(player, image, size, local) } {
-        *seen = id;
+    .apply(player, seen, boot, local);
+}
+
+struct TestOffer<'a> {
+    target: Option<CStrRef<'a>>,
+    id: u32,
+    image: &'a Image<'a, MAX_TEST>,
+    ttl: i64,
+    t1: i64,
+}
+
+impl TestOffer<'_> {
+    fn apply(self, player: &mut Playback, seen: &mut u32, boot: Option<CStrRef<'_>>, local: i64) {
+        if boot.is_none()
+            || self.id < *seen
+            || boot.map(CStrRef::bytes) != self.target.map(CStrRef::bytes)
+        {
+            return;
+        }
+        let bytes = if self.image.is_null() {
+            None
+        } else {
+            if self.id == *seen
+                || !(1..=MAX_TEST_TTL).contains(&self.ttl)
+                || !(0..self.ttl).contains(&local.saturating_sub(self.t1))
+            {
+                return;
+            }
+            let Some(bytes) = self.image.bytes() else {
+                return;
+            };
+            Some(bytes)
+        };
+        if device_test(player, bytes, local) {
+            *seen = self.id;
+        }
     }
 }
 
@@ -173,13 +200,13 @@ impl Storage {
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn pp_apply_reply(
+pub(super) extern "C" fn pp_apply_reply(
     player: &mut Playback,
     display: &mut Display,
     connection: &mut Connection,
     seen: &mut u32,
     storage: &mut Storage,
-    reply: &Reply,
+    reply: &Reply<'_>,
     local: i64,
 ) {
     display.level = storage.level;
@@ -195,31 +222,23 @@ pub(super) unsafe extern "C" fn pp_apply_reply(
     ) {
         storage.pending_number = display.number;
     }
-    if !reply.image.is_null()
-        && (1..=pp_max_image()).contains(&reply.size)
-        && integer(reply.start, MAX_TIME)
+    if integer(reply.start, MAX_TIME)
+        && let Some(image) = reply.image.bytes()
     {
-        let image = unsafe { core::slice::from_raw_parts(reply.image, reply.size) };
         storage.accept_release(player, image, reply.start as i64, local);
     }
     if reply.test_id >= 1.0
         && integer(reply.test_id, u32::MAX.into())
         && (reply.test.is_null() || integer(reply.test_ttl, MAX_TEST_TTL))
     {
-        unsafe {
-            pp_offer_test(
-                player,
-                seen,
-                reply.boot,
-                reply.test_boot,
-                reply.test_id as u32,
-                reply.test,
-                reply.test_size,
-                reply.test_ttl as i64,
-                reply.t1,
-                local,
-            )
+        TestOffer {
+            target: reply.test_boot,
+            id: reply.test_id as u32,
+            image: &reply.test,
+            ttl: reply.test_ttl as i64,
+            t1: reply.t1,
         }
+        .apply(player, seen, reply.boot, local);
     }
 }
 

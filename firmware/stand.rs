@@ -2,8 +2,9 @@ use crate::connectivity::{self, Connection, Wifi};
 use crate::playback::{self, Display, Frame, Playback};
 use crate::poll::{self, Status};
 use crate::reply::{self, Read, Reply, Storage};
+use crate::strings::CStrRef;
 use crate::updates::{self, Download, Record, Save, Trial};
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
 #[repr(C)]
@@ -46,47 +47,72 @@ extern "C" fn stand_storage_size() -> usize {
 
 #[unsafe(no_mangle)]
 extern "C" fn stand_init(out: &mut MaybeUninit<Stand>, mac: &[u8; 6]) {
-    let ptr = out.as_mut_ptr();
-    unsafe { ptr.write_bytes(0, 1) };
-    let core = unsafe { &mut (*ptr).core };
-    core.mac = *mac;
-    core.display.level = 25;
-    core.display.number_from = i64::MIN / 2;
-    core.display.identify_from = i64::MIN / 2;
-    core.playback.initialize(mac);
+    out.write(Stand {
+        core: Core {
+            playback: Playback::new(*mac),
+            reserved: [0; 8960 - size_of::<Playback>()],
+            display: Display {
+                level: 25,
+                number_from: i64::MIN / 2,
+                identify_from: i64::MIN / 2,
+                ..Display::default()
+            },
+            connection: Connection::default(),
+            mac: *mac,
+            test_seen: 0,
+        },
+        download: Download::default(),
+    });
+}
+
+mod download {
+    use super::{Download, Stand};
+    use core::marker::PhantomData;
+    use core::ptr::NonNull;
+
+    // The download mutex grants exclusive access only to Stand.download.
+    // The render task can still borrow Stand.core under its own mutex.
+    #[repr(transparent)]
+    pub(super) struct Locked<'a>(NonNull<Stand>, PhantomData<&'a mut Download>);
+
+    impl Locked<'_> {
+        pub(super) fn get(&mut self) -> &mut Download {
+            unsafe { &mut (*self.0.as_ptr()).download }
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_download_offer(
-    stand: *mut Stand,
-    boot: *const c_char,
-    target: *const c_char,
+extern "C" fn stand_download_offer(
+    mut stand: download::Locked<'_>,
+    boot: Option<CStrRef<'_>>,
+    target: Option<CStrRef<'_>>,
     id: u32,
     size: u32,
     local: i64,
 ) -> bool {
-    unsafe { updates::pp_download_offer(&mut (*stand).download, boot, target, id, size, local) }
+    updates::pp_download_offer(stand.get(), boot, target, id, size, local)
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_download_expire(stand: *mut Stand, local: i64) -> bool {
-    updates::pp_download_expire(unsafe { &mut (*stand).download }, local)
+extern "C" fn stand_download_expire(mut stand: download::Locked<'_>, local: i64) -> bool {
+    updates::pp_download_expire(stand.get(), local)
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_download_chunk(
-    stand: *mut Stand,
+extern "C" fn stand_download_chunk(
+    mut stand: download::Locked<'_>,
     id: u32,
     offset: u32,
     size: u32,
     local: i64,
 ) -> bool {
-    updates::pp_download_chunk(unsafe { &mut (*stand).download }, id, offset, size, local)
+    updates::pp_download_chunk(stand.get(), id, offset, size, local)
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_download_cancel(stand: *mut Stand, id: u32) {
-    updates::pp_download_cancel(unsafe { &mut (*stand).download }, id)
+extern "C" fn stand_download_cancel(mut stand: download::Locked<'_>, id: u32) {
+    updates::pp_download_cancel(stand.get(), id)
 }
 
 #[unsafe(no_mangle)]
@@ -108,8 +134,8 @@ extern "C" fn stand_stop(s: &mut Core) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn stand_device_test(
     s: &mut Core,
-    boot: *const c_char,
-    target: *const c_char,
+    boot: Option<CStrRef<'_>>,
+    target: Option<CStrRef<'_>>,
     id: u32,
     image: *const u8,
     size: usize,
@@ -140,23 +166,21 @@ extern "C" fn stand_restore(s: &mut Core, storage: &mut Storage, read: Read, loc
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_apply_reply(
+extern "C" fn stand_apply_reply(
     s: &mut Core,
     storage: &mut Storage,
-    message: &Reply,
+    message: &Reply<'_>,
     local: i64,
 ) {
-    unsafe {
-        reply::pp_apply_reply(
-            &mut s.playback,
-            &mut s.display,
-            &mut s.connection,
-            &mut s.test_seen,
-            storage,
-            message,
-            local,
-        );
-    }
+    reply::pp_apply_reply(
+        &mut s.playback,
+        &mut s.display,
+        &mut s.connection,
+        &mut s.test_seen,
+        storage,
+        message,
+        local,
+    );
 }
 
 #[unsafe(no_mangle)]
@@ -332,7 +356,7 @@ extern "C" fn stand_trial_begin_confirmation(
 unsafe extern "C" fn stand_poll_body(
     s: &Core,
     local: i64,
-    status: &Status,
+    status: &Status<'_>,
     out: *mut MaybeUninit<u8>,
     cap: usize,
 ) -> usize {

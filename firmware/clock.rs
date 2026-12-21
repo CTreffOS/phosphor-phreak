@@ -9,7 +9,7 @@ const SLEW_PPB: i64 = 16_000_000;
 const BILLION: i64 = 1_000_000_000;
 pub(super) const FADE_OUT_US: i64 = 150_000;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Sample {
     mid: i64,
     offset: i64,
@@ -20,6 +20,16 @@ struct Samples<const N: usize> {
     entries: [Sample; N],
     next: usize,
     count: usize,
+}
+
+impl<const N: usize> Default for Samples<N> {
+    fn default() -> Self {
+        Self {
+            entries: [Sample::default(); N],
+            next: 0,
+            count: 0,
+        }
+    }
 }
 
 impl<const N: usize> Samples<N> {
@@ -70,7 +80,7 @@ fn scaled(us: i64, ppb: i64) -> i64 {
     us * ppb / BILLION
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Segment {
     local: i64,
     manager: i64,
@@ -122,8 +132,22 @@ pub(super) struct Clock {
 }
 
 impl Clock {
-    pub fn init(&mut self) {
-        self.rtt_limit = MAX_RTT_US;
+    pub fn new() -> Self {
+        Self {
+            window: Samples::default(),
+            usable: [false; WINDOW],
+            rtt_limit: MAX_RTT_US,
+            fit: Samples::default(),
+            fitted: false,
+            drift_ppb: 0,
+            best: Sample::default(),
+            before: Segment::default(),
+            after: Segment::default(),
+            change_at: 0,
+            stepped_at: 0,
+            seek_fade: false,
+            synced: false,
+        }
     }
 
     pub fn start_offline(&mut self, local: i64, manager: i64) {

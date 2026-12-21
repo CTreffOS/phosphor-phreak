@@ -1,7 +1,7 @@
 use crate::clock::{Clock, FADE_OUT_US};
 use crate::{
-    CUE, HEADER, MAX_CUES, PLACE, color, find_place, loop_ms, pp_max_image, pp_offline,
-    split_image, validated_cues,
+    CUE, HEADER, MAX_CUES, PLACE, color, find_place, loop_ms, offline, pp_max_image, split_image,
+    validated_cues,
 };
 use core::mem::MaybeUninit;
 
@@ -11,7 +11,7 @@ const TEST_US: i64 = 120_000_000;
 const NUMBER_US: i64 = 5_500_000;
 const BLINK_US: i64 = 1_500_000;
 const IDENTIFY_US: i64 = 2 * (BLINK_US + NUMBER_US);
-const MAX_TEST: usize = HEADER + PLACE + CUE * MAX_CUES as usize;
+pub(super) const MAX_TEST: usize = HEADER + PLACE + CUE * MAX_CUES as usize;
 const PIXELS: usize = 12;
 pub(super) type Frame = [[u8; 4]; PIXELS];
 
@@ -21,6 +21,18 @@ struct Show<const N: usize> {
     length_ms: u32,
     xy: [u8; 2],
     assigned: bool,
+}
+
+impl<const N: usize> Default for Show<N> {
+    fn default() -> Self {
+        Self {
+            image: [0; N],
+            size: 0,
+            length_ms: 0,
+            xy: [0; 2],
+            assigned: false,
+        }
+    }
 }
 
 impl<const N: usize> Show<N> {
@@ -41,6 +53,7 @@ impl<const N: usize> Show<N> {
     }
 }
 
+#[derive(Default)]
 struct Release {
     show: Show<{ pp_max_image() }>,
     start: i64,
@@ -208,6 +221,7 @@ impl Playback {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(super) struct Display {
     pub identify_from: i64,
     pub number_from: i64,
@@ -249,15 +263,21 @@ pub(super) unsafe extern "C" fn pp_playback_init(
     if storage.is_null() || size < size_of::<Playback>() || !storage.is_aligned() {
         return false;
     }
-    unsafe { storage.write_bytes(0, 1) };
-    unsafe { &mut *storage }.initialize(mac);
+    unsafe { storage.write(Playback::new(*mac)) };
     true
 }
 
 impl Playback {
-    pub fn initialize(&mut self, mac: &[u8; 6]) {
-        self.clock.init();
-        self.mac = *mac;
+    pub fn new(mac: [u8; 6]) -> Self {
+        Self {
+            clock: Clock::new(),
+            mac,
+            releases: Default::default(),
+            current: 0,
+            test: Show::default(),
+            test_from: 0,
+            test_revision: 0,
+        }
     }
 
     pub fn report(&self, display: &Display, local: i64) -> Report {
@@ -283,14 +303,10 @@ pub(super) unsafe extern "C" fn pp_release(
     start: i64,
     local: i64,
 ) -> bool {
-    if image.is_null() || size > pp_max_image() {
-        return false;
-    }
-    player.release(
-        unsafe { core::slice::from_raw_parts(image, size) },
-        start,
-        local,
-    )
+    let image = unsafe { crate::ShowImage::from_raw(image, size) };
+    image
+        .bytes()
+        .is_some_and(|bytes| player.release(bytes, start, local))
 }
 
 #[unsafe(no_mangle)]
@@ -300,20 +316,11 @@ pub(super) extern "C" fn pp_stop(player: &mut Playback) {
     }
 }
 
-pub(super) unsafe fn device_test(
-    player: &mut Playback,
-    image: *const u8,
-    size: usize,
-    local: i64,
-) -> bool {
-    if image.is_null() {
+pub(super) fn device_test(player: &mut Playback, image: Option<&[u8]>, local: i64) -> bool {
+    let Some(image) = image else {
         player.test.size = 0;
         return true;
-    }
-    if size > MAX_TEST {
-        return false;
-    }
-    let image = unsafe { core::slice::from_raw_parts(image, size) };
+    };
     let Some(cues) = validated_cues(image) else {
         return false;
     };
@@ -415,9 +422,7 @@ pub(super) extern "C" fn pp_frame(
             let level = player.level(release, local, manager, display.level);
             frame.fill(grbw(release.show.sample(manager - release.start), level));
         } else {
-            let mut rgbw = [0; 4];
-            pp_offline(local / 1000, &mut rgbw);
-            frame.fill(grbw(rgbw, 100));
+            frame.fill(grbw(offline(local / 1000), 100));
             if let Some(rgbw) = connection.status_color()
                 && local % 3_000_000 < 1_000_000
             {
@@ -446,18 +451,13 @@ mod tests {
 
     #[test]
     fn reinitializing_a_stand_discards_the_previous_clock() {
-        let mut storage = MaybeUninit::<Playback>::uninit();
-        let ptr = storage.as_mut_ptr();
+        let mut player = Playback::new([1; 6]);
         let size = size_of::<Playback>();
-        unsafe {
-            assert!(pp_playback_init(ptr, size, &[1; 6]));
-            pp_time_sample(&mut *ptr, 0, 100_010, 100_010, 20);
-            assert_eq!(pp_manager_time(&*ptr, 20), 100_020);
-            assert!(pp_playback_init(ptr, size, &[2; 6]));
-            let player = storage.assume_init_ref();
-            assert_eq!(player.mac, [2; 6]);
-            assert!(!player.clock.synced);
-            assert_eq!(pp_next_frame(player, 20), 25_000);
-        }
+        pp_time_sample(&mut player, 0, 100_010, 100_010, 20);
+        assert_eq!(pp_manager_time(&player, 20), 100_020);
+        assert!(unsafe { pp_playback_init(&mut player, size, &[2; 6]) });
+        assert_eq!(player.mac, [2; 6]);
+        assert!(!player.clock.synced);
+        assert_eq!(pp_next_frame(&player, 20), 25_000);
     }
 }

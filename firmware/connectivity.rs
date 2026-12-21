@@ -15,8 +15,9 @@ const VENUE: u32 = 1;
 const TEST: u32 = 2;
 
 #[repr(u8)]
-#[derive(PartialEq)]
+#[derive(Default, PartialEq)]
 enum Poll {
+    #[default]
     None,
     Answered,
     Unreachable,
@@ -24,6 +25,7 @@ enum Poll {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(super) struct Connection {
     pub network: u32,
     pub dns: u32,
@@ -243,7 +245,7 @@ extern "C" fn stand_button(button: &mut Button, pressed: bool, local: i64) -> bo
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn stand_hotspot_channel(heard: *const u8, n: usize) -> u8 {
-    if n == 0 {
+    if heard.is_null() || n == 0 || n > isize::MAX as usize {
         return 1;
     }
     let heard = unsafe { core::slice::from_raw_parts(heard, n) };

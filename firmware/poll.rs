@@ -1,15 +1,16 @@
 use crate::connectivity::Connection;
 use crate::playback::{Display, Report};
+use crate::strings::CStrRef;
 use crate::updates::Trial;
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use core::fmt::{self, Write};
 use core::mem::MaybeUninit;
 
 #[repr(C)]
-pub(super) struct Status {
-    firmware: *const c_char,
-    build: *const c_char,
-    boot_id: *const c_char,
+pub(super) struct Status<'a> {
+    firmware: Option<CStrRef<'a>>,
+    build: Option<CStrRef<'a>>,
+    boot_id: Option<CStrRef<'a>>,
     counter: u32,
     rssi: i8,
     bssid: [u8; 6],
@@ -20,10 +21,10 @@ pub(super) struct Status {
 }
 
 #[repr(C)]
-struct Update {
-    firmware_sha256: *const c_char,
-    download_state: *const c_char,
-    download_error: *const c_char,
+struct Update<'a> {
+    firmware_sha256: Option<CStrRef<'a>>,
+    download_state: Option<CStrRef<'a>>,
+    download_error: Option<CStrRef<'a>>,
     download_id: u32,
     download_offset: u32,
     fallback: bool,
@@ -67,11 +68,11 @@ impl Json<'_> {
         self.string(text.to_bytes())
     }
 
-    unsafe fn c_string(&mut self, value: *const c_char) -> fmt::Result {
-        if value.is_null() {
-            return self.write_str("null");
+    fn c_string(&mut self, value: Option<CStrRef<'_>>) -> fmt::Result {
+        match value {
+            Some(text) => self.string(text.bytes()),
+            None => self.write_str("null"),
         }
-        self.string(unsafe { CStr::from_ptr(value) }.to_bytes())
     }
 
     fn number_or_null(&mut self, value: u64) -> fmt::Result {
@@ -122,7 +123,7 @@ pub(super) unsafe extern "C" fn pp_poll_body(
     report: &Report,
     test_seen: u32,
     local: i64,
-    status: &Status,
+    status: &Status<'_>,
     out: *mut MaybeUninit<u8>,
     cap: usize,
 ) -> usize {
@@ -132,11 +133,11 @@ pub(super) unsafe extern "C" fn pp_poll_body(
         j.write_str("\",\"stand_number\":")?;
         j.number_or_null(display.number.into())?;
         write!(j, ",\"level\":{},\"firmware\":", display.level)?;
-        unsafe { j.c_string(status.firmware) }?;
+        j.c_string(status.firmware)?;
         j.write_str(",\"build\":")?;
-        unsafe { j.c_string(status.build) }?;
+        j.c_string(status.build)?;
         j.write_str(",\"boot_id\":")?;
-        unsafe { j.c_string(status.boot_id) }?;
+        j.c_string(status.boot_id)?;
         let mode = if display.hotspot {
             "setup"
         } else if report.identifying {
@@ -226,25 +227,25 @@ unsafe extern "C" fn stand_poll_update(
     out: *mut MaybeUninit<u8>,
     cap: usize,
     len: usize,
-    update: &Update,
+    update: &Update<'_>,
     trial: Option<&Trial>,
-    trial_state: *const c_char,
+    trial_state: Option<CStrRef<'_>>,
 ) -> usize {
     if len == 0 || len >= cap {
         return 0;
     }
     let fields = |j: &mut Json<'_>| {
         j.write_str(",\"updater\":4,\"restore_rescue\":1,\"firmware_sha256\":")?;
-        unsafe { j.c_string(update.firmware_sha256) }?;
+        j.c_string(update.firmware_sha256)?;
         write!(
             j,
             ",\"fallback\":{},\"download_id\":{},\"download_offset\":{}",
             update.fallback, update.download_id, update.download_offset
         )?;
         j.write_str(",\"download_state\":")?;
-        unsafe { j.c_string(update.download_state) }?;
+        j.c_string(update.download_state)?;
         j.write_str(",\"download_error\":")?;
-        unsafe { j.c_string(update.download_error) }?;
+        j.c_string(update.download_error)?;
         if let Some(trial) = trial {
             write!(j, ",\"trial_id\":{},\"trial_previous_boot\":", trial.id)?;
             j.fixed_string(&trial.previous_boot)?;
@@ -253,7 +254,7 @@ unsafe extern "C" fn stand_poll_update(
             j.write_str(",\"trial_sha256\":")?;
             j.fixed_string(&trial.sha256)?;
             write!(j, ",\"trial_revision\":{},\"trial_state\":", trial.revision)?;
-            unsafe { j.c_string(trial_state) }?;
+            j.c_string(trial_state)?;
         }
         Ok(())
     };
