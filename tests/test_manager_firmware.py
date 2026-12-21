@@ -1,41 +1,15 @@
 import base64
 import hashlib
-import io
 import os
-import struct
 from unittest.mock import patch
 
-import espsecure
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from firmware_fixtures import API, OPERATOR, application, sign
 from test_manager import ManagerTest
 
-API = "/api/firmware"
-OPERATOR = {"X-Manager": "1"}
 SLOT = 1_966_080
-
-
-def application(project=b"phosphor_phreak", chip=5, size=4096, recovery=True, usb4=False, recovery_version=4,
-                version=b"0.4.0"):
-    # ESP-IDF image header, one mapped segment with esp_app_desc_t, checksum and digest.
-    descriptor = struct.pack("<I12x32s32s", 0xABCD5432, version, project).ljust(256, b"\0")
-    segment = (descriptor + (f"PP-RECOVERY-PROTOCOL-{recovery_version}".encode() if recovery else b"") +
-               (b"PP-USB-RECOVERY-PROTOCOL-4" if usb4 else b"")).ljust(size - 80, b"\0")
-    header = struct.pack("<BBBBIB3xH9xBII", 0xE9, 1, 2, 0x20, 0x40380000, 0xEE,
-                         chip, 1, 0x3C000020, len(segment))
-    checksum = 0xEF
-    for byte in segment:
-        checksum ^= byte
-    image = header + segment + bytes(15) + bytes([checksum])
-    return image + hashlib.sha256(image).digest()
-
-
-def sign(image, key):
-    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                            serialization.NoEncryption())
-    block = espsecure.generate_signature_block_using_private_key([io.BytesIO(pem)], image)
-    return image + block.ljust(4096, b"\xff")
 
 
 class Firmware(ManagerTest):

@@ -10,7 +10,7 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from test_manager_bundles import API, OPERATOR, bundle
+from firmware_fixtures import API, OPERATOR, bundle
 
 
 def docker(*args):

@@ -11,9 +11,8 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from esptool.bin_image import ELFSection, ESP32C3FirmwareImage
 
-from test_manager_firmware import application, sign
+from firmware_fixtures import application, boot_image, sign
 
 
 def partition_table():
@@ -26,17 +25,6 @@ def partition_table():
     ]
     data = b"".join(struct.pack("<HBBII16sI", 0x50aa, *entry, 0) for entry in entries)
     return (data + b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(data).digest()).ljust(0xc00, b"\xff")
-
-
-def boot_image(version=1, entry=0x403cbf10, address=0x403cbf10, extra_data=None):
-    image = ESP32C3FirmwareImage()
-    image.entrypoint = entry
-    descriptor = struct.pack("<B3xI32s24s16x", 0x50, version, b"v5.5.6", b"")
-    image.segments = [ELFSection(b".data", 0x3fcd5820, descriptor, 0),
-                      ELFSection(b".text", address, b"\x6f\0\0\0", 0)]
-    if extra_data is not None:
-        image.segments.append(ELFSection(b".rodata", extra_data, bytes(8), 0))
-    return image.save(None)
 
 
 def bundle_files(key):

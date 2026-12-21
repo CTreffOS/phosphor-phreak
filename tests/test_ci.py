@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import tomllib
@@ -70,6 +71,13 @@ class CI(unittest.TestCase):
         login = next(s for s in image["steps"] if "docker/login-action@" in s.get("uses", ""))
         self.assertEqual(login["with"]["registry"], "ghcr.io")
         self.assertEqual(login["with"]["password"], "${{ secrets.GITHUB_TOKEN }}")
+
+    def test_image_smoke_check_loads_without_host_manager(self):
+        # Only the container has the native preview engine in this job.
+        subprocess.run(
+            [sys.executable, "-c", "import sys; sys.modules['manager'] = None; import check_manager_image"],
+            cwd=ROOT / "tests", check=True,
+        )
 
     def test_manager_images_need_no_firmware_build_or_sdk_cleanup(self):
         dockerfile = (ROOT / "manager/Dockerfile").read_text()
