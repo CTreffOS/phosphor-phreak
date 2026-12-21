@@ -218,7 +218,7 @@ html {scroll-padding-top:110px}
   text-align: center;
 }
 .update-steps [aria-current] { border-color: var(--leaf); font-weight: bold; color: var(--foreground); }
-#firmware-download button { width: 100%; }
+#download-start { width: 100%; }
 #firmware-isolation { display: grid; gap: 8px; }
 #firmware-updates fieldset { display: grid; gap: 12px; }
 #firmware-updates > fieldset { margin-block-end: 12px; }
@@ -231,8 +231,22 @@ html {scroll-padding-top:110px}
 .brightness label { font-weight: bold; }
 .brightness input { grid-column: 1 / -1; }
 #stands-summary { margin: 0; }
-#firmware-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#firmware-upload input { flex: 1 1 230px; }
+.image-upload { display: grid; gap: 10px; }
+.image-upload input { flex: 1 1 230px; }
+@container (width < 460px) {
+  .image-upload button { width: 100%; }
+}
+.image-upload input::file-selector-button {
+  font: inherit;
+  color: var(--foreground);
+  background: var(--workspace);
+  border: 1px solid var(--outline);
+  border-radius: 3px;
+  padding: 2px 6px;
+  margin-inline-end: 8px;
+  cursor: pointer;
+}
+#firmware-result:not(:empty) { margin-block-start: 12px; }
 #firmware-images { list-style: none; padding: 0; margin: 12px 0 0; }
 #firmware-images li {
   display: flex;

@@ -1,14 +1,14 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
-import { message } from "./api";
-import { uploadImage, type Image } from "./firmwareApi";
+import { imageLabel, type Image, type ImageLibrary } from "./firmwareApi";
 import { loadBundle, install } from "./usb";
 import type { UsbMode } from "./usb-stand";
 import { FleetSummary } from "./FleetSummary";
+import { ImageUpload } from "./ImageUpload";
 
-type Props = { images: Image[]; refresh: () => Promise<Image[] | null>; error: string };
 const modes = [["auto", "Auto"], ["setup", "Set up"], ["upgrade", "Upgrade"]] as const;
-export function UsbSetup({ images, refresh, error }: Props) {
+export function UsbSetup(library: ImageLibrary) {
+  const { images, refresh, error, uploading } = library;
   const [mode, setMode] = useState<UsbMode>("auto");
   const [manualNumber, setManualNumber] = useState(false);
   const [network, setNetwork] = useState(false);
@@ -39,26 +39,11 @@ export function UsbSetup({ images, refresh, error }: Props) {
       setBusy(false);
     }
   }
-  async function upload(file: File) {
-    setBusy(true);
-    report("Uploading to the firmware library…");
-    try {
-      const { sha256, version } = await uploadImage(file);
-      const list = await refresh();
-      const image = list?.find((i) => i.sha256 === sha256);
-      if (!image) {
-        report("Could not find the uploaded image in the library.");
-        return;
-      }
-      if (image.usb_recovery) choose(sha256);
-      report(image.usb_recovery
-        ? `Firmware ${version} is in the library and selected.`
-        : `Firmware ${version} is in the library, but can't be installed over USB.`);
-    } catch (error) {
-      report(`Upload failed: ${message(error)}`);
-    } finally {
-      setBusy(false);
-    }
+  function added(image: Image) {
+    if (image.usb_recovery) choose(image.sha256);
+    report(image.usb_recovery
+      ? `Selected firmware ${image.version}.`
+      : `Firmware ${image.version} is in the library, but can't be installed over USB.`);
   }
   return (
     <details
@@ -78,7 +63,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
         }}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy || !bundle || missing || needsSigned || error) return;
+          if (busy || uploading || !bundle || missing || needsSigned || error) return;
           const entry = images.find((i) => i.sha256 === selected);
           setBusy(true);
           try {
@@ -140,8 +125,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
               )}
               {images.map((i) => (
                 <option key={i.sha256} value={i.sha256} disabled={!i.usb_recovery}>
-                  {i.version} signed · SHA-256 {i.sha256.slice(0, 12)}…
-                  {!i.usb_recovery && " · network updates only (no USB recovery)"}
+                  {imageLabel(i)} · {i.usb_recovery ? "signed" : "network only"}
                 </option>
               ))}
             </select>
@@ -149,17 +133,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
           {needsSigned && <p role="alert">Choose or add a signed image with USB recovery.</p>}
           <details>
             <summary>Add a signed image</summary>
-            <input
-              aria-label="Upload a signed image to the library"
-              id="usb-upload"
-              type="file"
-              accept=".bin"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void upload(file);
-                e.target.value = "";
-              }}
-            />
+            <ImageUpload {...library} onAdded={added} />
             <p>Signed images need USB recovery. Stands running signed firmware require a signed image.</p>
             <p>To install a local build with your own key, run <code>python -m firmware.upgrade --help</code>.</p>
           </details>
@@ -196,7 +170,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
               </div>
             )}
           </fieldset>
-          <Button type="submit" variant="default" disabled={missing || needsSigned || !!error}>
+          <Button type="submit" variant="default" disabled={uploading || missing || needsSigned || !!error}>
             Choose USB port and review
           </Button>
         </fieldset>
