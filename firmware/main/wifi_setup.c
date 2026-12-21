@@ -19,18 +19,11 @@ static bool testing;
 static nvs_handle_t storage;
 static char nonce[33];
 
-/* The channel isn't checked: the stand scans every channel for the network. */
-static bool valid(const network_settings_t *s) {
-  size_t ssid = strnlen(s->ssid, sizeof(s->ssid));
-  size_t pass = strnlen(s->password, sizeof(s->password));
-  return ssid && ssid <= 32 && pass >= 8 && pass <= 63;
-}
-
 static bool load(nvs_handle_t store, const char *name, network_settings_t *out) {
   network_settings_t value;
   size_t size = sizeof(value);
   if (nvs_get_blob(store,name,&value,&size) != ESP_OK ||
-      size != sizeof(value) || !valid(&value)) return false;
+      size != sizeof(value) || !stand_wifi_valid(value.ssid, value.password)) return false;
   *out=value;
   return true;
 }
@@ -70,31 +63,6 @@ bool wifi_setup_requested(nvs_handle_t store) {
   return true;
 }
 
-static int digit(char c) {
-  if (c>='0' && c<='9') return c-'0';
-  if (c>='a' && c<='f') return c-'a'+10;
-  if (c>='A' && c<='F') return c-'A'+10;
-  return -1;
-}
-
-static bool field(const char *body,const char *name,char *out,size_t cap) {
-  char encoded[256];
-  if (httpd_query_key_value(body,name,encoded,sizeof(encoded))!=ESP_OK) return false;
-  size_t n=0;
-  for (const char *p=encoded;*p;p++) {
-    unsigned char c=*p;
-    if (c=='+') c=' ';
-    else if (c=='%') {
-      if (!p[1] || !p[2] || digit(p[1])<0 || digit(p[2])<0) return false;
-      c=digit(p[1])*16+digit(p[2]); p+=2;
-    }
-    if (c<32 || c==127 || n+1>=cap) return false;
-    out[n++]=c;
-  }
-  out[n]=0;
-  return true;
-}
-
 static esp_err_t page(httpd_req_t *r) {
   extern const char setup_page[] asm("_binary_setup_html_start");
   httpd_resp_set_type(r,"text/html; charset=utf-8");
@@ -109,7 +77,7 @@ static esp_err_t page(httpd_req_t *r) {
 }
 
 static esp_err_t submit(httpd_req_t *r) {
-  char body[512], csrf[33];
+  char body[512];
   network_settings_t value={0};
   if (r->content_len>=sizeof(body)) goto invalid;
   size_t used=0;
@@ -118,12 +86,10 @@ static esp_err_t submit(httpd_req_t *r) {
     if (n<=0) return ESP_FAIL;
     used+=n;
   }
-  body[used]=0;
-  if (!field(body,"token",csrf,sizeof(csrf)) || strcmp(csrf,nonce))
+  StandForm result = stand_wifi_form(body, used, nonce, value.ssid, value.password);
+  if (result == STAND_FORM_FORBIDDEN)
     return httpd_resp_send_err(r,HTTPD_403_FORBIDDEN,"Reload the setup page.");
-  if (!field(body,"ssid",value.ssid,sizeof(value.ssid)) ||
-      !field(body,"password",value.password,sizeof(value.password)) ||
-      !valid(&value)) goto invalid;
+  if (result != STAND_FORM_ACCEPTED) goto invalid;
   if (nvs_set_blob(storage,"wifi_trial",&value,sizeof(value))!=ESP_OK ||
       nvs_commit(storage)!=ESP_OK)
     return httpd_resp_send_err(r,HTTPD_500_INTERNAL_SERVER_ERROR,"Could not save settings.");
