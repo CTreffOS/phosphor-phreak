@@ -1,9 +1,25 @@
 #!/bin/sh
-# Build engine.rs, by default as the native library for the test harness.
-# Usage: build-engine.sh [output [extra rustc arguments, such as --target]]
 set -eu
 src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 out=${1:-$src/libphosphor.so}
 [ $# -gt 0 ] && shift
-rustc --edition=2021 --crate-type=cdylib -C opt-level=s -C panic=abort -C strip=symbols \
-    "$src/engine.rs" -o "$out" "$@"
+target=${CARGO_TARGET_DIR:-$src/target}
+artifact=$(rustc --print file-names --crate-name phosphor --crate-type cdylib "$@" - </dev/null)
+triple=
+expect_target=false
+for arg in "$@"; do
+    shift
+    if "$expect_target"; then
+        triple=$arg
+        expect_target=false
+        continue
+    fi
+    case "$arg" in
+        --target) expect_target=true ;;
+        --target=*) triple=${arg#--target=} ;;
+        *) set -- "$@" "$arg" ;;
+    esac
+done
+cargo rustc --manifest-path "$src/Cargo.toml" --locked --release --target-dir "$target" \
+    --lib --crate-type cdylib ${triple:+--target="$triple"} -- -C strip=symbols "$@"
+install -m 644 "$target/${triple:+$triple/}release/$artifact" "$out"

@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import tomllib
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -239,7 +240,8 @@ class CI(unittest.TestCase):
         command = step(build, "Build unsigned application and installation files")["run"]
         self.assertIn('bash firmware/ci-build.sh "$FIRMWARE_BUILD" "${GITHUB_REF_NAME#v}"', command)
         script = (ROOT / "firmware/ci-build.sh").read_text()
-        rust = dockerfile.split("FROM rust:")[1].split("-slim")[0]
+        rust = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+        self.assertIn(f"FROM rust:{rust}-slim AS engine", dockerfile)
         self.assertIn(f"RUST_TOOLCHAIN={rust}\n", script)
         self.assertIn("-DIDF_TARGET=esp32c3", script)
         self.assertIn("sdkconfig.defaults;sdkconfig.signed", script)

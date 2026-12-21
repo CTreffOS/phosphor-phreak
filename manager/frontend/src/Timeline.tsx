@@ -5,9 +5,9 @@ import { get, message } from "./api";
 import { notify, clearNotice } from "./state";
 import { usePoll } from "./usePoll";
 import { change, useDraft, generation } from "./draft";
-import { load, Show } from "./engine";
+import { load, Show, timing } from "./engine";
 import { drawPreview, drawStrip, fetchShow } from "./preview";
-import { cueMs, loopMs, countdown, MAX_CUES, type Cue } from "./model";
+import { countdown, MAX_CUES, type Cue } from "./model";
 import { CueEditor } from "./CueEditor";
 import { useLive } from "./useLive";
 import { MapPanel } from "./Map";
@@ -43,8 +43,8 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
   const fits = (cues?.length ?? 0) + (additions?.length ?? 0) <= MAX_CUES;
   const editable = !live && !preset;
   const sequence = additions ?? cues ?? [];
-  const duration = loopMs(sequence);
-  const compact = sequence.some((cue) => stripWidth * cueMs(cue) < cueLabelWidth * duration);
+  const times = timing(sequence, preset ? audition?.show ?? null : show);
+  const compact = times.durations.some((ms) => stripWidth * ms < cueLabelWidth * times.length);
   usePoll(
     active && !presets ? "presets" : null,
     0,
@@ -155,7 +155,7 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
       scrub.current!.max = String(scene?.length ?? 0);
       scrub.current!.value = String(Math.floor(ms));
       drawPreview(map.current!, draft?.top_edge ?? "", points, scene, ms, live);
-      if (strip.current) drawStrip(strip.current, sequence, scene, preset ? -1 : index, ms, compact);
+      if (strip.current) drawStrip(strip.current, sequence, times, scene, preset ? -1 : index, ms, compact);
     }
     function tick() {
       draw();
@@ -304,10 +304,10 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
             onPointerDown={(e) => {
               if (!editable || !cues) return;
               const box = e.currentTarget.getBoundingClientRect();
-              const clicked = (loopMs(cues) * (e.clientX - box.left)) / Math.max(1, box.width);
+              const clicked = (times.length * (e.clientX - box.left)) / Math.max(1, box.width);
               let end = 0;
-              for (const [i, c] of cues.entries()) {
-                end += cueMs(c);
+              for (const [i, duration] of times.durations.entries()) {
+                end += duration;
                 if (clicked < end || i === cues.length - 1) {
                   select(i);
                   break;
@@ -337,7 +337,7 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
                   aria-pressed={i === index}
                   onClick={() => {
                     select(i);
-                    move(loopMs(sequence.slice(0, i)));
+                    move(times.durations.slice(0, i).reduce((sum, ms) => sum + ms, 0));
                   }}
                 >
                   {label}
@@ -348,7 +348,7 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
         )}
       </div>
       {editable && cues && (
-        <CueEditor key={generation} cues={cues} index={index} select={select} selectRef={cueSelect} />
+        <CueEditor key={generation} cues={cues} times={times} index={index} select={select} selectRef={cueSelect} />
       )}
       {children}
     </div>

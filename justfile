@@ -22,6 +22,7 @@ wasm:
 
 # Rebuild the native engine and run the full Python test suite.
 test: engine
+    cargo test --locked --manifest-path firmware/Cargo.toml
     {{python}} -m unittest discover -s tests
 
 # Build the unsigned show firmware for ESP32-C3.

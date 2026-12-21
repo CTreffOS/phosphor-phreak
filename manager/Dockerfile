@@ -7,8 +7,9 @@
 FROM rust:1.100.1-slim AS engine
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
-COPY firmware/engine.rs firmware/build-engine.sh firmware/
+COPY firmware/engine.rs firmware/build-engine.sh firmware/Cargo.toml firmware/Cargo.lock firmware/
 RUN sh firmware/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
+RUN sh firmware/build-engine.sh
 
 FROM node:24-slim AS frontend
 WORKDIR /src/manager/frontend
@@ -36,6 +37,7 @@ COPY manager/*.py manager/
 COPY firmware/bundle.py firmware/
 COPY --from=frontend /src/manager/static/ui/ manager/static/ui/
 COPY --from=engine /src/engine.wasm manager/static/engine.wasm
+COPY --from=engine /src/firmware/libphosphor.so firmware/libphosphor.so
 COPY --from=frontend /src/manager/frontend/node_modules/esptool-js/bundle.js manager/static/usb/esptool.js
 COPY --from=frontend /src/manager/frontend/node_modules/esptool-js/LICENSE manager/static/usb/ESPLICENSE
 

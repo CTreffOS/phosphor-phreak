@@ -16,21 +16,22 @@ Testlauf überspringen. Für die Tests baust du zuerst die native Bibliothek:
 
 ```sh
 sh firmware/build-engine.sh
+cargo test --locked --manifest-path firmware/Cargo.toml
 uv run --locked ruff check
 uv run --locked ty check manager
 uv run --locked python -m unittest discover -s tests
 ```
 
-Manager und Firmware verwenden dieselben [Effekte](../firmware/engine.rs).
-Nach Änderungen an den Effekten musst du die native Bibliothek und die
-WebAssembly-Vorschau neu bauen.
+Der Manager braucht die native Rust-Bibliothek, um Shows zu kodieren.
+Nach Änderungen an [engine.rs](../firmware/engine.rs) baust du die
+Bibliothek und die WebAssembly-Vorschau neu und startest den Manager neu.
 
 ## Kurzbefehle mit just
 
 Die häufigsten Abläufe stehen in `justfile` (setzt [just](https://just.systems/)
 voraus). `just --list` zeigt alle Rezepte:
 
-- `just engine` baut die native Testbibliothek, `just wasm` die Vorschau
+- `just engine` baut die native Bibliothek, `just wasm` die Vorschau
   für den Manager. `just test` baut die native Bibliothek und startet die Tests.
 - `just firmware` baut die ESP32-C3-Firmware, `just firmware-signed` baut,
    signiert und prüft das signierte Image mit den Schlüsseln unter
@@ -74,6 +75,7 @@ Für einen lokalen Test mit eigener Datenbank und eigenem Flottenschlüssel:
 
 ```sh
 rustup target add wasm32-unknown-unknown
+sh firmware/build-engine.sh
 sh manager/build-wasm.sh
 mkdir -p .manager-local
 test -f .manager-local/fleet.key || (umask 077; set -C; openssl rand -hex 32 > .manager-local/fleet.key)
@@ -103,6 +105,7 @@ Optionale Browser-Tests mit Chromium. Die Skripte starten einen temporären Mana
 localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nötig.
 
 ```sh
+sh firmware/build-engine.sh
 sh manager/build-wasm.sh
 uv run --locked --group browser playwright install chromium --only-shell
 uv run --locked --group browser python tests/browser_device_test_retry.py
