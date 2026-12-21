@@ -121,6 +121,7 @@ def main():
                     page = browser.new_page(viewport={"width": 390, "height": 844})
                     page.on("dialog", lambda dialog: dialog.accept())
                     page.goto(base + "/#stands")
+                    page.locator("#firmware-updates > summary").click()
                     page.locator("#firmware-library > summary").click()
                     page.wait_for_function("document.querySelector('#download-image').options.length === 2")
                     page.select_option("#download-image", "a" * 64)
@@ -129,6 +130,8 @@ def main():
                     assert "Stand 1" in page.locator("#download-stand").inner_text()
                     page.click("#download-start")
                     expect(page.locator("#download-status")).to_contain_text("Offered")
+                    page.reload()
+                    expect(page.locator("#download-cancel")).to_be_visible()
                     offer = poll(playing=release["revision"], stored_revision=release["revision"])["firmware_download"]
                     poll(playing=release["revision"], stored_revision=release["revision"],
                          download_id=offer["id"], download_offset=4096, download_state="downloading")
@@ -136,6 +139,7 @@ def main():
                     page.click("#download-cancel")
                     expect(page.locator("#download-status")).to_contain_text("Download withdrawn")
                     poll(playing=release["revision"], stored_revision=release["revision"])
+                    page.select_option("#download-image", "a" * 64)
                     page.wait_for_function("!document.querySelector('#download-start').disabled")
                     page.click("#download-start")
                     expect(page.locator("#download-status")).to_contain_text("Offered")

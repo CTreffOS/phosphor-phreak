@@ -81,7 +81,7 @@ export function DeviceTest({ device: { test, targets, sending, change } }: Props
   }
   return (
     <fieldset id="device-test" className="toolbar">
-      <legend>Test on device · Draft</legend>
+      <legend className="section">Test draft on a stand</legend>
       <label>
         Place
         <select
@@ -110,16 +110,18 @@ export function DeviceTest({ device: { test, targets, sending, change } }: Props
         </select>
       </label>
       <Button id="test-start" disabled={sending || !place || !stand || busy} onClick={start}>
-        Test
+        {test && !busy ? "Update test" : "Start test"}
       </Button>
       <span id="test-hint" className="summary">
         {!place
           ? "Add a place in Room first."
           : !stand
-            ? "No reachable compatible stand."
+            ? "Connect a compatible stand first."
             : busy
               ? "Wait for the other test to end."
-              : "2 minutes at show brightness. Press Test again to send later edits."}
+              : test
+                ? "Update the test to send your latest edits."
+                : "Replaces playback on this stand for 2 minutes at show brightness."}
       </span>
     </fieldset>
   );

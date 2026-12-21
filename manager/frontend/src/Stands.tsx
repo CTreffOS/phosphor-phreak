@@ -93,7 +93,6 @@ function Card({ stand: s, inventory, refresh }: Refresh & { stand: Stand; invent
     Firmware: s.firmware && `firmware ${s.firmware}${s.build ? ` (${s.build})` : ""}`,
   };
   const details = {
-    Name: s.name,
     MAC: s.mac.match(/../g)?.join(":"),
     "Boot ID": s.boot_id ?? "–",
     "IPv4 address": addressText(s.ipv4_address, s.state),
@@ -108,7 +107,10 @@ function Card({ stand: s, inventory, refresh }: Refresh & { stand: Stand; invent
         {s.number ?? "–"}
       </span>
       <div className="where">
-        {s.place ? placeLabel(s.place) : "No place"}{" "}
+        {s.name}
+        <div className="text-muted-foreground font-normal">
+          {s.place ? placeLabel(s.place) : "No place in release"}
+        </div>
         <span className="badges">
           {s.state === "not seen" && <span className="badge">Not seen</span>}
           {s.state === "refused" && <span className="badge">Refused</span>}
@@ -154,20 +156,20 @@ export function Stands({
         <h3 className="section">Draft room map</h3>
         {children}
       </MapPanel>
-      <div>
-        <Firmware active={active} />
-        <Level value={inventory?.brightness} inventory={inventory} refresh={refresh} />
-        <p id="brightness-help">
-          Release to save. At 0% the show is dark. Offline animation, the status pixel, stand number, Identify
-          and setup displays stay visible.
-        </p>
+      <div className="fleet">
+        <h3 className="section">Fleet</h3>
         <p className="summary" id="stands-summary">
           {!inventory
             ? "Loading…"
             : !stands.length
-              ? "No stands yet. Set one up over USB."
+              ? "No stands yet. Connect a stand and open USB setup."
               : `${count(stands.length, "stand")}, ${count(stands.filter((s) => s.problem).length, "problem")}`}
         </p>
+        <Level value={inventory?.brightness} inventory={inventory} refresh={refresh} />
+        <p id="brightness-help">
+          Changes save when you release the slider. At 0%, only the show goes dark.
+        </p>
+        <Firmware active={active} />
         <ol className="stand-list" id="stand-list">
           {stands.map((s) => (
             <Card key={s.mac} stand={s} inventory={inventory!} refresh={refresh} />

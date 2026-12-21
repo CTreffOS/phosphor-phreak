@@ -21,7 +21,7 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
       data-slot="tabs-trigger"
       className={cn(
         "min-h-10 cursor-pointer border-none bg-mast px-[clamp(4px,2.4vw,16px)] py-1.5 text-[clamp(12px,3.8vw,14px)] text-mast-foreground",
-        "hover:bg-mast-hover data-active:bg-background data-active:text-foreground data-active:shadow-[inset_0_3px_var(--leaf)]",
+        "rounded-[3px] hover:bg-mast-hover data-active:bg-primary data-active:font-bold data-active:text-primary-foreground",
         className,
       )}
       {...props}

@@ -281,58 +281,70 @@ export function Release() {
       <div className="release-status" id="release-status" role="status">
         <Headline status={status} offset={offset} />
       </div>
-      <h3 className="section">Review the draft</h3>
-      <p className="summary" id="review-summary">
-        {review.places.length
-          ? `${count(review.places.length, "included place")}, draft version ${review.version}.`
-          : "No place is included in the show."}
-        {!!review.differences.length && ` Draft differs from Live: ${review.differences.join(", ")}.`}
-      </p>
-      <ol className="review-list" id="review-list">
-        {review.places.map((p) => (
-          <li key={p.number} className={p.state.replace(" ", "-")}>
-            <span className="where">{placeLabel(p)}</span>
-            <span>
-              {p.state === "unassigned"
-                ? p.stand == null
-                  ? "No stand"
-                  : `Stand ${p.stand} is unknown`
-                : `Stand ${p.stand} · ${p.state}`}
-            </span>
-          </li>
-        ))}
-      </ol>
-      <ul className="problems" id="review-problems">
-        {review.problems.map((p, i) => (
-          <li key={i}>{p}</li>
-        ))}
-      </ul>
-      <Button
-        variant="default"
-        id="approve"
-        aria-describedby="review-problems"
-        disabled={busy || !review.approvable}
-        title={review.approvable ? "" : "Fix the problems listed above first."}
-        onClick={approve}
-      >
-        Approve release
-      </Button>
-      <h3 className="section">History</h3>
-      <p className="summary" id="history-summary">
-        {history.length ? count(history.length, "release") : "Nothing approved yet."}
-        {pending && ". Restore is available once the pending release starts."}
-      </p>
-      <ol className="history-list" id="history-list">
-        {history.map((r) => (
-          <History
-            key={r.revision}
-            entry={r}
-            status={status}
-            review={() => reviewRestore(r.revision)}
-            disabled={busy || pending}
-          />
-        ))}
-      </ol>
+      <div className="grid gap-x-8 min-[761px]:grid-cols-2">
+        <div>
+          <h3 className="section">Draft {review.version}</h3>
+          <p className="summary" id="review-summary">
+            {review.places.length ? count(review.places.length, "included place") : "No places included"}
+            {!!review.differences.length && `. Changes since Live: ${review.differences.join(", ")}.`}
+          </p>
+          <ol className="review-list" id="review-list">
+            {review.places.map((p) => (
+              <li key={p.number} className={p.state.replace(" ", "-")}>
+                <span className="where">{placeLabel(p)}</span>
+                <span>
+                  {p.state === "unassigned"
+                    ? p.stand == null
+                      ? "No stand"
+                      : `Stand ${p.stand} is unknown`
+                    : `Stand ${p.stand} · ${p.state}`}
+                </span>
+              </li>
+            ))}
+          </ol>
+          {!!review.problems.length && (
+            <div className="review-blockers" id="review-problems">
+              <details>
+                <summary>{count(review.problems.length, "problem")} blocking approval</summary>
+                <ul className="problems">
+                  {review.problems.map((p, i) => (
+                    <li key={i}>{p}</li>
+                  ))}
+                </ul>
+              </details>
+              <a href="#room">Edit assignments in Room</a>
+            </div>
+          )}
+          <Button
+            variant="default"
+            id="approve"
+            aria-describedby={review.problems.length ? "review-problems" : undefined}
+            disabled={busy || !review.approvable}
+            title={review.approvable ? "" : "Fix the problems listed above first."}
+            onClick={approve}
+          >
+            Approve release
+          </Button>
+        </div>
+        <div>
+          <h3 className="section">Release history</h3>
+          <p className="summary" id="history-summary">
+            {history.length ? count(history.length, "release") : "No approved releases."}
+            {pending && ". Restore is available once the pending release starts."}
+          </p>
+          <ol className="history-list" id="history-list">
+            {history.map((r) => (
+              <History
+                key={r.revision}
+                entry={r}
+                status={status}
+                review={() => reviewRestore(r.revision)}
+                disabled={busy || pending}
+              />
+            ))}
+          </ol>
+        </div>
+      </div>
       {candidate && <Restore candidate={candidate} close={() => restore(undefined)} refresh={refresh} />}
     </>
   );

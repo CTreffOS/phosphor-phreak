@@ -151,6 +151,7 @@ def check_timeline(page, base):
     expect(page.locator("#play")).to_be_enabled()
     page.click("#play")
     expect(page.locator("#play")).to_have_text("Pause")
+    expect(page.locator("#preview-plan")).to_be_visible()
     page.click("#play")
     expect(page.locator("#play")).to_have_text("Play")
     original = page.request.get(base + "/api/draft").json()
@@ -180,7 +181,7 @@ def check_timeline(page, base):
     page.click("#preset-end")
     expect(page.locator("#cue-remove")).to_be_disabled()
     page.click("#view-live")
-    expect(page.locator("#preview-status")).to_contain_text("no release plays yet")
+    expect(page.locator("#preview-status")).to_have_text("No live release yet")
     page.click("#view-draft")
     expect(page.locator("#play")).to_be_enabled()
 

@@ -63,9 +63,7 @@ export function Room({ stands, selected, select, compact }: Props) {
     const previous = number && assignments.get(number);
     draft.change({ places: assign(places, index, number) });
     if (previous && previous !== place)
-      notify(
-        `Stand ${number} moved from place ${previous.number} to place ${place.number}. Place ${previous.number} has no stand now.`,
-      );
+      notify(`Stand ${number} moved to place ${place.number}. Place ${previous.number} now has no stand.`);
   }
   async function reset() {
     if (!confirm("Throw away the draft and start again from the current release?")) return;
@@ -79,58 +77,172 @@ export function Room({ stands, selected, select, compact }: Props) {
   return (
     <div
       id="room-editor"
-      className={cn("grid items-start gap-4", !compact && "min-[761px]:grid-cols-[1fr_300px]")}
+      className={cn("grid items-start gap-4", !compact && "min-[761px]:grid-cols-[1fr_320px]")}
     >
-      <canvas
-        id="room-plan"
-        ref={canvas}
-        tabIndex={0}
-        aria-label="Room plan. Drag a place to move it; arrow keys move the selected place."
-        onPointerDown={(e) => {
-          if (!e.isPrimary) return;
-          const at = pointer(e),
-            bounds = size(e.currentTarget);
-          const best = pick(places, at[0], at[1], bounds);
-          if (best === null) return;
-          select(best);
-          drag.current = { at, origin: [places[best].x, places[best].y], generation: draft.generation };
-          e.currentTarget.setPointerCapture(e.pointerId);
-          e.preventDefault();
-          e.currentTarget.focus();
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current;
-          if (!current || !e.isPrimary || !d || d.generation !== draft.generation) return;
-          const [px, py] = pointer(e);
-          d.position = moved(d.origin, px - d.at[0], py - d.at[1], size(e.currentTarget));
-          const [x, y] = d.position;
-          drawRoom(e.currentTarget, { ...current, places: places.with(index, { ...place, x, y }) }, index);
-        }}
-        onLostPointerCapture={() => {
-          const d = drag.current;
-          drag.current = null;
-          if (d?.position && d.generation === draft.generation) {
-            const [x, y] = d.position;
-            edit({ x, y });
-          }
-        }}
-        onKeyDown={(e) => {
-          const step = arrows[e.key];
-          if (!step || !place) return;
-          e.preventDefault();
-          const by = e.shiftKey ? 0.05 : 0.01;
-          edit({ x: clamp(place.x + step[0] * by), y: clamp(place.y + step[1] * by) });
-        }}
-      />
-      <aside className="side-panel grid gap-3" aria-label="Place">
-        <div className="flex items-center gap-3">
-          <Button id="place-add" disabled={full} onClick={() => grow(places.length + 1)}>
+      <div className="grid gap-3">
+        <div className="toolbar">
+          {!compact && <h3 className="section">Room plan</h3>}
+          {!!places.length && (
+            <span className="summary" id="place-count">
+              {places.filter((p) => p.active).length} of {places.length} included
+            </span>
+          )}
+          <Button
+            className="ms-auto"
+            variant="default"
+            id="place-add"
+            disabled={full}
+            onClick={() => grow(places.length + 1)}
+          >
             Add place
           </Button>
-          <span className="summary" id="place-count">
-            {places.filter((p) => p.active).length} included / {places.length} places
-          </span>
         </div>
+        <div className="relative">
+          <canvas
+            id="room-plan"
+            ref={canvas}
+            tabIndex={place ? 0 : -1}
+            className={cn(place && "touch-none")}
+            aria-label="Room plan. Drag a place to move it; arrow keys move the selected place."
+            onPointerDown={(e) => {
+              if (!e.isPrimary) return;
+              const at = pointer(e),
+                bounds = size(e.currentTarget);
+              const best = pick(places, at[0], at[1], bounds);
+              if (best === null) return;
+              select(best);
+              drag.current = { at, origin: [places[best].x, places[best].y], generation: draft.generation };
+              e.currentTarget.setPointerCapture(e.pointerId);
+              e.preventDefault();
+              e.currentTarget.focus();
+            }}
+            onPointerMove={(e) => {
+              const d = drag.current;
+              if (!current || !e.isPrimary || !d || d.generation !== draft.generation) return;
+              const [px, py] = pointer(e);
+              d.position = moved(d.origin, px - d.at[0], py - d.at[1], size(e.currentTarget));
+              const [x, y] = d.position;
+              drawRoom(
+                e.currentTarget,
+                { ...current, places: places.with(index, { ...place, x, y }) },
+                index,
+              );
+            }}
+            onLostPointerCapture={() => {
+              const d = drag.current;
+              drag.current = null;
+              if (d?.position && d.generation === draft.generation) {
+                const [x, y] = d.position;
+                edit({ x, y });
+              }
+            }}
+            onKeyDown={(e) => {
+              const step = arrows[e.key];
+              if (!step || !place) return;
+              e.preventDefault();
+              const by = e.shiftKey ? 0.05 : 0.01;
+              edit({ x: clamp(place.x + step[0] * by), y: clamp(place.y + step[1] * by) });
+            }}
+          />
+          {!place && (
+            <div className="map-empty">{current ? "Add a place for each stand." : "Loading room…"}</div>
+          )}
+        </div>
+        {place && (
+          <div className="toolbar text-muted-foreground">
+            <span className="map-key">No stand</span>
+            <span className="ms-auto">Drag to move or use arrow keys.</span>
+          </div>
+        )}
+      </div>
+      <aside className="side-panel grid gap-3" aria-label="Place">
+        {place && (
+          <>
+            <label>
+              <span className="section">Selected place</span>
+              <select id="place-select" value={index} onChange={(e) => select(+e.target.value)}>
+                {places.map((p, i) => (
+                  <option key={p.number} value={i}>
+                    {placeLabel(p)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div id="place-fields" className="grid gap-3">
+              <label>
+                Place name
+                <input
+                  id="place-name"
+                  maxLength={40}
+                  autoComplete="off"
+                  placeholder="Optional"
+                  value={place.name}
+                  onChange={(e) => edit({ name: e.target.value })}
+                />
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  id="place-active"
+                  checked={place.active}
+                  onChange={(e) => edit({ active: e.target.checked })}
+                />
+                Include in show
+              </label>
+              <label>
+                Stand
+                <select
+                  id="place-stand"
+                  value={place.stand ?? ""}
+                  onChange={(e) => assignStand(+e.target.value || null)}
+                >
+                  <option value="">No stand</option>
+                  {numbered.map((s) => {
+                    const other = assignments.get(s.number);
+                    return (
+                      <option key={s.mac} value={s.number!}>
+                        Stand {s.number} · {s.name}
+                        {other && other !== place ? ` (at place ${other.number})` : ""}
+                      </option>
+                    );
+                  })}
+                  {!stand && place.stand != null && (
+                    <option value={place.stand}>Stand {place.stand} (not known)</option>
+                  )}
+                </select>
+              </label>
+              {!numbered.length && !compact ? (
+                <a href="#stands">Set up a stand via USB</a>
+              ) : (
+                <Button
+                  id="place-identify"
+                  disabled={!stand || sending}
+                  onClick={() =>
+                    stand &&
+                    identify(stand.mac, () =>
+                      notify(`Stand ${stand.number} will identify itself within a few seconds.`),
+                    )
+                  }
+                >
+                  Identify stand
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+        <h3 className="section">Plan settings</h3>
+        <label>
+          Top edge faces
+          <input
+            id="room-reference"
+            maxLength={40}
+            autoComplete="off"
+            disabled={!current}
+            placeholder="Stage or entrance"
+            value={current?.top_edge ?? ""}
+            onChange={(e) => draft.change({ top_edge: e.target.value })}
+          />
+        </label>
         <form
           id="plan-grow"
           className="flex flex-wrap items-end gap-2"
@@ -139,101 +251,24 @@ export function Room({ stands, selected, select, compact }: Props) {
             grow(Number(new FormData(e.currentTarget).get("size")));
           }}
         >
-          <label>
+          <label className="flex-1">
             Total places
             <input
               key={places.length}
               id="plan-size"
               name="size"
               type="number"
-              min={places.length}
+              min={places.length + 1}
               max={MAX_PLACES}
               required
               disabled={full}
-              defaultValue={places.length}
+              placeholder={String(places.length)}
             />
           </label>
           <Button type="submit" id="plan-grow-submit" disabled={full}>
-            Set plan size
+            Add places
           </Button>
         </form>
-        <label>
-          Top edge faces
-          <input
-            id="room-reference"
-            maxLength={40}
-            autoComplete="off"
-            disabled={!current}
-            placeholder="Such as the stage or main entrance"
-            value={current?.top_edge ?? ""}
-            onChange={(e) => draft.change({ top_edge: e.target.value })}
-          />
-        </label>
-        <label>
-          Place
-          <select id="place-select" value={index} onChange={(e) => select(+e.target.value)}>
-            {places.map((p, i) => (
-              <option key={p.number} value={i}>
-                {placeLabel(p)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {place && (
-          <div id="place-fields" className="grid gap-3">
-            <label>
-              Place name
-              <input
-                id="place-name"
-                maxLength={40}
-                autoComplete="off"
-                placeholder="Optional, such as the group sitting there"
-                value={place.name}
-                onChange={(e) => edit({ name: e.target.value })}
-              />
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                id="place-active"
-                checked={place.active}
-                onChange={(e) => edit({ active: e.target.checked })}
-              />
-              Included in the show
-            </label>
-            <label>
-              Stand
-              <select
-                id="place-stand"
-                value={place.stand ?? ""}
-                onChange={(e) => assignStand(+e.target.value || null)}
-              >
-                <option value="">No stand</option>
-                {numbered.map((s) => {
-                  const other = assignments.get(s.number);
-                  return (
-                    <option key={s.mac} value={s.number!}>
-                      Stand {s.number} · {s.name}
-                      {other && other !== place ? ` (at place ${other.number})` : ""}
-                    </option>
-                  );
-                })}
-                {!stand && place.stand != null && (
-                  <option value={place.stand}>Stand {place.stand} (not known)</option>
-                )}
-              </select>
-            </label>
-            <Button
-              variant="default"
-              id="place-identify"
-              disabled={!stand || sending}
-              onClick={() => stand && identify(stand.mac, () =>
-                notify(`Stand ${stand.number} will identify itself within a few seconds.`))}
-            >
-              Identify this stand
-            </Button>
-          </div>
-        )}
         <Button id="draft-reset" onClick={reset}>
           Reset draft to current release
         </Button>
