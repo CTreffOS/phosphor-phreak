@@ -57,6 +57,7 @@ polls. `firmware/http.rs` schedules requests and buffers responses.
 `firmware/reply.rs` applies Manager replies and restores releases.
 `firmware/provisioning.rs` reads identity and USB Wi-Fi records and validates
 hotspot submissions.
+`firmware/boot.rs` selects saved Wi-Fi profiles and recovers the fallback slot.
 `firmware/updates.rs` tracks downloads, trial boots and rollback.
 `firmware/usb_trial.rs` handles USB installation recovery. Keep ESP-IDF
 calls in the hardware shell.

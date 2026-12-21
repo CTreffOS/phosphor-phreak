@@ -128,7 +128,7 @@ pub(super) struct Trial {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Record {
+pub(super) struct Record {
     version: u32,
     phase: u32,
     trial: Trial,
@@ -457,7 +457,7 @@ extern "C" fn pp_trial_confirmable(mac: &[u8; 6], trial: &Trial, ack: &Trial, lo
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn stand_trial_record_valid(record: &Record, mac: &[u8; 6]) -> bool {
+pub(super) extern "C" fn stand_trial_record_valid(record: &Record, mac: &[u8; 6]) -> bool {
     let trial = &record.trial;
     record.version == 1
         && (PREPARED..=RESTORING).contains(&record.phase)

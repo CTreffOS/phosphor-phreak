@@ -311,7 +311,7 @@ static void network_task(void *arg) {
      * key (nobody could know its password) or while a firmware image is on
      * trial (rebooting it would roll it back). */
     if (stand_button(&boot_button, gpio_get_level(GPIO_NUM_9) == 0, t) &&
-        has_key && !pending_firmware)
+        stand_setup_allowed(has_key, pending_firmware))
       wifi_setup_request(store);
     if (dropped) {
       dropped = false;
@@ -610,8 +610,20 @@ static void poll_task(void *arg) {
   }
 }
 
-/* Import the identity and optional test network after wifi_setup_load has
- * consumed any older hotspot trial. */
+static bool save_usb_profile(const StandProfile *usb) {
+  return wifi_setup_save(store, usb);
+}
+
+static bool erase_usb_profile(const void *part) {
+  const uint8_t zeros[STAND_USB_WIFI_SIZE] = {0};
+  return esp_partition_write(part, STAND_USB_WIFI_OFFSET, zeros, sizeof(zeros)) == ESP_OK;
+}
+
+static bool remember_usb_profile(const uint8_t *tag) {
+  return nvs_set_blob(store, "wifi_usb", tag, STAND_USB_WIFI_TAG) == ESP_OK &&
+         nvs_commit(store) == ESP_OK;
+}
+
 static bool load_provisioning(uint16_t *number) {
   uint8_t rec[STAND_USB_WIFI_OFFSET + STAND_USB_WIFI_SIZE];
   const esp_partition_t *part = esp_partition_find_first(
@@ -626,21 +638,9 @@ static bool load_provisioning(uint16_t *number) {
     ESP_LOGE("network", "reading USB import marker failed");
     return true;
   }
-  network_settings_t usb = {0};
-  if (stand_usb_wifi(rec, sizeof(rec), tag, usb.ssid, usb.password)) {
-    if (wifi_setup_save(store, &usb)) {
-      network = usb;
-      const uint8_t zeros[STAND_USB_WIFI_SIZE] = {0};
-      if (esp_partition_write(part, STAND_USB_WIFI_OFFSET, zeros, sizeof(zeros)) != ESP_OK) {
-        ESP_LOGE("network", "clearing USB test network failed");
-        if (nvs_set_blob(store, "wifi_usb", tag, sizeof(tag)) != ESP_OK ||
-            nvs_commit(store) != ESP_OK)
-          ESP_LOGE("network", "saving USB import marker failed");
-      }
-    } else {
-      ESP_LOGE("network", "saving USB test network failed");
-    }
-  }
+  if (!stand_import_wifi(&network, rec, sizeof(rec), tag, part, save_usb_profile,
+                         erase_usb_profile, remember_usb_profile))
+    ESP_LOGE("network", "USB network import incomplete");
   return true;
 }
 
@@ -732,6 +732,19 @@ static bool select_trial(const void *slot) {
 }
 
 static bool mark_trial(void) { return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK; }
+
+static bool save_seed(void) {
+  return nvs_set_str(store, "ota_seed", running_hash) == ESP_OK && nvs_commit(store) == ESP_OK;
+}
+
+static bool clear_seed(void) {
+  return nvs_erase_key(store, "ota_seed") == ESP_OK && nvs_commit(store) == ESP_OK;
+}
+
+static bool select_running(void) {
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  return running && esp_ota_set_boot_partition(running) == ESP_OK;
+}
 
 static const StandTrialOps trial_ops = {
     .now = now_us, .visible = trial_visible, .fallback = trial_fallback,
@@ -1018,53 +1031,32 @@ void app_main(void) {
   }
   size_t trial_size = sizeof(trial_record);
   esp_err_t trial_status = nvs_get_blob(store, "fw_trial", &trial_record, &trial_size);
-  if (trial_status == ESP_ERR_NVS_NOT_FOUND) {
-    memset(&trial_record, 0, sizeof(trial_record));
-  } else if (trial_status != ESP_OK || trial_size != sizeof(trial_record) ||
-             !stand_trial_record_valid(&trial_record, mac)) {
+  if (!stand_boot_record(&trial_record, mac, trial_status == ESP_ERR_NVS_NOT_FOUND,
+                         trial_status == ESP_OK && trial_size == sizeof(trial_record)))
     trial_storage_fault = true;
-    memset(&trial_record, 0, sizeof(trial_record));
-  }
   reconcile_trial();
   retry_prepared();
-  /* The USB upgrader erases both selectors; register the already-running,
-   * verified slot before it can serve as the fallback for a network update. */
-  char seed[65] = {0};
-  size_t seed_size = sizeof(seed);
-  esp_err_t seed_status = nvs_get_str(store, "ota_seed", seed, &seed_size);
-  if (seed_status != ESP_ERR_NVS_NOT_FOUND && !trial_storage_fault) {
-    bool ours = seed_status == ESP_OK && seed_size == sizeof(seed) && running_verified &&
-                !strcmp(seed, running_hash) && !trial_record.phase;
-    if (ours && pending_firmware && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
-      pending_firmware = false;
-      slot_state = ESP_OK;
-      state = ESP_OTA_IMG_VALID;
-    }
-    if (!ours || pending_firmware) {
-      trial_storage_fault = true;
-    } else if (slot_state == ESP_OK && state == ESP_OTA_IMG_VALID) {
-      if (nvs_erase_key(store, "ota_seed") != ESP_OK || nvs_commit(store) != ESP_OK)
-        trial_storage_fault = true;
-    } else if (slot_state != ESP_ERR_NOT_FOUND) {
-      trial_storage_fault = true;
-    }
-  }
-  const esp_partition_t *selected = esp_ota_get_boot_partition();
-  const esp_partition_t *running = esp_ota_get_running_partition();
-  if (!trial_storage_fault && !trial_record.phase && running_verified && slot_state == ESP_ERR_NOT_FOUND &&
-      selected && running && selected->address == running->address) {
-    if (nvs_set_str(store, "ota_seed", running_hash) != ESP_OK || nvs_commit(store) != ESP_OK ||
-        esp_ota_set_boot_partition(running) != ESP_OK || esp_ota_mark_app_valid_cancel_rollback() != ESP_OK ||
-        nvs_erase_key(store, "ota_seed") != ESP_OK || nvs_commit(store) != ESP_OK) {
+  if (!trial_storage_fault) {
+    const esp_partition_t *selected = esp_ota_get_boot_partition();
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    StandFallback slot = {
+        .verified = running_verified, .trial = trial_record.phase != 0, .pending = pending_firmware,
+        .valid = slot_state == ESP_OK && state == ESP_OTA_IMG_VALID,
+        .unregistered = slot_state == ESP_ERR_NOT_FOUND,
+        .selected = selected && running && selected->address == running->address,
+    };
+    size_t size = sizeof(slot.seed);
+    esp_err_t status = nvs_get_str(store, "ota_seed", slot.seed, &size);
+    slot.missing = status == ESP_ERR_NVS_NOT_FOUND;
+    slot.complete = status == ESP_OK && size == sizeof(slot.seed);
+    if (!stand_boot_fallback(&slot, running_hash, save_seed, select_running, mark_trial, clear_seed)) {
       trial_storage_fault = true;
       ESP_LOGE("firmware", "Cannot register the running fallback; network update disabled");
     }
+    pending_firmware = slot.pending;
   }
 #endif
-  /* A request left by older firmware is dropped under the same rules as
-   * the gesture: the hotspot's 10-minute reboot would roll back an image
-   * on trial, which never reaches its check while the hotspot runs. */
-  bool setup = wifi_setup_requested(store) && has_key && !pending_firmware;
+  bool setup = wifi_setup_requested(store) && stand_setup_allowed(has_key, pending_firmware);
   rmt_tx_channel_config_t tx = {.gpio_num = 3,
                                 .clk_src = RMT_CLK_SRC_DEFAULT,
                                 .resolution_hz = 20000000,
