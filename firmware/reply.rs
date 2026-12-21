@@ -152,10 +152,7 @@ struct TestOffer<'a> {
 
 impl TestOffer<'_> {
     fn apply(self, player: &mut Playback, seen: &mut u32, boot: Option<CStrRef<'_>>, local: i64) {
-        if boot.is_none()
-            || self.id < *seen
-            || boot.map(CStrRef::bytes) != self.target.map(CStrRef::bytes)
-        {
+        if self.id < *seen || !crate::boot::same_boot(boot, self.target) {
             return;
         }
         let bytes = if self.image.is_null() {

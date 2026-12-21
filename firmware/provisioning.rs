@@ -5,6 +5,15 @@ const WIFI_OFFSET: usize = 64;
 const WIFI_SIZE: usize = 112;
 const FORM_LIMIT: usize = 512;
 
+#[repr(C)]
+pub(super) struct Profile {
+    pub ssid: [u8; 33],
+    pub password: [u8; 64],
+    pub channel: u8,
+}
+
+const _: () = assert!(size_of::<Profile>() == 98);
+
 #[repr(u32)]
 enum Form {
     Accepted,
@@ -117,19 +126,19 @@ unsafe extern "C" fn stand_usb_wifi(
     ssid: &mut MaybeUninit<[u8; 33]>,
     password: &mut MaybeUninit<[u8; 64]>,
 ) -> bool {
-    let Some((name, secret)) = (unsafe { usb_credentials(record, n, tag) }) else {
+    let Some(profile) = (unsafe { usb_profile(record, n, tag) }) else {
         return false;
     };
-    ssid.write(name);
-    password.write(secret);
+    ssid.write(profile.ssid);
+    password.write(profile.password);
     true
 }
 
-pub(super) unsafe fn usb_credentials(
+pub(super) unsafe fn usb_profile(
     record: *const u8,
     n: usize,
     tag: &mut [u8; 7],
-) -> Option<([u8; 33], [u8; 64])> {
+) -> Option<Profile> {
     if record.is_null() || n < WIFI_OFFSET + WIFI_SIZE {
         return None;
     }
@@ -137,7 +146,7 @@ pub(super) unsafe fn usb_credentials(
     decode_wifi(wifi, tag)
 }
 
-fn decode_wifi(wifi: &[u8], tag: &mut [u8; 7]) -> Option<([u8; 33], [u8; 64])> {
+fn decode_wifi(wifi: &[u8], tag: &mut [u8; 7]) -> Option<Profile> {
     if !wifi.starts_with(b"PPW1") || !valid_crc(wifi) {
         return None;
     }
@@ -153,5 +162,9 @@ fn decode_wifi(wifi: &[u8], tag: &mut [u8; 7]) -> Option<([u8; 33], [u8; 64])> {
         return None;
     }
     *tag = *incoming;
-    Some((*name, *secret))
+    Some(Profile {
+        ssid: *name,
+        password: *secret,
+        channel: 0,
+    })
 }

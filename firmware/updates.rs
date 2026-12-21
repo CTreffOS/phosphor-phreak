@@ -10,20 +10,25 @@ const AUTHORIZATION_US: i64 = 5_000_000;
 type Verify = extern "C" fn(*const u8, usize) -> bool;
 type Hash = extern "C" fn(*const u8, usize, &mut [u8; 32]) -> bool;
 
+enum Verification {
+    Signed,
+    SignedWithRecovery,
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn stand_verify_firmware(
     image: *const u8,
     size: usize,
     verify: Option<Verify>,
 ) -> bool {
-    unsafe { verify_image(image, size, verify, false) }
+    unsafe { verify_image(image, size, verify, Verification::Signed) }
 }
 
 unsafe fn verify_image(
     image: *const u8,
     size: usize,
     verify: Option<Verify>,
-    require_recovery: bool,
+    policy: Verification,
 ) -> bool {
     let Some(verify) = verify else { return false };
     if image.is_null()
@@ -43,7 +48,10 @@ unsafe fn verify_image(
         && signature[1200..1216].iter().all(|&b| b == 0)
         && signature[1216..].iter().all(|&b| b == 0xff)
         && verify(image, size)
-        && (!require_recovery || supports_recovery(bytes))
+        && match policy {
+            Verification::Signed => true,
+            Verification::SignedWithRecovery => supports_recovery(bytes),
+        }
 }
 
 fn supports_recovery(image: &[u8]) -> bool {
@@ -84,7 +92,7 @@ unsafe extern "C" fn stand_verify_download(
     };
     let mut digest = [0; 32];
     expected.len() == 64
-        && unsafe { verify_image(image, size, verify, true) }
+        && unsafe { verify_image(image, size, verify, Verification::SignedWithRecovery) }
         && hash(image, size, &mut digest)
         && matches_hex(&digest, expected)
 }
@@ -117,8 +125,7 @@ pub(super) extern "C" fn pp_download_offer(
     size: u32,
     local: i64,
 ) -> bool {
-    if boot.is_none()
-        || boot.map(CStrRef::bytes) != offered_boot.map(CStrRef::bytes)
+    if !crate::boot::same_boot(boot, offered_boot)
         || id <= download.seen
         || !(2 * SECTOR..=SLOT).contains(&size)
         || !size.is_multiple_of(SECTOR)
@@ -269,13 +276,11 @@ impl Message<'_> {
         let id = positive(self.id, u32::MAX.into())? as u32;
         let revision = stand_offer_revision(self.revision);
         let hash = self.sha256?.bytes();
-        let previous = (if switch {
-            self.boot
+        let (previous, boot) = if switch {
+            (self.boot?.bytes(), &[][..])
         } else {
-            self.previous_boot
-        })?
-        .bytes();
-        let boot = if switch { &[][..] } else { self.boot?.bytes() };
+            (self.previous_boot?.bytes(), self.boot?.bytes())
+        };
         if revision == 0
             || !digest(hash)
             || !(1..=16).contains(&previous.len())

@@ -7,10 +7,12 @@ use crate::updates::{self, Download, Record, Save, Trial};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
+const RESERVED: usize = 8960 - size_of::<Playback>();
+
 #[repr(C)]
 struct Core {
     playback: Playback,
-    reserved: [u8; 8960 - size_of::<Playback>()],
+    reserved: [u8; RESERVED],
     display: Display,
     connection: Connection,
     mac: [u8; 6],
@@ -50,7 +52,7 @@ extern "C" fn stand_init(out: &mut MaybeUninit<Stand>, mac: &[u8; 6]) {
     out.write(Stand {
         core: Core {
             playback: Playback::new(*mac),
-            reserved: [0; 8960 - size_of::<Playback>()],
+            reserved: [0; RESERVED],
             display: Display {
                 level: 25,
                 number_from: i64::MIN / 2,
