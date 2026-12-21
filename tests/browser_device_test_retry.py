@@ -60,11 +60,6 @@ def check_manager(page, base):
     identify = page.get_by_role("button", name="Identify Stand 1")
     identify.click()
     expect(identify).to_have_text("Sent")
-    page.route("**/static/usb/manifest.json", lambda route: route.fulfill(status=404))
-    page.locator("#usb-setup > summary").click()
-    expect(page.locator("#usb-setup-status")).to_contain_text("files unavailable")
-    page.unroute("**/static/usb/manifest.json")
-    page.locator("#usb-setup > summary").click()
     check_usb_library(page)
     check_brightness(page)
     check_timeline(page, base)
@@ -72,14 +67,32 @@ def check_manager(page, base):
 
 
 def check_usb_library(page):
-    images = [{"version": "1.1", "sha256": "a" * 64, "size": 8192, "usb_recovery": True}]
+    images = []
+    legacy = {"version": "legacy", "sha256": "a" * 64, "size": 8192, "usb_recovery": True}
+    bundle = {"version": "1.1", "sha256": "b" * 64, "size": 8192,
+              "usb_recovery": True, "bundle": True, "bundle_id": "c" * 64,
+              "source_commit": "d" * 40}
+    static_manifests = []
+    def reject_static_manifest(route):
+        static_manifests.append(route.request.url)
+        route.fulfill(status=404)
     page.route("**/api/firmware", lambda route: route.fulfill(json=images))
-    page.route("**/static/usb/manifest.json", lambda route: route.fulfill(json={"version": "1.0", "files": []}))
+    page.route("**/static/usb/manifest.json", reject_static_manifest)
     page.route("**/static/usb/esptool.js", lambda route: route.fulfill(
         body="export class ESPLoader {}; export class Transport {}", content_type="text/javascript"))
     page.locator("#usb-setup > summary").click()
-    expect(page.locator("#usb-setup button")).to_be_enabled()
-    expect(page.locator("#usb-image")).to_have_value(images[0]["sha256"])
+    expect(page.locator("#usb-setup-status")).to_contain_text("USB support ready")
+    expect(page.locator("#usb-setup")).to_contain_text("No complete signed bundles stored.")
+    expect(page.locator("#usb-setup .image-upload input")).to_be_enabled()
+    expect(page.locator("#usb-setup").get_by_role("button", name="Choose USB port and review")).to_be_disabled()
+    images.extend([legacy, bundle])
+    page.locator("#usb-setup > summary").click()
+    page.locator("#usb-setup > summary").click()
+    expect(page.locator("#usb-setup").get_by_role("button", name="Choose USB port and review")).to_be_enabled()
+    expect(page.locator("#usb-image")).to_have_value(bundle["sha256"])
+    expect(page.locator("#usb-image option")).to_have_count(1)
+    expect(page.locator("#usb-image")).not_to_contain_text("legacy")
+    assert page.locator("#usb-image option[value='standard']").count() == 0
     page.get_by_role("radio", name="Set up").check()
     page.get_by_label("Assign a specific stand number").check()
     page.fill("#usb-number", "7")
@@ -93,16 +106,16 @@ def check_usb_library(page):
     expect(page.locator("#usb-number")).to_have_value("7")
     expect(page.locator("#usb-ssid")).to_have_value("Test")
     page.get_by_role("radio", name="Auto").check()
-    images.clear()
+    images[:] = [legacy]
     page.locator("#firmware-library > summary").click()
-    expect(page.locator("#usb-image option:checked")).to_have_text("Choose another image")
-    expect(page.locator("#usb-setup button")).to_be_disabled()
-    page.select_option("#usb-image", "standard")
-    expect(page.locator("#usb-setup button")).to_be_enabled()
-    page.get_by_role("radio", name="Upgrade").check()
-    expect(page.locator("#usb-setup button")).to_be_disabled()
-    page.get_by_role("radio", name="Auto").check()
-    expect(page.locator("#usb-setup button")).to_be_enabled()
+    expect(page.locator("#usb-image option:checked")).to_have_text("Choose a signed bundle")
+    expect(page.locator("#usb-setup").get_by_role("button", name="Choose USB port and review")).to_be_disabled()
+    expect(page.locator("#usb-setup .image-upload input")).to_be_enabled()
+    expect(page.locator("#usb-setup")).to_contain_text("No complete signed bundles stored.")
+    expect(page.locator("#download-image option")).to_have_count(1)
+    expect(page.locator("#download-image")).to_contain_text("legacy")
+    assert page.locator("#usb-image option:not(:disabled)").count() == 0
+    assert not static_manifests, static_manifests
     page.locator("#firmware-library > summary").click()
     page.locator("#usb-setup > summary").click()
     page.unroute("**/api/firmware")

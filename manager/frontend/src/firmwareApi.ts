@@ -1,6 +1,9 @@
 import { get, post } from "./api";
 import type { Device } from "./model";
-export type Image = { version: string; sha256: string; size: number; usb_recovery: boolean };
+export type Image = {
+  version: string; sha256: string; size: number; usb_recovery: boolean;
+  bundle?: boolean; bundle_id?: string; source_commit?: string;
+};
 export type ImageLibrary = {
   images: Image[];
   refresh: () => Promise<Image[] | null>;
@@ -57,8 +60,8 @@ export type Status = {
   }[];
 };
 export const path = "/api/firmware";
-const slotBytes = 1_966_080;
-export const slotSize = `${slotBytes.toLocaleString("en-US")} bytes`;
+const bundleBytes = 3 * 1024 * 1024;
+export const bundleSize = "3 MiB";
 export const shortHash = (sha: string) => `${sha.slice(0, 12)}…`;
 export const imageLabel = (image: Image) => `${image.version} · ${shortHash(image.sha256)}`;
 export async function download(sha: string, history: boolean) {
@@ -100,13 +103,13 @@ export const targetLabel = (target: QueueItem) =>
     ? stateLabel("skipped")
     : queueAttemptLabel(target.attempt_state || target.state);
 
-export async function uploadImage(file: File) {
-  if (file.size > slotBytes) throw new Error(`Choose a signed image no larger than ${slotSize}.`);
-  const image = await new Promise<string>((resolve, reject) => {
+export async function uploadBundle(file: File) {
+  if (file.size > bundleBytes) throw new Error(`Signed firmware bundle exceeds ${bundleSize}.`);
+  const bundle = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-  return post<Omit<Image, "usb_recovery">>(path, { image });
+  return post<Image>(path, { bundle });
 }

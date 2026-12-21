@@ -3,7 +3,9 @@
 import base64
 import hashlib
 import io
+import json
 import struct
+import zipfile
 from pathlib import Path
 
 import espsecure
@@ -16,6 +18,7 @@ SLOT = 1_966_080
 RECOVERY_MARKER = b"PP-RECOVERY-PROTOCOL-4"
 USB_RECOVERY_MARKER = b"PP-USB-RECOVERY-PROTOCOL-4"
 SIZE_ERROR = f"Signed image exceeds the {SLOT:,}-byte slot."
+MAX_BUNDLE_SIZE = 3 * 1024 * 1024
 SCHEMA = """
 -- Rollout history can reference the identity permanently; active work should
 -- reference firmware_files so SQLite protects its bytes from deletion.
@@ -24,6 +27,15 @@ CREATE TABLE IF NOT EXISTS firmware_images (
 );
 CREATE TABLE IF NOT EXISTS firmware_files (
     sha256 TEXT PRIMARY KEY REFERENCES firmware_images, image BLOB NOT NULL
+);
+-- Versions and bundle identities outlive deletable installation payloads.
+CREATE TABLE IF NOT EXISTS firmware_bundles (
+    version TEXT PRIMARY KEY, sha256 TEXT NOT NULL UNIQUE REFERENCES firmware_images,
+    identity TEXT NOT NULL, source_commit TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS firmware_bundle_files (
+    sha256 TEXT PRIMARY KEY REFERENCES firmware_files ON DELETE CASCADE,
+    archive BLOB NOT NULL, manifest TEXT NOT NULL
 );
 """
 
@@ -97,6 +109,8 @@ def validate(image, pem):
 def upload(db, body, pem):
     if not pem:
         raise ValueError("Configure the firmware public key before uploading.")
+    if isinstance(body, dict) and "bundle" in body:
+        return upload_bundle(db, body, pem)
     if not isinstance(body, dict) or not isinstance(body.get("image"), str):
         raise ValueError("Send a signed application image.")
     try:
@@ -105,22 +119,80 @@ def upload(db, body, pem):
         raise ValueError("Invalid base64 application image.") from None
     version = validate(image, pem)
     digest = hashlib.sha256(image).hexdigest()
+    # Pre-bundle databases may already have several identities for this version.
+    history = {row["sha256"] for row in db.execute(
+        "SELECT sha256 FROM firmware_images WHERE version = ?", (version,))}
+    if history and digest not in history:
+        raise ValueError("Firmware version is permanently reserved for different image bytes.")
     db.execute("INSERT OR IGNORE INTO firmware_images VALUES (?, ?, ?)", (digest, version, len(image)))
     added = db.execute("INSERT OR IGNORE INTO firmware_files VALUES (?, ?)", (digest, image))
     return {"sha256": digest, "version": version, "size": len(image)}, added.rowcount
+
+
+def upload_bundle(db, body, pem):
+    from firmware.bundle import verify
+
+    if set(body) != {"bundle"} or not isinstance(body["bundle"], str):
+        raise ValueError("Send one signed firmware bundle.")
+    try:
+        data = base64.b64decode(body["bundle"], validate=True)
+    except ValueError:
+        raise ValueError("Invalid base64 firmware bundle.") from None
+    if len(data) > MAX_BUNDLE_SIZE:
+        raise ValueError("Firmware bundle exceeds the 3 MiB limit.")
+    verified = verify(data, pem)
+    image = verified["application"]
+    digest = hashlib.sha256(image).hexdigest()
+    version = verified["version"]
+    reserved = db.execute("SELECT identity FROM firmware_bundles WHERE version = ?", (version,)).fetchone()
+    if reserved and reserved["identity"] != verified["identity"]:
+        raise ValueError("Firmware version is permanently reserved for a different bundle.")
+    if db.execute("SELECT 1 FROM firmware_images WHERE version = ? AND sha256 != ?",
+                  (version, digest)).fetchone():
+        raise ValueError("Firmware version conflicts with legacy image history.")
+    db.execute("INSERT OR IGNORE INTO firmware_images VALUES (?, ?, ?)", (digest, version, len(image)))
+    db.execute("INSERT OR IGNORE INTO firmware_files VALUES (?, ?)", (digest, image))
+    db.execute("INSERT OR IGNORE INTO firmware_bundles VALUES (?, ?, ?, ?)",
+               (version, digest, verified["identity"], verified["source_commit"]))
+    added = db.execute("INSERT OR IGNORE INTO firmware_bundle_files VALUES (?, ?, ?)",
+                       (digest, data, json.dumps(verified["manifest"])))
+    return bundle_identity(db, digest, version, len(image)), added.rowcount
+
+
+def bundle_identity(db, digest, version, size):
+    row = db.execute("SELECT identity, source_commit FROM firmware_bundles"
+                     " JOIN firmware_bundle_files USING (sha256) WHERE sha256 = ?", (digest,)).fetchone()
+    result = {"sha256": digest, "version": version, "size": size,
+              "usb_recovery": True}
+    if row:
+        result.update(bundle=True, bundle_id=row["identity"], source_commit=row["source_commit"])
+    return result
 
 
 def listing(db):
     # `usb_recovery`: it consumes the USB recovery marker, so a USB setup or
     # USB upgrade can install it.
     return [
-        {"sha256": row["sha256"], "version": row["version"], "size": row["size"],
-         "usb_recovery": image_has_marker(row["image"], USB_RECOVERY_MARKER)}
+        bundle_identity(db, row["sha256"], row["version"], row["size"]) |
+        {"usb_recovery": image_has_marker(row["image"], USB_RECOVERY_MARKER)}
         for row in db.execute(
             "SELECT sha256, version, size, image FROM firmware_images JOIN firmware_files USING (sha256)"
             " ORDER BY firmware_files.rowid DESC"
         )
     ]
+
+
+def bundle_file(db, digest, name):
+    row = db.execute("SELECT archive, manifest FROM firmware_bundle_files WHERE sha256 = ?", (digest,)).fetchone()
+    if not row:
+        return None
+    manifest = json.loads(row["manifest"])
+    if name == "manifest.json":
+        return manifest
+    if name not in {file["name"] for file in manifest["files"]}:
+        return None
+    with zipfile.ZipFile(io.BytesIO(row["archive"])) as archive:
+        return archive.read(name)
 
 
 def image(db, digest):

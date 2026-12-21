@@ -3,7 +3,8 @@
 Der **Manager** läuft als Container hinter dem vorhandenen Traefik im
 externen Netz `proxy-net`, ohne eigene Host-Ports. Die Datenbank liegt im
 benannten Volume `manager-data`. Basicauth schützt jeden Pfad außer
-`/stand/`. Die Stände signieren ihre Abfragen selbst.
+`/stand/` und exakt `POST /api/ci/firmware-bundles`. Die Stände signieren ihre
+Abfragen selbst; der Upload prüft einen eigenen Bearer-Token im Manager.
 
 ## VPS einrichten
 
@@ -35,20 +36,24 @@ neuen VPS [stelle den vorhandenen Schlüssel wieder her](#wiederherstellung).
 
 Der VPS lädt das Manager-Image mit der Timeline-Vorschau aus der GitHub
 Container Registry unter `ghcr.io/ctreffos/phosphor-phreak`.
-GitHub Actions führt auf Pull Requests (auch aus Forks) die Tests aus und
-baut das Image samt Standard-Firmware für das USB-Setup nur zur Probe,
-ohne Registry-Login oder Signaturschlüssel. Der Default-Branch `main`
+Das Image enthält die Weboberfläche, Schriften, WebAssembly-Vorschau und
+`esptool.js`. Der Build braucht weder ESP-IDF noch ein Firmware-Bundle.
+GitHub Actions baut und startet das Image auf Pull Requests (auch aus Forks)
+ohne Registry-Login oder Release-Schlüssel. Der Test importiert ein Test-Bundle
+und prüft dessen Dateien nach einem Containerwechsel mit demselben Datenvolume.
+Der Default-Branch `main`
 veröffentlicht `latest` und den vollen Commit-SHA; Git-Tags veröffentlichen
-`git-<tag-slug>` und den Commit-SHA. Bei Tags wie `v0.4.0` trägt die
-Standard-Firmware im Image die Version `0.4.0`. Die Slugs bleiben wie bisher
+`git-<tag-slug>` und den Commit-SHA. Die Slugs bleiben wie bisher
 kleingeschrieben, mit Bindestrichen statt Sonderzeichen und auf 63 Zeichen
 begrenzt; `v0.4.0` wird also `git-v0-4-0`. Der Image-Job veröffentlicht erst
 nach erfolgreichen Tests. Er nutzt Docker Buildx auf frischen
-GitHub-gehosteten Ubuntu-Runnern, keine eigenen Runner. Der Image-Build
-entfernt vor dem Start von BuildKit die unbenutzten vorinstallierten
-Android-, .NET- und Swift-SDKs, damit das große ESP-IDF-Image Platz zum
-Entpacken hat; der freie Speicher steht davor und danach im Job-Log.
-Der Image-Build benötigt keine Flotten- oder Signaturschlüssel.
+GitHub-gehosteten Ubuntu-Runnern.
+
+Der Manager startet mit leerer Bibliothek. Für **USB setup** und **USB upgrade**
+den öffentlichen Prüfschlüssel einrichten und ein [signiertes Bundle
+importieren](firmware.md#firmware-bundle-importieren). Beim Containerwechsel
+das Volume `manager-data` beibehalten: Die Datenbank enthält auch die
+Installationsdateien und wird mit ihnen gesichert.
 
 Im GitHub-Repository Actions aktivieren; die Organisation muss das
 Veröffentlichen von Packages mit dem `GITHUB_TOKEN` erlauben. Der Workflow
@@ -67,8 +72,8 @@ Bereitstellen und aktualisieren, im Checkout auf dem VPS (gegebenenfalls
 vorher `MANAGER_IMAGE` anpassen):
 `git pull && docker compose pull && docker compose up -d`. Eine laufende
 Show auf den Ständen bemerkt einen Neustart des Managers nicht. Ein neues
-Image kann auch eine neue Standard-Firmware für das USB-Setup enthalten;
-sie vor weiteren Einrichtungen an einem Stand prüfen.
+Manager-Image ersetzt keine importierten Bundles. Neue Firmware vor weiteren
+Einrichtungen an einem Stand prüfen.
 
 ## Automatisch mit Watchtower aktualisieren
 
@@ -117,8 +122,10 @@ Commit-SHA oder Release-Tag statt `latest` verwenden.
    unverändert. Manager und USB-Setup prüfen; neue Firmware zuerst an einem
    spielenden Teststand prüfen, nicht gleich in der Flotte.
 4. Einen Firmware-Tag erst nach erfolgreichen Tests des Commits setzen.
-   Den Lauf **Firmware release** einschließlich manueller Freigabe und
-   Signaturprüfung erproben, bevor die alten CI-Zugangsdaten entfernt werden.
+    Zuvor [Bundle-Upload und Repository-Schutzregeln](firmware.md#github-für-firmware-signaturen-einrichten)
+    einrichten. Der Lauf **Firmware release** signiert und liefert automatisch,
+    ohne zusätzliche manuelle Freigabe. Erst nach erfolgreicher Prüfung die
+    alten CI-Zugangsdaten entfernen.
 
 Bei Fehlern den notierten alten `MANAGER_IMAGE`-Wert wieder einsetzen und
 `docker compose pull && docker compose up -d` ausführen. Alte Registry-Images
@@ -187,9 +194,14 @@ VPS mit leerem Datenvolume voraus. Starte den Manager erst nach dem Import.
       die Firmware sie eingebettet hat (Root YR).
 - [ ] chrony läuft auf dem VPS und ist synchron (`chronyc tracking`,
       `Leap status : Normal`). Die Uhr des Managers ist die Uhr der Show.
-- [ ] Basicauth überall außer `/stand/`:
+- [ ] Basicauth überall außer `/stand/` und dem exakten CI-Upload-POST:
       `curl -s -o /dev/null -w '%{http_code}\n' https://manager.phosphor-phreak.de/api/draft`
       ergibt `401`, und
       `curl -s -X POST -d '{}' https://manager.phosphor-phreak.de/stand/v1/poll`
-      ergibt `{"error":"malformed poll"}` vom Manager, nicht `401`.
+       ergibt `{"error":"malformed poll"}` vom Manager, nicht `401`.
+- [ ] `POST /api/ci/firmware-bundles` ohne Bearer ergibt Manager-JSON mit
+      `Invalid firmware upload credential.`, auch ohne Basic Auth.
+      `GET` auf denselben Pfad sowie `POST` auf einen Unterpfad bleiben hinter
+      Basic Auth. Mit dem Upload-Bearer bleiben andere Operatorpfade gesperrt.
+      [Upload konfigurieren](firmware.md#manager-upload-vor-dem-ersten-tag-einrichten).
 - [ ] Die [Sicherung](#sicherung) listet `manager.sqlite3` und `fleet_key`.

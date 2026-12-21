@@ -4,25 +4,13 @@
 !uv.lock
 !manager/
 !firmware/build-engine.sh
+!firmware/bundle.py
 !firmware/Cargo.toml
 !firmware/Cargo.lock
-!firmware/CMakeLists.txt
 !firmware/engine.rs
 !firmware/clock.rs
 !firmware/connectivity.rs
 !firmware/playback.rs
-!firmware/main/CMakeLists.txt
-!firmware/main/*.c
-!firmware/main/engine.h
-!firmware/main/stand.h
-!firmware/main/wifi_setup.h
-!firmware/main/setup.html
-!firmware/main/certs/isrg_root_x1.pem
-!firmware/main/certs/manager_roots.pem
-!firmware/partitions.csv
-!firmware/provision.py
-!firmware/sdkconfig.defaults
-!firmware/web_bundle.py
 manager/__pycache__/
 # Built in the image from engine.rs, never copied from a checkout.
 manager/static/engine.wasm

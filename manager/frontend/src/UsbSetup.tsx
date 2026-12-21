@@ -1,48 +1,54 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { imageLabel, type Image, type ImageLibrary } from "./firmwareApi";
-import { loadBundle, install } from "./usb";
+import { loadUsbLibrary, install } from "./usb";
 import type { UsbMode } from "./usb-stand";
 import { FleetSummary } from "./FleetSummary";
 import { ImageUpload } from "./ImageUpload";
 
+const usbBundle = (image: Image) => !!image.bundle && image.usb_recovery;
 const modes = [["auto", "Auto"], ["setup", "Set up"], ["upgrade", "Upgrade"]] as const;
 export function UsbSetup(library: ImageLibrary) {
   const { images, refresh, error, uploading } = library;
   const [mode, setMode] = useState<UsbMode>("auto");
   const [manualNumber, setManualNumber] = useState(false);
   const [network, setNetwork] = useState(false);
-  const [bundle, ready] = useState<Awaited<ReturnType<typeof loadBundle>>>();
-  const [selected, choose] = useState("standard");
-  const missing = selected !== "standard" && !images.some((i) => i.sha256 === selected && i.usb_recovery);
-  const needsSigned = mode === "upgrade" && selected === "standard";
+  const [usb, ready] = useState<Awaited<ReturnType<typeof loadUsbLibrary>>>();
+  const [selected, choose] = useState("");
+  const bundles = images.filter(usbBundle);
+  const missing = !bundles.some((i) => i.sha256 === selected);
   const [busy, setBusy] = useState(false);
   const [status, report] = useState("");
   async function open() {
     if (busy) return;
-    if (bundle) return refresh();
+    if (usb) {
+      const list = await refresh();
+      if (list && !list.some((i) => i.sha256 === selected && usbBundle(i)))
+        choose(list.find(usbBundle)?.sha256 ?? "");
+      return;
+    }
     if (!window.isSecureContext || !navigator.serial) {
       report("USB setup needs Chrome or Edge over HTTPS (or localhost).");
       return;
     }
     setBusy(true);
-    report("Loading bundled firmware…");
+    report("Loading USB support…");
     try {
-      const [files, list] = await Promise.all([loadBundle(), refresh()]);
+      const [library, list] = await Promise.all([loadUsbLibrary(), refresh()]);
       if (!list) return;
-      choose(list.find((i) => i.usb_recovery)?.sha256 ?? "standard");
-      ready(files);
-      report("");
+      choose(list.find(usbBundle)?.sha256 ?? "");
+      ready(library);
+      report("USB support ready. Choose a signed firmware bundle and plug in one stand.");
     } catch {
-      report("USB setup files unavailable. Reopen this panel to retry or use the Manager container image.");
+      report("USB flashing library unavailable. Reopen this panel to retry.");
     } finally {
       setBusy(false);
     }
   }
   function added(image: Image) {
-    if (image.usb_recovery) choose(image.sha256);
-    report(image.usb_recovery
-      ? `Selected firmware ${image.version}.`
+    if (usbBundle(image)) choose(image.sha256);
+    report(usbBundle(image)
+      ? `Firmware ${image.version} is in the library and selected.`
       : `Firmware ${image.version} is in the library, but can't be installed over USB.`);
   }
   return (
@@ -56,27 +62,26 @@ export function UsbSetup(library: ImageLibrary) {
       <form
         id="usb-setup-form"
         autoComplete="off"
-        hidden={!bundle}
+        hidden={!usb}
         onReset={() => {
           setManualNumber(false);
           setNetwork(false);
         }}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy || uploading || !bundle || missing || needsSigned || error) return;
-          const entry = images.find((i) => i.sha256 === selected);
+          if (busy || uploading || !usb || missing || error) return;
+          const entry = bundles.find((i) => i.sha256 === selected);
+          if (!entry) return;
           setBusy(true);
           try {
             await install(
-              bundle,
-              entry
-                ? {
-                    signed: true,
-                    sha256: entry.sha256,
-                    usbRecovery: entry.usb_recovery,
-                    label: `signed firmware ${entry.version}`,
-                  }
-                : { signed: false, usbRecovery: false, label: `standard firmware ${bundle.version}` },
+              usb,
+              {
+                signed: true,
+                sha256: entry.sha256,
+                usbRecovery: entry.usb_recovery,
+                label: `signed firmware ${entry.version}`,
+              },
               e.currentTarget,
               mode,
               report,
@@ -86,7 +91,7 @@ export function UsbSetup(library: ImageLibrary) {
           }
         }}
       >
-        <fieldset id="usb-setup-fields" disabled={!bundle || busy} className="m-0 grid gap-3 border-none p-0">
+        <fieldset id="usb-setup-fields" disabled={!usb || busy} className="m-0 grid gap-3 border-none p-0">
           <div className="usb-modes" role="radiogroup" aria-label="USB mode">
             {modes.map(([value, name]) => (
               <label key={value}>
@@ -112,29 +117,24 @@ export function UsbSetup(library: ImageLibrary) {
                 : "Update only the firmware. Keep the stand number, test network and release."}
           </p>
           <label>
-            Firmware image
+            Signed bundle
             <select id="usb-image" value={selected} onChange={(e) => {
               choose(e.target.value);
               report("");
             }}>
-              {missing && <option disabled value={selected}>Choose another image</option>}
-              {bundle && (
-                <option disabled={mode === "upgrade"} value="standard">
-                  {mode === "upgrade" ? "Choose a signed image" : `Standard firmware ${bundle.version} (unsigned)`}
-                </option>
-              )}
-              {images.map((i) => (
-                <option key={i.sha256} value={i.sha256} disabled={!i.usb_recovery}>
-                  {imageLabel(i)} · {i.usb_recovery ? "signed" : "network only"}
+              {missing && <option disabled value={selected}>Choose a signed bundle</option>}
+              {bundles.map((i) => (
+                <option key={i.sha256} value={i.sha256}>
+                  {imageLabel(i)} · signed
                 </option>
               ))}
             </select>
           </label>
-          {needsSigned && <p role="alert">Choose or add a signed image with USB recovery.</p>}
+          {!bundles.length && <p>No complete signed bundles stored. Import a signed firmware bundle (.zip) here or in Firmware images. Legacy image-only records remain available for network updates, not USB installation.</p>}
           <details>
-            <summary>Add a signed image</summary>
+            <summary>Import a signed firmware bundle (.zip)</summary>
             <ImageUpload {...library} onAdded={added} />
-            <p>Signed images need USB recovery. Stands running signed firmware require a signed image.</p>
+            <p>USB installation uses the selected signed bundle's own application and matching support files.</p>
             <p>To install a local build with your own key, run <code>python -m firmware.upgrade --help</code>.</p>
           </details>
           <fieldset hidden={mode !== "setup"} disabled={mode !== "setup"} className="m-0 grid gap-2 border-none p-0">
@@ -170,7 +170,7 @@ export function UsbSetup(library: ImageLibrary) {
               </div>
             )}
           </fieldset>
-          <Button type="submit" variant="default" disabled={uploading || missing || needsSigned || !!error}>
+          <Button type="submit" variant="default" disabled={uploading || missing || !!error}>
             Choose USB port and review
           </Button>
         </fieldset>

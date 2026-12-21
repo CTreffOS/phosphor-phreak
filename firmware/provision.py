@@ -2,7 +2,7 @@
 """Provision a stand over USB: register it with the Manager, then flash it.
 
 Reads the stand's MAC, gets its stand number and key from the Manager, and
-writes the firmware build plus an identity record in one esptool run. NVS
+writes a verified signed bundle plus an identity record in one esptool run. NVS
 (the stored release, test network and brightness) is never flashed. With
 --wifi the stand imports a new test network on first boot.
 """
@@ -23,7 +23,6 @@ import zlib
 from pathlib import Path
 
 DEFAULT_MANAGER = "https://manager.phosphor-phreak.de"
-DEFAULT_BUILD = Path(__file__).resolve().parent / "build"
 # The basicauth user in front of the Manager; the password is the operator's.
 MANAGER_USER = "operator"
 # Plain HTTP only to a Manager on this computer, for testing.
@@ -84,11 +83,7 @@ class Build:
                 raise SystemExit("Signed build: use python -m firmware.upgrade on a provisioned stand.")
         except (OSError, ValueError) as e:
             raise SystemExit(f"Can't read {path}: build the firmware first ({e}).")
-        extra = args["extra_esptool_args"]
-        self.chip = extra["chip"]
-        self.before = esptool_option(extra["before"])
-        self.after = esptool_option(extra["after"])
-        self.stub = extra.get("stub", True)
+        self.chip = args["extra_esptool_args"]["chip"]
         self.write_flash_args = [
             esptool_option(a) if a.startswith("--") else a for a in args["write_flash_args"]
         ]
@@ -103,19 +98,32 @@ class Build:
             if offset < IDENTITY_OFFSET + IDENTITY_SIZE and end > IDENTITY_OFFSET:
                 raise SystemExit(f"{file.name} would overwrite the identity record.")
 
+
+class BundleBuild:
+    """A verified bundle's fixed write plan, without artifact-supplied options."""
+
+    def __init__(self, bundle, directory):
+        self.files = {}
+        for entry in bundle["manifest"]["files"]:
+            path = Path(directory) / entry["name"]
+            path.write_bytes(bundle["files"][entry["name"]])
+            self.files[entry["address"]] = path
+        marker = Path(directory) / "recovery.bin"
+        marker.write_bytes(b"\xff" * 4096)
+        self.files[0x12000] = marker
+
     def connection_args(self, port):
-        args = ["--chip", self.chip]
+        args = ["--chip", "esp32c3"]
         if port:
             args += ["--port", port]
-        return args + ["--before", self.before]
+        return args + ["--before", "default-reset"]
 
     def write_flash(self, port, identity_file):
         files = self.files | {IDENTITY_OFFSET: identity_file}
         return (
             self.connection_args(port)
-            + ["--after", self.after]
-            + ([] if self.stub else ["--no-stub"])
-            + ["write-flash", *self.write_flash_args]
+            + ["--after", "hard-reset", "write-flash"]
+            + ["--flash-mode", "keep", "--flash-size", "keep", "--flash-freq", "keep"]
             + [a for offset in sorted(files) for a in (hex(offset), str(files[offset]))]
         )
 
@@ -193,11 +201,17 @@ def register(manager, password, mac, number, replace):
 
 
 def provision_one(args, password, esptool, wifi):
-    build = Build(args.build)
-    mac = read_mac(esptool, build, args.port)
-    print(f"Stand MAC {mac}: registering with the Manager...", flush=True)
-    number, key = register(args.manager, password, mac, args.number, args.replace)
+    from firmware.bundle import load
+
+    try:
+        bundle = load(args.bundle, args.public_key.read_bytes())
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from None
     with tempfile.TemporaryDirectory() as folder:
+        build = BundleBuild(bundle, folder)
+        mac = read_mac(esptool, build, args.port)
+        print(f"Stand MAC {mac}: registering with the Manager...", flush=True)
+        number, key = register(args.manager, password, mac, args.number, args.replace)
         identity = Path(folder) / "identity.bin"
         with os.fdopen(os.open(identity, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
             f.write(identity_record(number, key, wifi))
@@ -219,8 +233,8 @@ def main(argv=None, *, esptool=run_esptool, ask=getpass.getpass, wait=input, env
                         help="provision one stand after another")
     parser.add_argument("--wifi", action="store_true",
                         help="prompt once to replace the saved WPA2 test network")
-    parser.add_argument("--build", type=Path, default=DEFAULT_BUILD,
-                        help="ESP-IDF build directory")
+    parser.add_argument("--bundle", type=Path, required=True, help="complete signed firmware bundle ZIP")
+    parser.add_argument("--public-key", type=Path, required=True, help="trusted RSA-3072 public PEM")
     args = parser.parse_args(argv)
     if args.replace and args.number is None:
         parser.error("--replace needs --number.")

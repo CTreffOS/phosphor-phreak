@@ -139,12 +139,12 @@ def main():
                     for panel in ("usb-setup", "firmware-library", "firmware-updates"):
                         section = page.locator(f"#{panel}")
                         if panel != "firmware-library":
-                            section.get_by_text("Add a signed image", exact=True).click()
+                            section.get_by_text("Import a signed firmware bundle (.zip)", exact=True).click()
                         upload = section.locator(".image-upload")
                         submit = upload.get_by_role("button", name="Validate and upload")
                         expect(submit).to_be_disabled()
                         upload.locator("input").set_input_files(
-                            {"name": "invalid.bin", "mimeType": "application/octet-stream", "buffer": b"invalid"}
+                            {"name": "invalid.zip", "mimeType": "application/zip", "buffer": b"invalid"}
                         )
                         expect(submit).to_be_enabled()
                         submit.click()

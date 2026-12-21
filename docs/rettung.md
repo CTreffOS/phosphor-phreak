@@ -6,8 +6,10 @@ und einem Bootloader mit Rollback. Für einen leeren Stand brauchst du
 [USB setup](usb.md).
 
 Prüfe anhand der ursprünglichen Installation, ob Partitionstabelle und
-Bootloader passen. Das Skript prüft die Build-Dateien, liest aber die
-vorhandene Partitionstabelle nicht aus. Bei unbekanntem Layout brich ab.
+Bootloader passen. Mit `--bundle` prüft das Skript zuerst das vollständige Bundle
+und vergleicht vor jedem Schreibzugriff die ausgelesene Partitionstabelle mit
+der enthaltenen Tabelle. Den vorhandenen Bootloader ersetzt es nicht. Ein
+passendes Layout beweist nicht die Eignung eines unbekannten Bootloaders.
 
 **Nach diesem USB-Eingriff gibt es keinen automatischen Rücksprung zur
 vorherigen Anwendung.** Ein Stromausfall kann den Stand unbrauchbar machen.
@@ -36,31 +38,45 @@ die neue Firmware nicht.
 
 1. Notiere MAC, Standnummer, laufende Freigabe und Helligkeit. Schließe nur
    diesen Stand an und prüfe den USB-Port.
-2. Richte die [Python-Umgebung](entwicklung.md) ein. [Baue und prüfe die
-   Firmware](firmware.md) lokal oder lade die Artefakte beider Jobs aus
-   demselben Lauf von **Firmware release** in GitHub Actions herunter.
-3. Lege `signed.bin`, `phosphor_phreak.bin` und `config/sdkconfig.json` unter
-   demselben Build-Verzeichnis ab. Verwende den öffentlichen Schlüssel aus
-   deiner eigenen Sicherung. Bewahre für die Rettung einen funktionierenden
-   Satz dieser Dateien mit SHA-256 und öffentlichem Schlüssel auf.
+2. Richte die [Python-Umgebung](entwicklung.md) ein und lege ein bereits
+   geprüftes vollständiges Bundle bereit, etwa aus deiner Offline-Sicherung.
+   [Lokales Zusammenstellen und Format](firmware-bundle.md) sind dokumentiert.
+3. Verwende den öffentlichen Schlüssel aus deiner eigenen Sicherung, nicht
+   einen Schlüssel aus dem heruntergeladenen Archiv. Bewahre für die Rettung
+   ein funktionierendes Bundle mit öffentlichem Schlüssel auf.
 
 ## Installieren
 
-Führe im Projektverzeichnis den folgenden Befehl aus. Passe für GitHub den
-Pfad `out` an das entpackte Build-Verzeichnis an.
+Führe im Projektverzeichnis den folgenden Befehl aus:
 
 ```sh
 keys="$HOME/.config/phosphor-phreak"
-out="$PWD/firmware/build/signed"
-uv run --locked python -m firmware.upgrade --build "$out" \
+uv run --locked python -m firmware.upgrade --bundle firmware-0.4.0.zip \
   --public-key "$keys/firmware_public.pem" --port /dev/ttyACM0
 ```
 
 Verwende dafür weder `erase-flash` noch `idf.py flash` noch `provision.py`.
-`phosphor_phreak.bin` ist ein unsigniertes Zwischenprodukt. Der Upgrader
-prüft Profil, Build und Signatur vor dem ersten USB-Zugriff. Er braucht
+`phosphor_phreak.bin` ist ein unsigniertes Zwischenprodukt. Der Bundle-Upgrader
+prüft Manifest, sämtliche Dateien und Anwendungssignatur vor dem ersten USB-Zugriff.
+Dann liest er die Partitionstabelle; bei Abweichung schreibt er nichts. Er braucht
 keine Manager-Anmeldung, setzt keine eFuses und aktiviert kein Hardware
 Secure Boot.
+
+### Lokaler signierter Build als Rückfallweg
+
+Der vorhandene Weg bleibt verfügbar:
+
+```sh
+uv run --locked python -m firmware.upgrade --build "$PWD/firmware/build/signed" \
+  --public-key "$keys/firmware_public.pem" --port /dev/ttyACM0
+```
+
+Dafür `signed.bin`, das passende `phosphor_phreak.bin` und
+`config/sdkconfig.json` aus demselben [signierten Build](firmware.md) gemeinsam
+bereithalten. Dieser ältere Weg prüft Profil und Anwendung, liest aber nicht die
+Partitionstabelle des Stands aus; nur bei bekannter ursprünglicher Installation
+verwenden. Er benötigt keine Manifest-Signierung und veröffentlicht kein Bundle.
+Eine bereits veröffentlichte Version darf dadurch keine neuen Inhalte erhalten.
 
 ## Ergebnis prüfen
 
@@ -81,7 +97,7 @@ spielenden Stand, bevor du weitere Stände aktualisierst.
 
 1. Isoliere den Stand. Halte BOOT gedrückt, drücke kurz Reset und lass BOOT
    los. Prüfe den Port erneut.
-2. Wiederhole die [Installation](#installieren) mit dem gesicherten Build
+2. Wiederhole die [Installation](#installieren) mit dem gesicherten Bundle
    und dem passenden öffentlichen Schlüssel. Setze den Stand normal zurück
    und [prüfe das Ergebnis](#ergebnis-prüfen) erneut.
 3. Kläre einen offenen Updateversuch mit unbekanntem Ausgang zusätzlich

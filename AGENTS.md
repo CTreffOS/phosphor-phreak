@@ -42,10 +42,13 @@ Run the Manager from the repository root with one worker:
 with `MANAGER_DATABASE` and `MANAGER_FLEET_KEY` (a hex key file) set. Its
 Timeline preview needs `sh manager/build-wasm.sh` (the engine as WebAssembly,
 kept out of Git; the Docker image builds its own). Its **USB setup** panel
-needs `manager/static/usb/` (the standard firmware exported by
-`firmware/web_bundle.py`, plus esptool-js), which only the Docker image
-builds; without it the panel says the files are unavailable. The VPS pulls
-that image from GHCR (built by GitHub Actions) instead of building it.
+needs the self-hosted `manager/static/usb/esptool.js` and an imported signed
+firmware bundle (see [local setup](docs/entwicklung.md#manager-lokal-starten)).
+The VPS pulls the Manager image from GHCR. The image includes the flashing
+library and verifier. Preserve the `manager-data` volume across replacements
+to retain imported bundles.
+When adding firmware build inputs outside `firmware/`, update the
+[PR check](docs/firmware.md#firmware-im-pull-request-prüfen) and `tests/test_ci.py`.
 
 `firmware/clock.rs` synchronizes the stand clock. `firmware/playback.rs`
 schedules releases and renders the strip. `firmware/connectivity.rs` handles

@@ -39,11 +39,13 @@ voraus). `just --list` zeigt alle Rezepte:
    Der Standardpfad `~/code/esp/scripts/v5.5.7/idf.sh` ist ein lokaler Wrapper.
    Bei einem anderen Setup `just idf=idf.py firmware` im aktivierten
    ESP-IDF-Environment verwenden oder `IDF` auf den eigenen Wrapper setzen.
-- `just flash` richtet einen Stand per USB ein und flasht ihn. `just flash-loop`
+- `just flash --bundle firmware-0.4.0.zip --public-key /pfad/firmware_public.pem`
+  richtet einen Stand mit einem geprüften Bundle per USB ein. `just flash-loop`
   macht dasselbe nacheinander für mehrere Stände; `just flash-wifi` bzw.
   `just flash-loop-wifi` ersetzen zusätzlich einmalig das gespeicherte
   Testnetz. Zusätzliche Optionen wie `--port`, `--number` oder `--replace`
-  werden durchgereicht, z. B. `just flash-loop --port /dev/ttyACM0`.
+  werden durchgereicht. Alle `flash`-Rezepte benötigen `--bundle` und `--public-key`,
+  z. B. `just flash-loop --bundle firmware-0.4.0.zip --public-key /pfad/firmware_public.pem --port /dev/ttyACM0`.
 - `just upgrade /dev/ttyACM0` spielt den signierten Build per USB auf einen
   bereits eingerichteten Stand.
 
@@ -85,12 +87,21 @@ MANAGER_DATABASE=.manager-local/manager.sqlite3 MANAGER_FLEET_KEY=.manager-local
 ohne Plätze. Lege unter **Room** Plätze an und wähle in **Timeline** die
 Vorschau **Draft** und **Play**. Dafür brauchst du weder Stände noch
 Zugangsdaten zum VPS. Die Vorschau lädt
-`manager/static/engine.wasm`. Die Dateien für **USB setup** baut nur das
-[Container-Image](manager.md).
+`manager/static/engine.wasm`. Für **USB setup** und **USB upgrade** die
+Browser-Bibliothek wie im [Container-Image](manager.md) lokal bereitstellen:
+
+```sh
+mkdir -p manager/static/usb
+cp manager/frontend/node_modules/esptool-js/bundle.js manager/static/usb/esptool.js
+cp manager/frontend/node_modules/esptool-js/LICENSE manager/static/usb/ESPLICENSE
+```
+
+Den öffentlichen Prüfschlüssel konfigurieren und ein [signiertes Bundle
+importieren](firmware.md#firmware-bundle-importieren).
 
 ## Browser-Tests
 
-Optionale Browser-Tests mit Chromium. Beide Skripte starten einen temporären Manager auf
+Optionale Browser-Tests mit Chromium. Die Skripte starten einen temporären Manager auf
 localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nötig.
 
 ```sh
@@ -99,4 +110,5 @@ sh manager/build-wasm.sh
 uv run --locked --group browser playwright install chromium --only-shell
 uv run --locked --group browser python tests/browser_device_test_retry.py
 uv run --locked --group browser python tests/browser_firmware_download.py
+uv run --locked --group browser python tests/browser_usb_bundles.py
 ```

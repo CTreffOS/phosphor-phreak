@@ -53,7 +53,7 @@ class Backup(ManagerTest):
 
 
 class Compose(unittest.TestCase):
-    """The deploy file keeps basicauth on everything but the stands' path."""
+    """Only signed stand requests and the exact bearer upload bypass Basic Auth."""
 
     def setUp(self):
         self.compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
@@ -72,15 +72,20 @@ class Compose(unittest.TestCase):
         prefix = f"traefik.http.middlewares.{name}."
         return {k[len(prefix) :]: v for k, v in self.labels.items() if k.startswith(prefix)}
 
-    def test_only_the_stand_path_skips_basicauth(self):
+    def test_only_the_stand_path_and_exact_ci_upload_skip_basicauth(self):
         routers = self.routers()
         stand = [n for n, r in routers.items() if "PathPrefix(`/stand/`)" in r["rule"]]
         self.assertEqual(len(stand), 1)
         self.assertNotIn("middlewares", routers[stand[0]])
+        uploads = [n for n, r in routers.items() if "Path(`/api/ci/firmware-bundles`)" in r["rule"]]
+        self.assertEqual(len(uploads), 1)
+        self.assertIn("Method(`POST`)", routers[uploads[0]]["rule"])
+        self.assertNotIn("middlewares", routers[uploads[0]])
+        self.assertEqual(routers[uploads[0]]["priority"], "100")
         for name, router in routers.items():
             self.assertIn("Host(`manager.phosphor-phreak.de`)", router["rule"])
             self.assertIn("tls.certresolver", router)
-            if name in stand:
+            if name in stand + uploads:
                 continue
             self.assertNotIn("PathPrefix", router["rule"])
             middlewares = router["middlewares"].split(",")
@@ -88,6 +93,15 @@ class Compose(unittest.TestCase):
                 any("basicauth.users" in self.middleware(m) for m in middlewares),
                 f"router {name} has no basicauth",
             )
+
+    def test_upload_configuration_is_optional_and_never_uses_an_operator_or_fleet_secret(self):
+        verification = yaml.safe_load((ROOT / "compose.firmware.yaml").read_text())
+        self.assertEqual(verification["services"]["manager"]["secrets"], ["firmware_public.pem"])
+        overlay = yaml.safe_load((ROOT / "compose.firmware-upload.yaml").read_text())
+        self.assertIn("firmware_upload_token", overlay["services"]["manager"]["secrets"])
+        self.assertEqual(overlay["secrets"]["firmware_upload_token"]["file"],
+                         "/etc/phosphor-phreak/firmware_upload_token")
+        self.assertNotIn("firmware_upload_token", self.manager["secrets"])
 
     def test_the_manager_runs_behind_traefik_only(self):
         self.assertEqual(self.manager["restart"], "unless-stopped")
@@ -115,6 +129,10 @@ class Image(unittest.TestCase):
             elif stages and line.strip() and not line.startswith("#"):
                 stages[-1].append(line)
         return stages
+
+    def test_runtime_includes_the_shared_bundle_verifier(self):
+        self.assertIn("!firmware/bundle.py", (ROOT / ".dockerignore").read_text().splitlines())
+        self.assertIn("COPY firmware/bundle.py firmware/", self.stages()[-1])
 
     def test_the_engine_stage_builds_engine_rs_for_wasm_with_the_native_script(self):
         engine, *_, runtime = self.stages()

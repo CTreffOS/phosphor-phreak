@@ -41,7 +41,7 @@ function Library(library: ImageLibrary) {
   const [busy, setBusy] = useState(false);
   const [status, report] = useState("");
   async function remove(i: Image) {
-    if (!confirm(`Delete firmware ${i.version} from the library?\nSHA-256: ${i.sha256}`)) return;
+    if (!confirm(`Delete firmware ${i.version} from the library?\nSHA-256: ${i.sha256}${i.bundle ? "\nThis version stays permanently reserved; only the identical bundle can be restored." : ""}`)) return;
     setBusy(true);
     try {
       await post(`${path}/${i.sha256}/delete`);
@@ -75,10 +75,11 @@ function Library(library: ImageLibrary) {
           images.map((i) => (
             <li key={i.sha256}>
               <div>
-                <strong>{i.version}</strong> · {i.usb_recovery ? "USB and network" : "Network only"}
+                <strong>{i.version}</strong> · {i.bundle ? "USB and network" : "Network only"}
                 <div className="text-muted-foreground">
                   {i.size.toLocaleString("en-US")} bytes · Signature verified
                 </div>
+                <div>{i.bundle ? `Complete USB bundle · Source ${i.source_commit}` : "Legacy image · Network updates only"}</div>
                 <Fingerprint sha={i.sha256} />
               </div>
               <Button disabled={busy || uploading} onClick={() => remove(i)}>
@@ -430,7 +431,7 @@ export function Firmware({ active }: { active: boolean }) {
           </form>
           {starting && (
             <details open={!sha}>
-              <summary>Add a signed image</summary>
+              <summary>Import a signed firmware bundle (.zip)</summary>
               <ImageUpload {...library} onAdded={(i) => chooseImage(i.sha256)} />
             </details>
           )}

@@ -1,0 +1,9 @@
+# Optional upload-only CI delivery; use alongside compose.firmware.yaml.
+services:
+  manager:
+    secrets:
+      - firmware_upload_token
+
+secrets:
+  firmware_upload_token:
+    file: /etc/phosphor-phreak/firmware_upload_token

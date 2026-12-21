@@ -1,3 +1,4 @@
+import base64
 import hmac
 import json
 import os
@@ -10,6 +11,7 @@ from functools import wraps
 from pathlib import Path
 
 from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
@@ -120,8 +122,8 @@ def operator_change(handler, *, firmware_upload=False):
                 # Bound even chunked uploads before decoding JSON/base64.
                 raw = bytearray()
                 async for chunk in request.stream():
-                    if len(raw) + len(chunk) > firmware.SLOT * 4 // 3 + 1024:
-                        return JSONResponse({"error": firmware.SIZE_ERROR}, status_code=413)
+                    if len(raw) + len(chunk) > firmware.MAX_BUNDLE_SIZE * 4 // 3 + 1024:
+                        return JSONResponse({"error": "Firmware bundle exceeds the 3 MiB limit."}, status_code=413)
                     raw.extend(chunk)
             else:
                 raw = await request.body()
@@ -151,6 +153,15 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
     firmware_key = firmware.public_key(os.environ.get(
         "MANAGER_FIRMWARE_PUBLIC_KEY", "/run/secrets/firmware_public.pem"
     ))
+    try:
+        upload_token = Path(os.environ.get(
+            "MANAGER_FIRMWARE_UPLOAD_TOKEN_FILE", "/run/secrets/firmware_upload_token"
+        )).read_bytes()
+        upload_token = upload_token.removesuffix(b"\r\n" if upload_token.endswith(b"\r\n") else b"\n")
+    except OSError:
+        upload_token = b""
+    if not 32 <= len(upload_token) <= 256 or any(c < 33 or c > 126 for c in upload_token):
+        upload_token = b""
     db = open_database(database)
     db.create_function("device_test_clock", 0, deadline_now)
     db.create_function("device_test_epoch", 0, lambda: clock_epoch)
@@ -413,6 +424,14 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             return JSONResponse({"error": "No such image."}, status_code=404)
         return Response(data, media_type="application/octet-stream")
 
+    async def get_bundle_file(request):
+        data = firmware.bundle_file(db, request.path_params["sha256"], request.path_params["name"])
+        if data is None:
+            return JSONResponse({"error": "No such bundle file."}, status_code=404)
+        if isinstance(data, dict):
+            return JSONResponse(data)
+        return Response(data, media_type="application/octet-stream")
+
     async def get_download(request):
         include_history = request.query_params.get("history") != "0"
         with transaction(db):
@@ -508,6 +527,19 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             return JSONResponse({"error": str(e)}, status_code=400)
         return JSONResponse(identity, status_code=201 if added else 200)
 
+    async def ci_firmware(request):
+        authorization = request.headers.get("Authorization", "").encode()
+        if not upload_token or not hmac.compare_digest(authorization, b"Bearer " + upload_token):
+            return JSONResponse({"error": "Invalid firmware upload credential."}, status_code=401)
+        if request.headers.get("Content-Type", "").split(";")[0].strip() != "application/zip":
+            return JSONResponse({"error": "Send a signed firmware bundle as application/zip."}, status_code=415)
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > firmware.MAX_BUNDLE_SIZE:
+                return JSONResponse({"error": "Firmware bundle exceeds the 3 MiB limit."}, status_code=413)
+            data.extend(chunk)
+        return await post_firmware(request, {"bundle": base64.b64encode(data).decode()})
+
     @operator_change
     async def delete_firmware(request, body):
         digest = request.path_params["sha256"]
@@ -536,6 +568,7 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             Mount("/fonts", StaticFiles(directory=FONTS), name="fonts"),
             Route("/stand/v1/poll", poll, methods=["POST"]),
             Route("/stand/v1/firmware/range", firmware_range, methods=["POST"]),
+            Route("/api/ci/firmware-bundles", ci_firmware, methods=["POST"]),
             Route("/api/device-test", get_test, methods=["GET"]),
             Route("/api/device-test", post_test, methods=["POST"]),
             Route("/api/device-test/end", end_test, methods=["POST"]),
@@ -564,8 +597,19 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             Route("/api/firmware/rollout/start", start_rollout, methods=["POST"]),
             Route("/api/firmware/rollout/control", control_rollout, methods=["POST"]),
             Route("/api/firmware", operator_change(post_firmware, firmware_upload=True), methods=["POST"]),
+            Route("/api/firmware/{sha256}/bundle/{name}", get_bundle_file, methods=["GET"]),
             Route("/api/firmware/{sha256}", get_firmware_image, methods=["GET"]),
             Route("/api/firmware/{sha256}/delete", delete_firmware, methods=["POST"]),
         ]
     )
+
+    async def scope_ci_credential(request, call_next):
+        # Bearer credentials never substitute for operator or stand authentication,
+        # even when reaching the app directly or alongside operator-change headers.
+        if (request.headers.get("Authorization", "").lower().startswith("bearer ")
+                and request.url.path != "/api/ci/firmware-bundles"):
+            return refused()
+        return await call_next(request)
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=scope_ci_credential)
     return app

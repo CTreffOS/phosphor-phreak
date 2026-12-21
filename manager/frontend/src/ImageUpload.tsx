@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { message } from "./api";
-import { slotSize, uploadImage, type Image, type ImageLibrary } from "./firmwareApi";
+import { bundleSize, uploadBundle, type Image, type ImageLibrary } from "./firmwareApi";
 
 type Props = Pick<ImageLibrary, "refresh" | "uploading" | "setUploading"> & {
   onAdded: (image: Image) => void;
@@ -17,9 +17,9 @@ export function ImageUpload({ refresh, uploading, setUploading, onAdded }: Props
     const file = picker.files?.[0];
     if (!file || uploading) return;
     setUploading(true);
-    report("Validating image…");
+    report("Validating bundle…");
     try {
-      const { sha256 } = await uploadImage(file);
+      const { sha256 } = await uploadBundle(file);
       const image = (await refresh())?.find((i) => i.sha256 === sha256);
       picker.value = "";
       setReady(false);
@@ -38,9 +38,9 @@ export function ImageUpload({ refresh, uploading, setUploading, onAdded }: Props
 
   return (
     <div className="image-upload">
-      <div>Signed ESP32-C3 .bin up to {slotSize}. Uploading won't start an update.</div>
+      <div>Signed ESP32-C3 firmware bundle (.zip) up to {bundleSize}. Importing won't start an update.</div>
       <div className="flex flex-wrap items-center gap-2">
-        <input ref={input} type="file" accept=".bin" aria-label="Signed firmware image"
+        <input ref={input} type="file" accept=".zip" aria-label="Signed firmware bundle"
           disabled={uploading} onChange={(e) => {
             setReady(!!e.target.files?.length);
             report("");

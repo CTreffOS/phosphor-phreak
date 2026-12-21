@@ -32,6 +32,12 @@ services:
       traefik.http.routers.phosphor-manager-stand.entrypoints: ${TRAEFIK_ENTRYPOINT}
       traefik.http.routers.phosphor-manager-stand.tls.certresolver: ${TRAEFIK_CERTRESOLVER}
       traefik.http.routers.phosphor-manager-stand.service: phosphor-manager
+      # CI: only this POST bypasses Basic Auth; the Manager checks its own bearer.
+      traefik.http.routers.phosphor-manager-firmware-upload.rule: Host(`manager.phosphor-phreak.de`) && Path(`/api/ci/firmware-bundles`) && Method(`POST`)
+      traefik.http.routers.phosphor-manager-firmware-upload.priority: "100"
+      traefik.http.routers.phosphor-manager-firmware-upload.entrypoints: ${TRAEFIK_ENTRYPOINT}
+      traefik.http.routers.phosphor-manager-firmware-upload.tls.certresolver: ${TRAEFIK_CERTRESOLVER}
+      traefik.http.routers.phosphor-manager-firmware-upload.service: phosphor-manager
 
 networks:
   proxy-net:

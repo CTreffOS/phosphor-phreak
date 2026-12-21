@@ -1,40 +1,15 @@
 import base64
 import hashlib
-import io
 import os
-import struct
 from unittest.mock import patch
 
-import espsecure
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from firmware_fixtures import API, OPERATOR, application, sign
 from test_manager import ManagerTest
 
-API = "/api/firmware"
-OPERATOR = {"X-Manager": "1"}
 SLOT = 1_966_080
-
-
-def application(project=b"phosphor_phreak", chip=5, size=4096, recovery=True, usb4=False, recovery_version=4):
-    # ESP-IDF image header, one mapped segment with esp_app_desc_t, checksum and digest.
-    descriptor = struct.pack("<I12x32s32s", 0xABCD5432, b"0.4.0", project).ljust(256, b"\0")
-    segment = (descriptor + (f"PP-RECOVERY-PROTOCOL-{recovery_version}".encode() if recovery else b"") +
-               (b"PP-USB-RECOVERY-PROTOCOL-4" if usb4 else b"")).ljust(size - 80, b"\0")
-    header = struct.pack("<BBBBIB3xH9xBII", 0xE9, 1, 2, 0x20, 0x40380000, 0xEE,
-                         chip, 1, 0x3C000020, len(segment))
-    checksum = 0xEF
-    for byte in segment:
-        checksum ^= byte
-    image = header + segment + bytes(15) + bytes([checksum])
-    return image + hashlib.sha256(image).digest()
-
-
-def sign(image, key):
-    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                            serialization.NoEncryption())
-    block = espsecure.generate_signature_block_using_private_key([io.BytesIO(pem)], image)
-    return image + block.ljust(4096, b"\xff")
 
 
 class Firmware(ManagerTest):
@@ -99,10 +74,21 @@ class Firmware(ManagerTest):
             self.assertEqual(response.status_code, 400)
             self.assertIn("recovery", response.json()["error"].lower())
 
+    def test_legacy_version_remains_reserved_after_payload_deletion(self):
+        first = self.upload(self.image).json()
+        other = sign(application(size=8192), self.key)
+        self.assertEqual(self.upload(other).status_code, 400)
+        delete = f"{API}/{first['sha256']}/delete"
+        self.assertEqual(self.client.post(delete, headers=OPERATOR, json={}).status_code, 200)
+        self.client = self.start()
+        self.assertEqual(self.upload(other).status_code, 400)
+        self.assertEqual(self.client.get(API).json(), [])
+        self.assertEqual(self.upload(self.image).json(), first)
+
     def test_operator_can_delete_and_restore_exact_image_independently_of_version(self):
         self.assertEqual(self.upload(self.image, {}).status_code, 403)
         first = self.upload(self.image).json()
-        second = self.upload(sign(application(), self.key)).json()
+        second = self.upload(sign(application(version=b"0.4.1"), self.key)).json()
         delete = f"{API}/{first['sha256']}/delete"
         self.assertEqual(self.client.post(delete, json={}).status_code, 403)
         for path in (API, delete):
@@ -115,7 +101,7 @@ class Firmware(ManagerTest):
         self.assertEqual(self.client.get(API).json(), [first | {"usb_recovery": False}, second | {"usb_recovery": False}])
 
     def test_the_library_says_which_images_a_usb_upgrade_can_install_and_serves_them(self):
-        usb = sign(application(usb4=True), self.key)
+        usb = sign(application(usb4=True, version=b"0.4.1"), self.key)
         self.upload(self.image)
         self.upload(usb)
         listed = {i["sha256"]: i["usb_recovery"] for i in self.client.get(API).json()}

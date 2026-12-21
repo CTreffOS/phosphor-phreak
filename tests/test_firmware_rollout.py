@@ -5,7 +5,68 @@ from test_manager_releases import OPERATOR, SECOND, place
 
 
 class Rollout(Confirmation):
-    def setup_queue(self):
+    def test_bundle_application_requires_operator_rollout_and_files_stay_while_in_use(self):
+        import base64
+        import hashlib
+
+        from test_manager_bundles import bundle
+        from test_manager_firmware import application, sign
+
+        image = sign(application(usb4=True, version=b"0.4.1"), self.key)
+        data, _, files = bundle(self.key, image=image, version="0.4.1")
+        before = self.client.get("/api/firmware/download").json()
+        imported = self.client.post("/api/firmware", headers=OPERATOR,
+                                   json={"bundle": base64.b64encode(data).decode()})
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(self.client.get("/api/firmware/download").json(), before)
+        self.assertNotIn("firmware_download", self.report().json())
+        self.image = image
+        self.image_id = hashlib.sha256(image).hexdigest()
+        self.setup_queue(version="0.4.1")
+        self.assertEqual(self.client.get("/api/firmware/download").json()["rollout"]["sha256"], self.image_id)
+        prefix = f"/api/firmware/{self.image_id}"
+        self.assertEqual(self.client.post(prefix + "/delete", headers=OPERATOR, json={}).status_code, 409)
+        self.assertEqual(self.client.get(prefix).content, image)
+        for name, content in files.items():
+            self.assertEqual(self.client.get(prefix + "/bundle/" + name).content, content)
+
+    def test_bundle_migration_preserves_duplicate_legacy_versions_and_rollout_history(self):
+        import base64
+        import hashlib
+        import sqlite3
+
+        from test_manager_bundles import bundle
+        from test_manager_firmware import application, sign
+
+        rollout_id, _ = self.setup_queue()
+        self.assertEqual(self.control(rollout_id, "stop").status_code, 200)
+        legacy = sign(application(usb4=True), self.key)
+        second = hashlib.sha256(legacy).hexdigest()
+        with sqlite3.connect(self.database) as db:
+            db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", (second, "0.4.0", len(legacy)))
+            db.execute("INSERT INTO firmware_files VALUES (?, ?)", (second, legacy))
+        self.assertEqual(self.client.post(f"/api/firmware/{second}/delete",
+                                         headers=OPERATOR, json={}).status_code, 200)
+        before_images = self.client.get("/api/firmware").json()
+        before_history = self.client.get("/api/firmware/download").json()["history"]
+        # Simulate the pre-bundle schema without changing any legacy records.
+        with sqlite3.connect(self.database) as db:
+            db.execute("DROP TABLE firmware_bundle_files")
+            db.execute("DROP TABLE firmware_bundles")
+        self.client = self.start()
+        data, _, _ = bundle(self.key, image=legacy)
+        response = self.client.post("/api/firmware", headers=OPERATOR,
+                                    json={"bundle": base64.b64encode(data).decode()})
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn("legacy", response.json()["error"])
+        self.assertEqual(self.client.get("/api/firmware").json(), before_images)
+        self.assertEqual(self.client.get("/api/firmware/download").json()["history"], before_history)
+        # The deleted duplicate retains its original identity too.
+        restored = self.client.post("/api/firmware", headers=OPERATOR,
+                                   json={"image": base64.b64encode(legacy).decode()})
+        self.assertEqual(restored.json()["sha256"], second)
+
+    def setup_queue(self, version="0.4.0"):
         peers = [self.polled(2), self.polled(3)]
         self.put_draft([place(n, stand=n) for n in (1, 2, 3)])
         release = self.approve().json()
@@ -13,7 +74,7 @@ class Rollout(Confirmation):
         for peer in peers:
             self.peer_report(peer)
         attempt, _ = self.start_trial()
-        self.confirm(self.target, attempt, first=True)
+        self.confirm(self.target, attempt, first=True, version=version)
         result = self.client.post("/api/firmware/rollout/start", headers=OPERATOR,
                                   json={"id": attempt["id"], "targets": [p.mac for p in peers]})
         self.assertEqual(result.status_code, 200, result.text)
@@ -24,7 +85,7 @@ class Rollout(Confirmation):
                                  firmware_sha256="1" * 64, fallback=True, display="show",
                                  identify_seen=0, test_seen=0, test_remaining=0) | extra))
 
-    def confirm(self, peer, attempt, first=False):
+    def confirm(self, peer, attempt, first=False, version="0.4.0"):
         report = self.report if first else lambda **fields: self.peer_report(peer, **fields)
         if not first:
             self.assertIn("firmware_switch", report(download_id=attempt["id"], download_offset=len(self.image),
@@ -32,7 +93,7 @@ class Rollout(Confirmation):
         peer.boot_id, peer.counter = peer.boot_id + "-new", 0
         proof = {"trial_id": attempt["id"], "trial_previous_boot": attempt["boot"],
                  "trial_sha256": self.image_id, "trial_revision": self.revision,
-                 "trial_state": "proof", "firmware_sha256": self.image_id, "firmware": "0.4.0"}
+                 "trial_state": "proof", "firmware_sha256": self.image_id, "firmware": version}
         self.assertIn("firmware_confirm", report(**proof).json())
         self.assertIn("firmware_outcome_ack", report(**(proof | {"trial_state": "confirmed", "trial_boot": peer.boot_id})).json())
         if first:

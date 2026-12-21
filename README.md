@@ -122,4 +122,4 @@ läuft die Offline-Animation. Nur dann zeigt das letzte Pixel den Status an:
 - [Begriffe](GLOSSARY.md) und Entscheidungen zu
   [Synchronisation](docs/adr/0001-stands-keep-in-step-by-clock.md),
   [Standschlüsseln](docs/adr/0002-manager-is-the-authority-stands-hold-own-key.md)
-  und [Signaturen](docs/adr/0005-sign-firmware-in-a-protected-github-environment.md)
+  und [Signaturen](docs/adr/0006-protected-tags-authorize-firmware-bundles.md)

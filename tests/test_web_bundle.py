@@ -238,18 +238,17 @@ class UpgradeFiles(unittest.TestCase):
 class SetupFiles(unittest.TestCase):
     """A USB setup writes the bundle with the chosen app, the identity record and no stale marker."""
 
-    def test_the_chosen_app_replaces_the_bundled_one_and_identity_and_marker_are_added(self):
+    def test_setup_uses_the_bundled_app_and_adds_identity_and_marker(self):
         bundle = [{"address": a, "data": bytes([n]) * 16}
                   for n, a in enumerate((0x0, 0x8000, 0xF000, 0x20000))]
         identity = provision.identity_record(7, KEY)
-        signed = b"\xe9signed" * 100
-        self.assertEqual(usb_stand("setupFiles", bundle, signed, identity)["value"], [
+        self.assertEqual(usb_stand("setupFiles", bundle, identity)["value"], [
             {"address": 0x0, "data": (bytes([0]) * 16).hex()},
             {"address": 0x8000, "data": (bytes([1]) * 16).hex()},
             {"address": 0xF000, "data": (bytes([2]) * 16).hex()},
             {"address": 0x11000, "data": identity.hex()},
             {"address": 0x12000, "data": (b"\xff" * 4096).hex()},
-            {"address": 0x20000, "data": signed.hex()},
+            {"address": 0x20000, "data": (bytes([3]) * 16).hex()},
         ])
 
 
