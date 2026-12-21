@@ -1,4 +1,5 @@
-use core::ffi::{CStr, c_char, c_void};
+use crate::strings::CStrRef;
+use core::ffi::{CStr, c_void};
 
 const SECTOR: u32 = 4096;
 const SLOT: u32 = 0x1e0000;
@@ -9,11 +10,25 @@ const AUTHORIZATION_US: i64 = 5_000_000;
 type Verify = extern "C" fn(*const u8, usize) -> bool;
 type Hash = extern "C" fn(*const u8, usize, &mut [u8; 32]) -> bool;
 
+enum Verification {
+    Signed,
+    SignedWithRecovery,
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn stand_verify_firmware(
     image: *const u8,
     size: usize,
     verify: Option<Verify>,
+) -> bool {
+    unsafe { verify_image(image, size, verify, Verification::Signed) }
+}
+
+unsafe fn verify_image(
+    image: *const u8,
+    size: usize,
+    verify: Option<Verify>,
+    policy: Verification,
 ) -> bool {
     let Some(verify) = verify else { return false };
     if image.is_null()
@@ -33,6 +48,10 @@ unsafe extern "C" fn stand_verify_firmware(
         && signature[1200..1216].iter().all(|&b| b == 0)
         && signature[1216..].iter().all(|&b| b == 0xff)
         && verify(image, size)
+        && match policy {
+            Verification::Signed => true,
+            Verification::SignedWithRecovery => supports_recovery(bytes),
+        }
 }
 
 fn supports_recovery(image: &[u8]) -> bool {
@@ -63,19 +82,17 @@ fn supports_recovery(image: &[u8]) -> bool {
 unsafe extern "C" fn stand_verify_download(
     image: *const u8,
     size: usize,
-    expected: *const c_char,
+    expected: Option<CStrRef<'_>>,
     sha256: Option<Hash>,
     verify: Option<Verify>,
 ) -> bool {
     let Some(hash) = sha256 else { return false };
-    if expected.is_null() {
+    let Some(expected) = expected.map(CStrRef::bytes) else {
         return false;
-    }
-    let expected = unsafe { CStr::from_ptr(expected) }.to_bytes();
+    };
     let mut digest = [0; 32];
     expected.len() == 64
-        && unsafe { stand_verify_firmware(image, size, verify) }
-        && supports_recovery(unsafe { core::slice::from_raw_parts(image, size) })
+        && unsafe { verify_image(image, size, verify, Verification::SignedWithRecovery) }
         && hash(image, size, &mut digest)
         && matches_hex(&digest, expected)
 }
@@ -90,6 +107,7 @@ fn matches_hex(bytes: &[u8], encoded: &[u8]) -> bool {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(super) struct Download {
     seen: u32,
     size: u32,
@@ -99,17 +117,15 @@ pub(super) struct Download {
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn pp_download_offer(
+pub(super) extern "C" fn pp_download_offer(
     download: &mut Download,
-    boot: *const c_char,
-    offered_boot: *const c_char,
+    boot: Option<CStrRef<'_>>,
+    offered_boot: Option<CStrRef<'_>>,
     id: u32,
     size: u32,
     local: i64,
 ) -> bool {
-    if boot.is_null()
-        || offered_boot.is_null()
-        || unsafe { CStr::from_ptr(boot) != CStr::from_ptr(offered_boot) }
+    if !crate::boot::same_boot(boot, offered_boot)
         || id <= download.seen
         || !(2 * SECTOR..=SLOT).contains(&size)
         || !size.is_multiple_of(SECTOR)
@@ -228,17 +244,17 @@ const _: () = {
 pub(super) type Save = extern "C" fn(*mut c_void, &Record) -> bool;
 
 #[repr(C)]
-struct Message {
+struct Message<'a> {
     id: f64,
     revision: f64,
     size: f64,
     ttl: f64,
-    sha256: *const c_char,
-    boot: *const c_char,
-    previous_boot: *const c_char,
-    url: *const c_char,
-    mac: *const c_char,
-    state: *const c_char,
+    sha256: Option<CStrRef<'a>>,
+    boot: Option<CStrRef<'a>>,
+    previous_boot: Option<CStrRef<'a>>,
+    url: Option<CStrRef<'a>>,
+    mac: Option<CStrRef<'a>>,
+    state: Option<CStrRef<'a>>,
     withdrawal: bool,
 }
 
@@ -255,28 +271,15 @@ fn digest(bytes: &[u8]) -> bool {
     bytes.len() == 64 && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-impl Message {
-    fn bytes(&self, field: *const c_char) -> &[u8] {
-        if field.is_null() {
-            &[]
-        } else {
-            unsafe { CStr::from_ptr(field) }.to_bytes()
-        }
-    }
-
+impl Message<'_> {
     fn trial(&self, mac: [u8; 6], switch: bool) -> Option<Trial> {
         let id = positive(self.id, u32::MAX.into())? as u32;
         let revision = stand_offer_revision(self.revision);
-        let hash = self.bytes(self.sha256);
-        let previous = self.bytes(if switch {
-            self.boot
+        let hash = self.sha256?.bytes();
+        let (previous, boot) = if switch {
+            (self.boot?.bytes(), &[][..])
         } else {
-            self.previous_boot
-        });
-        let boot = if switch {
-            &[][..]
-        } else {
-            self.bytes(self.boot)
+            (self.previous_boot?.bytes(), self.boot?.bytes())
         };
         if revision == 0
             || !digest(hash)
@@ -309,10 +312,10 @@ enum Offer {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_firmware_offer(
+extern "C" fn stand_firmware_offer(
     download: &mut Download,
-    message: &Message,
-    boot: *const c_char,
+    message: &Message<'_>,
+    boot: Option<CStrRef<'_>>,
     local: i64,
     available: bool,
     visible: bool,
@@ -321,7 +324,7 @@ unsafe extern "C" fn stand_firmware_offer(
         return Offer::Ignored;
     };
     let id = id as u32;
-    if message.boot.is_null() || id < download.seen {
+    if message.boot.is_none() || id < download.seen {
         return Offer::Ignored;
     }
     if message.withdrawal {
@@ -333,11 +336,11 @@ unsafe extern "C" fn stand_firmware_offer(
     }
     if available
         && visible
-        && digest(message.bytes(message.sha256))
-        && message.bytes(message.url) == b"/stand/v1/firmware/range"
+        && message.sha256.is_some_and(|hash| digest(hash.bytes()))
+        && message.url.map(CStrRef::bytes) == Some(b"/stand/v1/firmware/range")
         && stand_offer_revision(message.revision) != 0
         && let Some(size) = positive(message.size, SLOT.into())
-        && unsafe { pp_download_offer(download, boot, message.boot, id, size as u32, local) }
+        && pp_download_offer(download, boot, message.boot, id, size as u32, local)
     {
         return Offer::Accepted;
     }
@@ -346,33 +349,31 @@ unsafe extern "C" fn stand_firmware_offer(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_outcome_ack(
+extern "C" fn stand_outcome_ack(
     record: &Record,
-    message: &Message,
-    boot: *const c_char,
+    message: &Message<'_>,
+    boot: Option<CStrRef<'_>>,
 ) -> bool {
-    let confirmed = match message.bytes(message.state) {
-        b"confirmed" => true,
-        b"rollback" => false,
+    let confirmed = match message.state.map(CStrRef::bytes) {
+        Some(b"confirmed") => true,
+        Some(b"rollback") => false,
         _ => return false,
     };
     let Some(ack) = message.trial(record.trial.mac, false) else {
         return false;
     };
-    unsafe {
-        stand_trial_outcome_matches(
-            Some(&record.trial),
-            Some(&ack),
-            record.phase,
-            confirmed,
-            boot,
-        )
-    }
+    stand_trial_outcome_matches(
+        Some(&record.trial),
+        Some(&ack),
+        record.phase,
+        confirmed,
+        boot,
+    )
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn stand_switch_offer(
-    message: &Message,
+    message: &Message<'_>,
     mac: &[u8; 6],
     start: i64,
     local: i64,
@@ -407,11 +408,11 @@ enum Switch {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_switch_trial(
+extern "C" fn stand_switch_trial(
     record: &mut Record,
     offer: &Trial,
     held: &Trial,
-    running_hash: *const c_char,
+    running_hash: Option<CStrRef<'_>>,
     verified_slot: *const c_void,
     ttl: i64,
     start: i64,
@@ -431,16 +432,14 @@ unsafe extern "C" fn stand_switch_trial(
             )
             && (ops.visible)(local, offer.revision)
     };
-    let preparation = unsafe {
-        stand_trial_prepare(
-            Some(record),
-            Some(offer),
-            running_hash,
-            eligible(),
-            Some(ops.save),
-            core::ptr::null_mut(),
-        )
-    };
+    let preparation = stand_trial_prepare(
+        Some(record),
+        Some(offer),
+        running_hash,
+        eligible(),
+        Some(ops.save),
+        core::ptr::null_mut(),
+    );
     match preparation {
         Preparation::NotPrepared => Switch::Skip,
         Preparation::Saved
@@ -457,7 +456,7 @@ unsafe extern "C" fn stand_switch_trial(
 #[unsafe(no_mangle)]
 extern "C" fn stand_confirm_trial(
     record: &mut Record,
-    message: &Message,
+    message: &Message<'_>,
     mac: &[u8; 6],
     pending: bool,
     rollback: bool,
@@ -466,7 +465,10 @@ extern "C" fn stand_confirm_trial(
     let Some(ack) = message.trial(*mac, false) else {
         return Mark::Failed;
     };
-    if !matches_hex(mac, message.bytes(message.mac)) {
+    if !message
+        .mac
+        .is_some_and(|value| matches_hex(mac, value.bytes()))
+    {
         return Mark::Failed;
     }
     let confirmable = |trial: &Trial| {
@@ -603,28 +605,27 @@ extern "C" fn stand_trial_recover(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_trial_reconcile(
+extern "C" fn stand_trial_reconcile(
     record: Option<&mut Record>,
     verified: bool,
-    running_hash: *const c_char,
+    running_hash: Option<CStrRef<'_>>,
     pending: bool,
     valid: bool,
     rollback_possible: bool,
-    boot: *const c_char,
+    boot: Option<CStrRef<'_>>,
     save: Option<Save>,
     context: *mut c_void,
 ) -> bool {
     let (Some(record), Some(save)) = (record, save) else {
         return false;
     };
-    if running_hash.is_null() || boot.is_null() {
+    let (Some(hash), Some(boot)) = (running_hash.map(CStrRef::bytes), boot.map(CStrRef::bytes))
+    else {
         return false;
-    }
-    let boot = unsafe { CStr::from_ptr(boot) }.to_bytes();
+    };
     if !(1..=16).contains(&boot.len()) {
         return false;
     }
-    let hash = unsafe { CStr::from_ptr(running_hash) }.to_bytes();
     let previous = text(&record.previous_hash) == Some(hash);
     let target = text(&record.trial.sha256) == Some(hash);
     let Some(previous_boot) = text(&record.trial.previous_boot) else {
@@ -653,10 +654,10 @@ unsafe extern "C" fn stand_trial_reconcile(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_trial_rollback_needed(
+extern "C" fn stand_trial_rollback_needed(
     record: Option<&Record>,
     verified: bool,
-    running_hash: *const c_char,
+    running_hash: Option<CStrRef<'_>>,
     rollback_possible: bool,
     fallback_verified: bool,
 ) -> bool {
@@ -665,33 +666,28 @@ unsafe extern "C" fn stand_trial_rollback_needed(
         && verified
         && rollback_possible
         && fallback_verified
-        && !running_hash.is_null()
-        && text(&record.trial.sha256) == Some(unsafe { CStr::from_ptr(running_hash) }.to_bytes())
+        && running_hash.is_some_and(|hash| text(&record.trial.sha256) == Some(hash.bytes()))
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_trial_rollback_reportable(
+extern "C" fn stand_trial_rollback_reportable(
     record: Option<&Record>,
     verified: bool,
-    running_hash: *const c_char,
+    running_hash: Option<CStrRef<'_>>,
     pending: bool,
     valid: bool,
-    boot: *const c_char,
+    boot: Option<CStrRef<'_>>,
 ) -> bool {
     let Some(record) = record else { return false };
-    if record.phase != ROLLBACK
-        || !verified
-        || pending
-        || !valid
-        || running_hash.is_null()
-        || boot.is_null()
-    {
+    if record.phase != ROLLBACK || !verified || pending || !valid {
         return false;
     }
-    let boot = unsafe { CStr::from_ptr(boot) }.to_bytes();
+    let Some(boot) = boot.map(CStrRef::bytes) else {
+        return false;
+    };
     !boot.is_empty()
         && text(&record.trial.previous_boot).is_some_and(|previous| previous != boot)
-        && text(&record.previous_hash) == Some(unsafe { CStr::from_ptr(running_hash) }.to_bytes())
+        && running_hash.is_some_and(|hash| text(&record.previous_hash) == Some(hash.bytes()))
 }
 
 #[unsafe(no_mangle)]
@@ -766,10 +762,10 @@ enum Preparation {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_trial_prepare(
+extern "C" fn stand_trial_prepare(
     record: Option<&mut Record>,
     offer: Option<&Trial>,
-    previous_hash: *const c_char,
+    previous_hash: Option<CStrRef<'_>>,
     eligible: bool,
     save: Option<Save>,
     context: *mut c_void,
@@ -777,10 +773,13 @@ unsafe extern "C" fn stand_trial_prepare(
     let (Some(record), Some(offer), Some(save)) = (record, offer, save) else {
         return Preparation::NotPrepared;
     };
-    if record.phase != 0 || !eligible || previous_hash.is_null() {
+    if record.phase != 0 || !eligible {
         return Preparation::NotPrepared;
     }
-    let hash = unsafe { CStr::from_ptr(previous_hash) }.to_bytes_with_nul();
+    let Some(hash) = previous_hash else {
+        return Preparation::NotPrepared;
+    };
+    let hash = hash.get().to_bytes_with_nul();
     let Ok(hash) = hash.try_into() else {
         return Preparation::NotPrepared;
     };
@@ -807,9 +806,9 @@ enum Restore {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_trial_restore_step(
+extern "C" fn stand_trial_restore_step(
     record: Option<&mut Record>,
-    boot: *const c_char,
+    boot: Option<CStrRef<'_>>,
     running_previous_verified: bool,
     running_target_verified: bool,
     previous_slot_verified: bool,
@@ -822,10 +821,9 @@ unsafe extern "C" fn stand_trial_restore_step(
     let (Some(record), Some(save)) = (record, save) else {
         return Restore::Wait;
     };
-    if boot.is_null() {
+    let Some(boot) = boot.map(CStrRef::bytes) else {
         return Restore::Wait;
-    }
-    let boot = unsafe { CStr::from_ptr(boot) }.to_bytes();
+    };
     if boot.is_empty() {
         return Restore::Wait;
     }
@@ -855,21 +853,23 @@ unsafe extern "C" fn stand_trial_restore_step(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn stand_trial_outcome_matches(
+extern "C" fn stand_trial_outcome_matches(
     trial: Option<&Trial>,
     ack: Option<&Trial>,
     phase: u32,
     confirmed: bool,
-    boot: *const c_char,
+    boot: Option<CStrRef<'_>>,
 ) -> bool {
     let (Some(trial), Some(ack)) = (trial, ack) else {
         return false;
     };
     let expected = if confirmed { CONFIRMED } else { ROLLBACK };
-    if phase != expected || boot.is_null() {
+    if phase != expected {
         return false;
     }
-    let boot = unsafe { CStr::from_ptr(boot) }.to_bytes();
+    let Some(boot) = boot.map(CStrRef::bytes) else {
+        return false;
+    };
     !boot.is_empty()
         && ack.id == trial.id
         && ack.revision == trial.revision

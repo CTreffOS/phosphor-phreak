@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use core::mem::MaybeUninit;
+
 #[cfg(not(target_arch = "wasm32"))]
 mod boot;
 #[cfg(not(target_arch = "wasm32"))]
@@ -23,6 +25,67 @@ mod stand;
 mod updates;
 #[cfg(not(target_arch = "wasm32"))]
 mod usb_trial;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod strings {
+    use core::ffi::{CStr, c_char};
+    use core::marker::PhantomData;
+    use core::ptr::NonNull;
+
+    // C lends a NUL-terminated string for the duration of the call.
+    // Option<CStrRef> uses the null pointer for an absent field.
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    pub struct CStrRef<'a>(NonNull<c_char>, PhantomData<&'a CStr>);
+
+    impl<'a> CStrRef<'a> {
+        pub fn get(self) -> &'a CStr {
+            unsafe { CStr::from_ptr(self.0.as_ptr()) }
+        }
+
+        pub fn bytes(self) -> &'a [u8] {
+            self.get().to_bytes()
+        }
+    }
+}
+
+mod image {
+    use core::marker::PhantomData;
+
+    #[repr(C)]
+    pub struct Image<'a, const MAX: usize> {
+        data: *const u8,
+        size: usize,
+        borrow: PhantomData<&'a [u8]>,
+    }
+
+    impl<'a, const MAX: usize> Image<'a, MAX> {
+        /// # Safety
+        /// For a non-null pointer and a size in 1..=MAX, C must keep all
+        /// `size` bytes readable and unchanged for `'a`.
+        pub unsafe fn from_raw(data: *const u8, size: usize) -> Self {
+            Self {
+                data,
+                size,
+                borrow: PhantomData,
+            }
+        }
+
+        pub fn is_null(&self) -> bool {
+            self.data.is_null()
+        }
+
+        pub fn bytes(&self) -> Option<&[u8]> {
+            const { assert!(MAX <= isize::MAX as usize) };
+            if self.is_null() || !(1..=MAX).contains(&self.size) {
+                return None;
+            }
+            Some(unsafe { core::slice::from_raw_parts(self.data, self.size) })
+        }
+    }
+}
+
+type ShowImage<'a> = image::Image<'a, { pp_max_image() }>;
 
 #[cfg(target_os = "none")]
 #[panic_handler]
@@ -56,7 +119,7 @@ fn split_image(image: &[u8]) -> Option<(&[EncodedPlace], &[EncodedCue])> {
         .then_some((places.as_chunks::<PLACE>().0, cues))
 }
 
-fn validated_cues(b: &[u8]) -> Option<&[EncodedCue]> {
+fn checked_parts(b: &[u8]) -> Option<(&[EncodedPlace], &[EncodedCue])> {
     if b.get(..4)? != b"PP01" || b.len() < HEADER || b[12] == 0 || !(1..=MAX_CUES).contains(&b[13])
     {
         return None;
@@ -65,16 +128,27 @@ fn validated_cues(b: &[u8]) -> Option<&[EncodedCue]> {
     if cues.len() != b[13] as usize {
         return None;
     }
-    for (i, p) in assignments.iter().enumerate() {
-        if assignments[..i].iter().any(|v| v[..6] == p[..6]) {
-            return None;
-        }
-    }
     if cues
         .iter()
         .any(|q| q[0] > 2 || duration(q) == 0 || q[3] > 3 || q[4] == 0)
     {
         return None;
+    }
+    Some((assignments, cues))
+}
+
+impl ShowImage<'_> {
+    fn parts(&self) -> Option<(&[EncodedPlace], &[EncodedCue])> {
+        checked_parts(self.bytes()?)
+    }
+}
+
+fn validated_cues(b: &[u8]) -> Option<&[EncodedCue]> {
+    let (assignments, cues) = checked_parts(b)?;
+    for (i, p) in assignments.iter().enumerate() {
+        if assignments[..i].iter().any(|v| v[..6] == p[..6]) {
+            return None;
+        }
     }
     Some(cues)
 }
@@ -146,7 +220,13 @@ unsafe extern "C" fn pp_encode(
     out: *mut u8,
     capacity: usize,
 ) -> usize {
-    if !(1..=255).contains(&assignment_count) || !(1..=MAX_CUES as usize).contains(&cue_count) {
+    if assignments.is_null()
+        || timeline.is_null()
+        || out.is_null()
+        || !timeline.is_aligned()
+        || !(1..=255).contains(&assignment_count)
+        || !(1..=MAX_CUES as usize).contains(&cue_count)
+    {
         return 0;
     }
     let size = HEADER + assignment_count * PLACE + cue_count * CUE;
@@ -161,7 +241,8 @@ unsafe extern "C" fn pp_encode(
     {
         return 0;
     }
-    let image = unsafe { core::slice::from_raw_parts_mut(out, size) };
+    let output = unsafe { core::slice::from_raw_parts_mut(out.cast::<MaybeUninit<u8>>(), size) };
+    let image = output.write_copy_of_slice(&[0; pp_max_image()][..size]);
     image[..4].copy_from_slice(b"PP01");
     image[4..12].copy_from_slice(&revision.to_le_bytes());
     image[12] = assignment_count as u8;
@@ -188,12 +269,15 @@ unsafe extern "C" fn pp_encode(
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pp_length(p: *const u8, n: usize) -> u32 {
-    validated_cues(unsafe { core::slice::from_raw_parts(p, n) }).map_or(0, loop_ms)
+    let image = unsafe { ShowImage::from_raw(p, n) };
+    image.bytes().and_then(validated_cues).map_or(0, loop_ms)
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pp_cue_ms(p: *const u8, n: usize, index: usize) -> u32 {
-    split_image(unsafe { core::slice::from_raw_parts(p, n) })
+    let image = unsafe { ShowImage::from_raw(p, n) };
+    image
+        .parts()
         .and_then(|(_, cues)| cues.get(index))
         .map_or(0, duration)
 }
@@ -207,21 +291,35 @@ fn find_place<'a>(assignments: &'a [EncodedPlace], mac: &[u8; 6]) -> Option<&'a 
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pp_place(p: *const u8, n: usize, mac: &[u8; 6]) -> *const u8 {
-    split_image(unsafe { core::slice::from_raw_parts(p, n) })
+    let image = unsafe { ShowImage::from_raw(p, n) };
+    image
+        .parts()
         .and_then(|(places, _)| find_place(places, mac))
         .map_or(core::ptr::null(), |xy| xy.as_ptr())
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pp_color(p: *const u8, n: usize, x: u8, y: u8, t: u32, out: &mut [u8; 4]) {
-    let image = unsafe { core::slice::from_raw_parts(p, n) };
-    let (_, cues) = split_image(image).unwrap();
-    *out = color(cues, x, y, t);
+unsafe extern "C" fn pp_color(
+    p: *const u8,
+    n: usize,
+    x: u8,
+    y: u8,
+    t: u32,
+    out: &mut MaybeUninit<[u8; 4]>,
+) {
+    let image = unsafe { ShowImage::from_raw(p, n) };
+    out.write(
+        image
+            .parts()
+            .map_or([0; 4], |(_, cues)| color(cues, x, y, t)),
+    );
 }
 
 fn color(cues: &[EncodedCue], x: u8, y: u8, t: u32) -> [u8; 4] {
     let mut o = [0; 4];
-    let mut t = t % loop_ms(cues);
+    let Some(mut t) = t.checked_rem(loop_ms(cues)) else {
+        return o;
+    };
     for q in cues {
         let d = duration(q);
         if t >= d {
@@ -292,10 +390,14 @@ const fn offline_cues() -> [EncodedCue; 2 * HUES] {
 
 static OFFLINE: [EncodedCue; 2 * HUES] = offline_cues();
 
-#[unsafe(no_mangle)]
-extern "C" fn pp_offline(local_ms: i64, out: &mut [u8; 4]) {
+fn offline(local_ms: i64) -> [u8; 4] {
     let t = (local_ms % OFFLINE_MS) as u32;
-    *out = color(&OFFLINE, 0, 0, t);
+    color(&OFFLINE, 0, 0, t)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn pp_offline(local_ms: i64, out: &mut MaybeUninit<[u8; 4]>) {
+    out.write(offline(local_ms));
 }
 
 #[test]

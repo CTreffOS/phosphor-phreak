@@ -43,6 +43,16 @@ def length(pp01):
     return ENGINE.pp_length(pp01, len(pp01))
 
 
+class EngineInputs(unittest.TestCase):
+    def test_missing_and_truncated_images_return_black(self):
+        for data, size in [(None, 0), (None, 14), (b"PP01", 4), (bytes(14), 14)]:
+            with self.subTest(data=data, size=size):
+                out = (ctypes.c_uint8 * 4)(1, 2, 3, 4)
+                self.assertEqual(ENGINE.pp_length(data, size), 0)
+                ENGINE.pp_color(data, size, 0, 0, 0, out)
+                self.assertEqual(bytes(out), bytes(4))
+
+
 class Preview(OperatorTest):
     def preview(self, places, cues, headers=OPERATOR):
         return self.client.post(

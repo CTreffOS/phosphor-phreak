@@ -5,6 +5,15 @@ const WIFI_OFFSET: usize = 64;
 const WIFI_SIZE: usize = 112;
 const FORM_LIMIT: usize = 512;
 
+#[repr(C)]
+pub(super) struct Profile {
+    pub ssid: [u8; 33],
+    pub password: [u8; 64],
+    pub channel: u8,
+}
+
+const _: () = assert!(size_of::<Profile>() == 98);
+
 #[repr(u32)]
 enum Form {
     Accepted,
@@ -110,33 +119,52 @@ unsafe extern "C" fn stand_identity(
 }
 
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn stand_usb_wifi(
+unsafe extern "C" fn stand_usb_wifi(
     record: *const u8,
     n: usize,
     tag: &mut [u8; 7],
     ssid: &mut MaybeUninit<[u8; 33]>,
     password: &mut MaybeUninit<[u8; 64]>,
 ) -> bool {
-    if record.is_null() || n < WIFI_OFFSET + WIFI_SIZE {
+    let Some(profile) = (unsafe { usb_profile(record, n, tag) }) else {
         return false;
+    };
+    ssid.write(profile.ssid);
+    password.write(profile.password);
+    true
+}
+
+pub(super) unsafe fn usb_profile(
+    record: *const u8,
+    n: usize,
+    tag: &mut [u8; 7],
+) -> Option<Profile> {
+    if record.is_null() || n < WIFI_OFFSET + WIFI_SIZE {
+        return None;
     }
     let wifi = unsafe { core::slice::from_raw_parts(record.add(WIFI_OFFSET), WIFI_SIZE) };
+    decode_wifi(wifi, tag)
+}
+
+fn decode_wifi(wifi: &[u8], tag: &mut [u8; 7]) -> Option<Profile> {
     if !wifi.starts_with(b"PPW1") || !valid_crc(wifi) {
-        return false;
+        return None;
     }
-    let (name, rest) = wifi[4..].split_first_chunk::<33>().unwrap();
-    let (secret, rest) = rest.split_first_chunk::<64>().unwrap();
-    let incoming = rest.first_chunk::<7>().unwrap();
+    let (name, rest) = wifi[4..].split_first_chunk::<33>()?;
+    let (secret, rest) = rest.split_first_chunk::<64>()?;
+    let incoming = rest.first_chunk::<7>()?;
     if name[0] == 0
         || name[32] != 0
         || secret[..8].contains(&0)
         || secret[63] != 0
         || tag == incoming
     {
-        return false;
+        return None;
     }
     *tag = *incoming;
-    ssid.write(*name);
-    password.write(*secret);
-    true
+    Some(Profile {
+        ssid: *name,
+        password: *secret,
+        channel: 0,
+    })
 }

@@ -11,7 +11,7 @@ const OUT = 0;
 const MAC = 4;
 const IMAGE = 16;
 
-type Engine = WebAssembly.Exports & {
+export type Engine = WebAssembly.Exports & {
   memory: WebAssembly.Memory;
   pp_max_image: () => number;
   pp_place: (address: number, size: number, mac: number) => number;

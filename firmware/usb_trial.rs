@@ -1,4 +1,5 @@
-use core::ffi::{CStr, c_char, c_void};
+use crate::strings::CStrRef;
+use core::ffi::{c_char, c_void};
 
 const MARKER_SIZE: usize = 84;
 const RECEIPT_SIZE: usize = MARKER_SIZE - 4;
@@ -64,7 +65,7 @@ unsafe extern "C" fn stand_usb_trial_bootstrap_v4(
     marker: *const u8,
     size: usize,
     verified: bool,
-    running_hash: *const c_char,
+    running_hash: Option<CStrRef<'_>>,
     selectors_initial: bool,
     running_ota0: bool,
     receipt_match: bool,
@@ -86,10 +87,9 @@ unsafe extern "C" fn stand_usb_trial_bootstrap_v4(
     if !matches!(marker[0], b'P' | 0x40 | 0x10)
         || (!legacy && &marker[1..4] != b"PR4")
         || !verified
-        || running_hash.is_null()
         || !selectors_initial
         || !running_ota0
-        || unsafe { CStr::from_ptr(running_hash) }.to_bytes() != &marker[4..68]
+        || running_hash.map(CStrRef::bytes) != Some(&marker[4..68])
     {
         return Bootstrap::Blocked;
     }

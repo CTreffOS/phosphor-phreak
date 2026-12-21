@@ -1,16 +1,11 @@
-use crate::provisioning::{stand_usb_wifi, stand_wifi_valid};
+use crate::provisioning::{Profile, stand_wifi_valid, usb_profile};
+use crate::strings::CStrRef;
 use crate::updates::{Record, stand_trial_record_valid};
 use core::ffi::{c_char, c_void};
-use core::mem::MaybeUninit;
 
-#[repr(C)]
-struct Profile {
-    ssid: [u8; 33],
-    password: [u8; 64],
-    channel: u8,
+pub(super) fn same_boot(boot: Option<CStrRef<'_>>, target: Option<CStrRef<'_>>) -> bool {
+    matches!((boot, target), (Some(a), Some(b)) if a.bytes() == b.bytes())
 }
-
-const _: () = assert!(size_of::<Profile>() == 98);
 
 #[unsafe(no_mangle)]
 extern "C" fn stand_boot_wifi(
@@ -49,14 +44,8 @@ unsafe extern "C" fn stand_import_wifi(
     erase: extern "C" fn(*const c_void) -> bool,
     remember: extern "C" fn(&[u8; 7]) -> bool,
 ) -> bool {
-    let (mut ssid, mut password) = (MaybeUninit::uninit(), MaybeUninit::uninit());
-    if !unsafe { stand_usb_wifi(record, len, tag, &mut ssid, &mut password) } {
+    let Some(usb) = (unsafe { usb_profile(record, len, tag) }) else {
         return true;
-    }
-    let usb = Profile {
-        ssid: unsafe { ssid.assume_init() },
-        password: unsafe { password.assume_init() },
-        channel: 0,
     };
     if !save(&usb) {
         return false;
