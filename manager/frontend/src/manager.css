@@ -231,8 +231,8 @@ html {scroll-padding-top:110px}
 .brightness label { font-weight: bold; }
 .brightness input { grid-column: 1 / -1; }
 #stands-summary { margin: 0; }
-#firmware-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#firmware-upload input { flex: 1 1 230px; }
+#firmware-upload { display: grid; gap: 16px; }
+#firmware-result:not(:empty) { margin-block-start: 12px; }
 #firmware-images { list-style: none; padding: 0; margin: 12px 0 0; }
 #firmware-images li {
   display: flex;
@@ -436,14 +436,15 @@ input[aria-invalid="true"] { border: 2px solid var(--lilac); }
 .problems:empty { display: none; }
 #release .row { display: flex; gap: 12px; }
 .history-list .release { border: 1px solid var(--outline); padding: 8px 10px; }
-#restore {
+dialog {
   width: min(42rem, 94vw);
   background: var(--workspace);
   color: var(--foreground);
   border: 2px solid var(--outline);
   overflow-wrap: anywhere;
 }
-#restore::backdrop { background: color-mix(in srgb, var(--ink) 55%, transparent); }
+dialog::backdrop { background: color-mix(in srgb, var(--ink) 55%, transparent); }
+dialog:has(#firmware-upload) { width: min(30rem, 94vw); }
 #restore select { font: inherit; min-height: 36px; }
 #restore-changes { border-inline-start: 6px solid var(--lilac); padding-inline-start: 26px; }
 #restore-problem { font-weight: bold; }

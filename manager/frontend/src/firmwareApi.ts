@@ -1,6 +1,12 @@
 import { get, post } from "./api";
 import type { Device } from "./model";
 export type Image = { version: string; sha256: string; size: number; usb_recovery: boolean };
+export type ImageLibrary = {
+  images: Image[];
+  refresh: () => Promise<Image[] | null>;
+  error: string;
+  addImage: (onAdded: (image: Image) => void) => void;
+};
 export type Target = Device & { reasons: string[]; trial_capable: boolean };
 type AttemptState =
   | "offered" | "downloading" | "verified" | "rebooting" | "confirming" | "unknown"
@@ -50,6 +56,10 @@ export type Status = {
   }[];
 };
 export const path = "/api/firmware";
+const slotBytes = 1_966_080;
+export const slotSize = `${slotBytes.toLocaleString("en-US")} bytes`;
+export const shortHash = (sha: string) => `${sha.slice(0, 12)}…`;
+export const imageLabel = (image: Image) => `${image.version} · ${shortHash(image.sha256)}`;
 export async function download(sha: string, history: boolean) {
   const read = (id: string) =>
     get<Status>(`${path}/download?sha256=${encodeURIComponent(id)}&history=${Number(history)}`);
@@ -90,12 +100,12 @@ export const targetLabel = (target: QueueItem) =>
     : queueAttemptLabel(target.attempt_state || target.state);
 
 export async function uploadImage(file: File) {
-  if (file.size > 1966080) throw new Error("Signed image exceeds the 1,966,080-byte slot.");
+  if (file.size > slotBytes) throw new Error(`Choose a signed image no larger than ${slotSize}.`);
   const image = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-  return post<Image>(path, { image });
+  return post<Omit<Image, "usb_recovery">>(path, { image });
 }

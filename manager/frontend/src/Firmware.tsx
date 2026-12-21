@@ -4,12 +4,16 @@ import { get, post, message } from "./api";
 import { usePoll } from "./usePoll";
 import {
   download,
+  imageLabel,
   path,
+  shortHash,
+  slotSize,
   uploadImage,
   stateLabel,
   queueAttemptLabel,
   targetLabel,
   type Image,
+  type ImageLibrary,
   type Status,
   type Target,
   type Rollout,
@@ -18,7 +22,7 @@ import { UsbSetup } from "./UsbSetup";
 import { FleetSummary } from "./FleetSummary";
 import { count } from "./model";
 
-function Fingerprint({ sha, label = `SHA-256 ${sha.slice(0, 12)}…` }: { sha: string; label?: string }) {
+function Fingerprint({ sha, label = `SHA-256 ${shortHash(sha)}` }: { sha: string; label?: string }) {
   return (
     <details className="fingerprint">
       <summary>{label}</summary>
@@ -33,7 +37,70 @@ function eligible(t: Target) {
 function reasons(t: Target) {
   return t.reasons.join(" ") + (t.trial_capable ? "" : " Firmware needs the trial-capable USB upgrade.");
 }
-function Library({ images, refresh, error }: { images: Image[]; refresh: () => void; error: string }) {
+type OnAdded = (image: Image) => void;
+
+function Upload({ refresh, onAdded, close }: {
+  refresh: () => Promise<Image[] | null>;
+  onAdded: OnAdded;
+  close: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [file, select] = useState<File>();
+  const [busy, setBusy] = useState(false);
+  const [error, report] = useState("");
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  async function upload() {
+    if (!file || busy) return;
+    setBusy(true);
+    report("");
+    try {
+      const { sha256 } = await uploadImage(file);
+      const images = await refresh();
+      const image = images?.find((i) => i.sha256 === sha256);
+      if (!image) {
+        report("Upload complete. Reopen Firmware images to check the library.");
+        return;
+      }
+      onAdded(image);
+      dialog.current?.close();
+    } catch (e) {
+      report(`Upload failed: ${message(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog ref={dialog} aria-labelledby="upload-title" onClose={close}
+      onCancel={(e) => { if (busy) e.preventDefault(); }}>
+      <form id="firmware-upload" onSubmit={(e) => {
+        e.preventDefault();
+        void upload();
+      }}>
+        <h2 className="section" id="upload-title">Add signed image</h2>
+        <div>Upload to the firmware library. This won't update any stands.</div>
+        <label className="grid gap-1">
+          Signed ESP32-C3 .bin file
+          <input type="file" accept=".bin" required disabled={busy} onChange={(e) => {
+            select(e.target.files?.[0]);
+            report("");
+          }} />
+          <span className="text-muted-foreground">Maximum size: {slotSize}</span>
+        </label>
+        <div role="status" className="empty:hidden">{busy ? "Validating image…" : error}</div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="default" disabled={busy || !file}>Validate and upload</Button>
+          <Button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Cancel</Button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function Library({ images, refresh, error, addImage }: ImageLibrary) {
   const [busy, setBusy] = useState(false);
   const [status, report] = useState("");
   async function remove(i: Image) {
@@ -59,31 +126,10 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
       <FleetSummary icon="image" title="Firmware images">
         {error ? "Unavailable" : count(images.length, "image")}
       </FleetSummary>
-      <p>Signed ESP32-C3 .bin files up to 1,966,080 bytes. Uploading won't start an update.</p>
-      <form
-        id="firmware-upload"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const form = e.currentTarget;
-          setBusy(true);
-          report("Validating…");
-          try {
-            const { version, sha256 } = await uploadImage(new FormData(form).get("image") as File);
-            report(`Verified firmware ${version} in library. SHA-256: ${sha256}`);
-            form.reset();
-            refresh();
-          } catch (error) {
-            report(`Upload failed: ${message(error)}`);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <input aria-label="Signed firmware image" type="file" name="image" accept=".bin" required />
-        <Button type="submit" variant="default" disabled={busy}>
-          Validate and upload
-        </Button>
-      </form>
+      <Button variant="default" disabled={busy} onClick={() => addImage(({ version, sha256 }) =>
+        report(`Verified firmware ${version}. SHA-256: ${sha256}`))}>
+        Add signed image
+      </Button>
       <p id="firmware-result" role="status">
         {status}
       </p>
@@ -94,8 +140,10 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
           images.map((i) => (
             <li key={i.sha256}>
               <div>
-                <strong>{i.version}</strong>
-                <div className="text-muted-foreground">{i.size.toLocaleString("en-US")} bytes · Signature verified</div>
+                <strong>{i.version}</strong> · Signature verified
+                <div className="text-muted-foreground">
+                  {i.size.toLocaleString("en-US")} bytes · {i.usb_recovery ? "USB and network" : "Network only"}
+                </div>
                 <Fingerprint sha={i.sha256} />
               </div>
               <Button disabled={busy} onClick={() => remove(i)}>
@@ -303,6 +351,11 @@ function useLibrary(active: boolean) {
 
 export function Firmware({ active }: { active: boolean }) {
   const { images, libraryError, refresh } = useLibrary(active);
+  const [onAdded, setOnAdded] = useState<OnAdded>();
+  function addImage(callback: OnAdded) {
+    setOnAdded(() => callback);
+  }
+  const library = { images, refresh, error: libraryError, addImage };
   const [image, chooseImage] = useState("");
   const [stand, chooseStand] = useState("");
   const [history, showHistory] = useState(false);
@@ -371,8 +424,9 @@ export function Firmware({ active }: { active: boolean }) {
   }
   return (
     <>
-      <UsbSetup images={images} refresh={refresh} error={libraryError} />
-      <Library images={images} refresh={refresh} error={libraryError} />
+      {onAdded && <Upload refresh={refresh} onAdded={onAdded} close={() => setOnAdded(undefined)} />}
+      <UsbSetup {...library} />
+      <Library {...library} />
       <details id="firmware-updates" ref={updates}>
         <FleetSummary icon="update" title="Firmware updates">
           {updateSummary()}
@@ -383,15 +437,12 @@ export function Firmware({ active }: { active: boolean }) {
           ))}
         </ol>
         <fieldset className="m-0 border-none p-0" disabled={busy}>
-          {starting && !sha && !statusError && (
+          {starting && (
             <div>
-              <p>{libraryError || "Upload a signed image before updating a stand."}</p>
-              <Button onClick={() => {
-                const library = document.querySelector<HTMLDetailsElement>("#firmware-library")!;
-                library.open = true;
-                library.querySelector("input")!.focus();
-                library.scrollIntoView({ block: "start" });
-              }}>Open firmware images</Button>
+              {!sha && <p>{libraryError || "Add a signed image to check which stands can update."}</p>}
+              <Button variant={sha ? "outline" : "default"} onClick={() => addImage((i) => chooseImage(i.sha256))}>
+                Add signed image
+              </Button>
             </div>
           )}
           <form
@@ -420,7 +471,7 @@ export function Firmware({ active }: { active: boolean }) {
                 >
                   {images.map((i) => (
                     <option key={i.sha256} value={i.sha256}>
-                      {i.version} · {i.sha256.slice(0, 12)}…
+                      {imageLabel(i)}
                     </option>
                   ))}
                 </select>

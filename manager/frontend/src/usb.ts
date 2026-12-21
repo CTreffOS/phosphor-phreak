@@ -1,5 +1,5 @@
 import { get, post } from "./api";
-import type { Status } from "./firmwareApi";
+import { path as library, type Status } from "./firmwareApi";
 import type { Inventory } from "./model";
 import {
   APP,
@@ -27,7 +27,6 @@ type ImageChoice =
   | { signed: false; usbRecovery: false; label: string }
   | { signed: true; usbRecovery: boolean; label: string; sha256: string };
 const directory = "/static/usb/";
-const library = "/api/firmware";
 
 const refusals = {
   needsSetup: "This stand needs USB setup. Select Set up and check the stand number.",
@@ -132,7 +131,7 @@ export async function install(
     );
     if ("refused" in plan) throw new Error(refusals[plan.refused]);
 
-    const download = await get<Status>("/api/firmware/download?history=0").catch(() => undefined);
+    const download = await get<Status>(`${library}/download?history=0`).catch(() => undefined);
     const warning = rolloutWarning(mac, download?.rollout);
     const upgrade = plan.mode === "upgrade";
     const target = plan.number

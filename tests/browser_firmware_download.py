@@ -127,10 +127,29 @@ def main():
                     browser = pw.chromium.launch(headless=True, args=["--no-sandbox"])
                     page = browser.new_page(viewport={"width": 390, "height": 844})
                     page.on("dialog", lambda dialog: dialog.accept())
+                    page.route("**/static/usb/manifest.json", lambda route: route.fulfill(
+                        json={"version": "fixture", "files": []}))
+                    page.route("**/static/usb/esptool.js", lambda route: route.fulfill(
+                        content_type="text/javascript", body="export class ESPLoader {} export class Transport {}"))
                     page.goto(base + "/#stands")
+                    page.locator("#usb-setup > summary").click()
                     page.locator("#firmware-updates > summary").click()
                     page.locator("#firmware-library > summary").click()
                     page.wait_for_function("document.querySelector('#download-image').options.length === 2")
+                    for panel in ("usb-setup", "firmware-library", "firmware-updates"):
+                        add = page.locator(f"#{panel}").get_by_role("button", name="Add signed image")
+                        add.click()
+                        dialog = page.get_by_role("dialog", name="Add signed image")
+                        submit = dialog.get_by_role("button", name="Validate and upload")
+                        expect(submit).to_be_disabled()
+                        dialog.locator("input").set_input_files(
+                            {"name": "invalid.bin", "mimeType": "application/octet-stream", "buffer": b"invalid"}
+                        )
+                        expect(submit).to_be_enabled()
+                        submit.click()
+                        expect(dialog.get_by_role("status")).to_contain_text("Upload failed")
+                        page.keyboard.press("Escape")
+                        expect(add).to_be_focused()
                     offer_image(page, "a" * 64)
                     assert "browser-fixture" in page.locator("#download-image").inner_text()
                     assert "Stand 1" in page.locator("#download-stand").inner_text()
