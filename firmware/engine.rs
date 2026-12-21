@@ -119,7 +119,7 @@ fn split_image(image: &[u8]) -> Option<(&[EncodedPlace], &[EncodedCue])> {
         .then_some((places.as_chunks::<PLACE>().0, cues))
 }
 
-fn validated_cues(b: &[u8]) -> Option<&[EncodedCue]> {
+fn checked_parts(b: &[u8]) -> Option<(&[EncodedPlace], &[EncodedCue])> {
     if b.get(..4)? != b"PP01" || b.len() < HEADER || b[12] == 0 || !(1..=MAX_CUES).contains(&b[13])
     {
         return None;
@@ -128,16 +128,27 @@ fn validated_cues(b: &[u8]) -> Option<&[EncodedCue]> {
     if cues.len() != b[13] as usize {
         return None;
     }
-    for (i, p) in assignments.iter().enumerate() {
-        if assignments[..i].iter().any(|v| v[..6] == p[..6]) {
-            return None;
-        }
-    }
     if cues
         .iter()
         .any(|q| q[0] > 2 || duration(q) == 0 || q[3] > 3 || q[4] == 0)
     {
         return None;
+    }
+    Some((assignments, cues))
+}
+
+impl ShowImage<'_> {
+    fn parts(&self) -> Option<(&[EncodedPlace], &[EncodedCue])> {
+        checked_parts(self.bytes()?)
+    }
+}
+
+fn validated_cues(b: &[u8]) -> Option<&[EncodedCue]> {
+    let (assignments, cues) = checked_parts(b)?;
+    for (i, p) in assignments.iter().enumerate() {
+        if assignments[..i].iter().any(|v| v[..6] == p[..6]) {
+            return None;
+        }
     }
     Some(cues)
 }
@@ -266,8 +277,7 @@ unsafe extern "C" fn pp_length(p: *const u8, n: usize) -> u32 {
 unsafe extern "C" fn pp_cue_ms(p: *const u8, n: usize, index: usize) -> u32 {
     let image = unsafe { ShowImage::from_raw(p, n) };
     image
-        .bytes()
-        .and_then(split_image)
+        .parts()
         .and_then(|(_, cues)| cues.get(index))
         .map_or(0, duration)
 }
@@ -283,8 +293,7 @@ fn find_place<'a>(assignments: &'a [EncodedPlace], mac: &[u8; 6]) -> Option<&'a 
 unsafe extern "C" fn pp_place(p: *const u8, n: usize, mac: &[u8; 6]) -> *const u8 {
     let image = unsafe { ShowImage::from_raw(p, n) };
     image
-        .bytes()
-        .and_then(split_image)
+        .parts()
         .and_then(|(places, _)| find_place(places, mac))
         .map_or(core::ptr::null(), |xy| xy.as_ptr())
 }
@@ -301,8 +310,7 @@ unsafe extern "C" fn pp_color(
     let image = unsafe { ShowImage::from_raw(p, n) };
     out.write(
         image
-            .bytes()
-            .and_then(split_image)
+            .parts()
             .map_or([0; 4], |(_, cues)| color(cues, x, y, t)),
     );
 }
