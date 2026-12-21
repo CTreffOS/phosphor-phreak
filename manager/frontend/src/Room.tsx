@@ -77,7 +77,7 @@ export function Room({ stands, selected, select, compact }: Props) {
   return (
     <div
       id="room-editor"
-      className={cn("grid items-start gap-4", !compact && "min-[761px]:grid-cols-[1fr_320px]")}
+      className={cn("grid items-start gap-4", !compact && "with-inspector")}
     >
       <div className="grid gap-3">
         <div className="toolbar">

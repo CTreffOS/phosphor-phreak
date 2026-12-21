@@ -304,7 +304,7 @@ export function Release() {
           </ol>
           {!!review.problems.length && (
             <div className="review-blockers" id="review-problems">
-              <details>
+              <details open={!review.places.length}>
                 <summary>{count(review.problems.length, "problem")} blocking approval</summary>
                 <ul className="problems">
                   {review.problems.map((p, i) => (
@@ -312,7 +312,9 @@ export function Release() {
                   ))}
                 </ul>
               </details>
-              <a href="#room">Edit assignments in Room</a>
+              <a href="#room">
+                {review.places.length ? "Edit assignments in Room" : "Include a place in Room"}
+              </a>
             </div>
           )}
           <Button

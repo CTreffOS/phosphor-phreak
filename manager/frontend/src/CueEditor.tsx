@@ -32,20 +32,6 @@ function Color({ id, label, value, set }: Field<string> & { id: string }) {
         />
       </label>
       <label>
-        <span>
-          White LED <span className="white-value">{percent}%</span>
-        </span>
-        <input
-          className="white"
-          aria-label={`${label}: white LED`}
-          type="range"
-          min={0}
-          max={100}
-          value={percent}
-          onChange={(e) => set(withWhite(value, +e.target.value))}
-        />
-      </label>
-      <label>
         RGBW hex
         <input
           className="hex"
@@ -63,6 +49,20 @@ function Color({ id, label, value, set }: Field<string> & { id: string }) {
               set(hex);
             } else setInvalid(hex);
           }}
+        />
+      </label>
+      <label>
+        <span>
+          White LED <span className="white-value">{percent}%</span>
+        </span>
+        <input
+          className="white"
+          aria-label={`${label}: white LED`}
+          type="range"
+          min={0}
+          max={100}
+          value={percent}
+          onChange={(e) => set(withWhite(value, +e.target.value))}
         />
       </label>
     </fieldset>

@@ -17,7 +17,7 @@ export function drawRoom(canvas: HTMLCanvasElement, draft: Draft | null, selecte
     });
     ctx.setLineDash([]);
     if (place.stand != null) {
-      ctx.font = "11px Hack, monospace";
+      ctx.font = "14px Hack, monospace";
       ctx.fillStyle = color("--scale");
       ctx.textAlign = "center";
       ctx.fillText(`Stand ${place.stand}`, x, y + 29);

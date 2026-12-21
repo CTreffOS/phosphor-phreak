@@ -13,6 +13,7 @@ import { useLive } from "./useLive";
 import { MapPanel } from "./Map";
 
 type Presets = Record<string, Cue[]>;
+const cueLabelWidth = 92;
 const clock = (ms: number) => (ms / 1000).toFixed(1);
 export function Timeline({ active, children }: { active: boolean; children: ReactNode }) {
   const draft = useDraft();
@@ -23,6 +24,9 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
   const [preset, choose] = useState("");
   const [audition, setAudition] = useState<{ show: Show; start: number }>();
   const [show, setShow] = useState<Show | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  const [stripWidth, setStripWidth] = useState(0);
   const [playing, play] = useState(false);
   const [position, seek] = useState(0);
   const start = useRef(0);
@@ -38,6 +42,9 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
   const additions = presets?.[preset];
   const fits = (cues?.length ?? 0) + (additions?.length ?? 0) <= MAX_CUES;
   const editable = !live && !preset;
+  const sequence = additions ?? cues ?? [];
+  const duration = loopMs(sequence);
+  const compact = sequence.some((cue) => stripWidth * cueMs(cue) < cueLabelWidth * duration);
   usePoll(
     active && !presets ? "presets" : null,
     0,
@@ -54,6 +61,7 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
   }, [active]);
   useEffect(() => {
     if (!active || !places || !cues) return;
+    setPreviewFailed(false);
     let stale = false;
     const timer = setTimeout(async () => {
       try {
@@ -65,6 +73,8 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
       } catch (error) {
         if (!stale) {
           setShow(null);
+          play(false);
+          setPreviewFailed(true);
           notify(`No preview: ${message(error)}`, "preview");
         }
       }
@@ -73,7 +83,7 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
       stale = true;
       clearTimeout(timer);
     };
-  }, [active, places, cues]);
+  }, [active, places, cues, attempt]);
   useEffect(() => {
     choose("");
   }, [active, generation]);
@@ -117,7 +127,11 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
       let scene = show,
         points = places ?? [],
         ms = show ? (playing ? now - start.current : position) % show.length : 0;
-      let text = show ? `${clock(ms)} / ${clock(show.length)} s` : "Preparing preview…";
+      let text = show
+        ? `${clock(ms)} / ${clock(show.length)} s`
+        : previewFailed
+          ? "Preview unavailable"
+          : "Preparing preview…";
       if (live) {
         const time = now * 1000 + (feed?.offset ?? 0);
         const next = feed?.next;
@@ -141,14 +155,17 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
       scrub.current!.max = String(scene?.length ?? 0);
       scrub.current!.value = String(Math.floor(ms));
       drawPreview(map.current!, draft?.top_edge ?? "", points, scene, ms, live);
-      if (strip.current) drawStrip(strip.current, additions ?? cues ?? [], scene, preset ? -1 : index, ms);
+      if (strip.current) drawStrip(strip.current, sequence, scene, preset ? -1 : index, ms, compact);
     }
     function tick() {
       draw();
       if (live || playing || audition) frame = requestAnimationFrame(tick);
     }
     tick();
-    const resize = new ResizeObserver(draw);
+    const resize = new ResizeObserver(() => {
+      if (strip.current) setStripWidth(strip.current.clientWidth);
+      draw();
+    });
     resize.observe(map.current!);
     if (strip.current) resize.observe(strip.current);
     const theme = new MutationObserver(draw);
@@ -160,9 +177,26 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
       theme.disconnect();
       document.fonts.removeEventListener("loadingdone", draw);
     };
-  }, [active, draft, places, cues, index, show, position, playing, preset, additions, audition, live, feed]);
+  }, [
+    active,
+    draft,
+    places,
+    sequence,
+    index,
+    show,
+    position,
+    playing,
+    preset,
+    audition,
+    live,
+    feed,
+    previewFailed,
+    compact,
+  ]);
   return (
-    <div className={cn("grid items-start gap-4", editable && "min-[761px]:grid-cols-[1fr_320px] min-[761px]:grid-rows-[auto_1fr]")}>
+    <div
+      className={cn("grid items-start gap-4", editable && "with-inspector min-[761px]:grid-rows-[auto_1fr]")}
+    >
       <div className="grid gap-2">
         <div className="toolbar">
           <div className="switch" role="group" aria-label="Preview">
@@ -195,6 +229,7 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
             </Button>
           )}
           <span className="summary" id="preview-status" ref={status} />
+          {editable && previewFailed && <Button onClick={() => retry((n) => n + 1)}>Retry preview</Button>}
           {!live && (
             <div className="toolbar ms-auto" id="presets">
               <label>
@@ -244,7 +279,10 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
             </div>
           )}
         </div>
-        <MapPanel title="Room preview" expanded={!!preset || live || playing}>
+        <MapPanel
+          title="Room preview"
+          expandOn={live ? "live" : preset ? `preset:${preset}` : playing ? "draft" : undefined}
+        >
           <canvas id="preview-plan" ref={map} aria-label="Preview of the show on the room plan" />
         </MapPanel>
         <input
@@ -285,6 +323,28 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
               }
             }}
           />
+        )}
+        {!live && compact && (
+          <div className="flex flex-wrap gap-2">
+            {sequence.map((cue, i) => {
+              const label = `${i + 1}. ${cue.effect}`;
+              return preset ? (
+                <span key={i}>{label}</span>
+              ) : (
+                <Button
+                  key={i}
+                  variant={i === index ? "default" : "outline"}
+                  aria-pressed={i === index}
+                  onClick={() => {
+                    select(i);
+                    move(loopMs(sequence.slice(0, i)));
+                  }}
+                >
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
         )}
       </div>
       {editable && cues && (

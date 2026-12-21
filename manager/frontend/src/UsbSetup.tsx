@@ -66,8 +66,8 @@ export function UsbSetup({ images, refresh, error }: Props) {
         A signed USB upgrade keeps its number, test network and stored release.
       </p>
       <p>
-        The browser uses the Manager's image. To verify it with your own public key,
-        run <code>python -m firmware.upgrade</code>.
+        The browser uses the Manager's image. To verify and install a local build with your own
+        public key, see <code>python -m firmware.upgrade --help</code>.
       </p>
       <form
         id="usb-setup-form"

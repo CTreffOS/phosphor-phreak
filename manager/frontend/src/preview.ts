@@ -46,6 +46,7 @@ export function drawStrip(
   show: engine.Show | null,
   selected: number,
   ms: number,
+  compact: boolean,
 ) {
   const drawn = plan.fit(canvas);
   if (!drawn) return;
@@ -67,10 +68,9 @@ export function drawStrip(
     ctx.rect(x, 0, Math.max(0, span - 2), height);
     ctx.clip();
     ctx.fillStyle = color("--ink");
-    ctx.font = "12px Hack, monospace";
+    ctx.font = "14px Hack, monospace";
     const number = String(i + 1).padStart(2, "0");
-    const label = `${number}  ${cue.effect}`;
-    if (span >= ctx.measureText(label).width + 16) ctx.fillText(label, x + 8, height / 2);
+    if (!compact) ctx.fillText(`${number} ${cue.effect}`, x + 8, height / 2);
     else if (span >= 20) ctx.fillText(number, x + (span - ctx.measureText(number).width) / 2, height / 2);
     if (show) {
       const samples = Math.max(1, Math.min(STRIP_SAMPLES, Math.floor(span)));

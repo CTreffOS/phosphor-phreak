@@ -147,11 +147,30 @@ def check_brightness(page):
 
 def check_timeline(page, base):
     page.get_by_role("tab", name="Room").click()
+    with page.expect_response(lambda r: r.request.method == "PUT"):
+        page.uncheck("#place-active")
+    page.get_by_role("tab", name="Release").click()
+    expect(page.get_by_text("Include at least one place.")).to_be_visible()
+    page.get_by_role("link", name="Include a place in Room").click()
+    with page.expect_response(lambda r: r.request.method == "PUT"):
+        page.check("#place-active")
     page.get_by_role("tab", name="Room").press("ArrowRight")
     expect(page.locator("#play")).to_be_enabled()
     page.click("#play")
     expect(page.locator("#play")).to_have_text("Pause")
     expect(page.locator("#preview-plan")).to_be_visible()
+    page.set_viewport_size({"width": 568, "height": 320})
+    assert page.locator("#preview-plan").bounding_box()["height"] >= 260
+    page.locator("#preview-plan").evaluate("canvas => canvas.scrollIntoView()")
+    assert page.locator("#preview-plan").evaluate(
+        "canvas => document.elementFromPoint(80, canvas.getBoundingClientRect().top + 8) === canvas"
+    )
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#timeline details > summary").click()
+    expect(page.locator("#preview-plan")).to_be_hidden()
+    page.select_option("#preset-select", index=1)
+    expect(page.locator("#preview-plan")).to_be_visible()
+    page.click("#preset-end")
     page.click("#play")
     expect(page.locator("#play")).to_have_text("Play")
     original = page.request.get(base + "/api/draft").json()
@@ -183,6 +202,15 @@ def check_timeline(page, base):
     page.click("#view-live")
     expect(page.locator("#preview-status")).to_have_text("No live release yet")
     page.click("#view-draft")
+    expect(page.locator("#play")).to_be_enabled()
+    page.route("**/api/preview", lambda route: route.abort())
+    page.reload()
+    expect(page.locator("#notice-text")).to_contain_text("No preview")
+    page.click("#notice-dismiss")
+    expect(page.locator("#preview-status")).to_have_text("Preview unavailable")
+    expect(page.locator("#play")).to_be_disabled()
+    page.unroute("**/api/preview")
+    page.get_by_role("button", name="Retry preview").click()
     expect(page.locator("#play")).to_be_enabled()
 
 
