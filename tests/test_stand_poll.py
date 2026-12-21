@@ -1,12 +1,5 @@
-"""Contract between the stand logic core and the Manager: polls and replies.
-
-Poll bodies come from the host-compiled core (firmware/main/stand.c) and are
-signed with a test key as the firmware signs them; the Manager answers through
-its test client, and the answers drive the core the way the firmware shell
-(node.c) forwards them.
-"""
-
 import base64
+import ctypes as c
 import hashlib
 import hmac
 import json
@@ -17,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager import stand_key
 from test_manager_releases import OPERATOR, OperatorTest, place
+from test_stand_firmware import Trial
 
 from stand_harness import PollStatus, Stand
 
@@ -95,6 +89,72 @@ class Shell:
             pp01 = base64.b64decode(test["pp01"]) if "pp01" in test else None
             self.core.device_test(self.boot, test["boot_id"], test["id"], pp01,
                                   test.get("ttl", 0), t1, t4)
+
+
+class UpdateStatus(c.Structure):
+    _fields_ = [
+        ("firmware_sha256", c.c_char_p),
+        ("download_state", c.c_char_p),
+        ("download_error", c.c_char_p),
+        ("download_id", c.c_uint32),
+        ("download_offset", c.c_uint32),
+        ("fallback", c.c_bool),
+    ]
+
+
+class PollEncoding(unittest.TestCase):
+    def test_signed_bytes_and_room_for_the_terminator(self):
+        stand = Stand(MAC)
+        status = PollStatus.of('é\n"', "build", "boot", 3, -64, bytes(range(6)), 11, 42)
+        expected = (
+            b'{"mac":"a0b1c2d3e4f5","stand_number":null,"level":25,'
+            b'"firmware":"\xc3\xa9\\u000a\\"","build":"build","boot_id":"boot",'
+            b'"test_seen":0,"test_remaining":0,"identify_seen":0,"display":"offline",'
+            b'"counter":3,"uptime":1,"stored_revision":null,"playing":null,"rssi":-64,'
+            b'"bssid":"00:01:02:03:04:05","channel":11,"free_heap":42,"clock":null,'
+            b'"t1":1234567,"network":null,"ipv4":false,"ipv6_global":false,"dns_source":null}'
+        )
+        for cap in range(len(expected) + 1):
+            self.assertIsNone(stand.poll_body(1234567, status, cap))
+        self.assertEqual(stand.poll_body(1234567, status, len(expected) + 1), expected)
+
+    def test_unterminated_address_invalidates_the_poll(self):
+        stand = Stand(MAC)
+        stand.addresses(True, False, Stand.DNS_DHCP)
+        status = PollStatus.of("1", "build", "boot", 1, 0, bytes(6), 0, 0, "x" * 16)
+        self.assertIsNone(stand.poll_body(0, status))
+
+    def test_update_and_trial_fields_extend_the_same_signed_body(self):
+        append = Stand(MAC).lib.stand_poll_update
+        append.argtypes = [c.c_char_p, c.c_size_t, c.c_size_t, c.POINTER(UpdateStatus),
+                           c.POINTER(Trial), c.c_char_p]
+        append.restype = c.c_size_t
+        update = UpdateStatus(b"a" * 64, b"verified", b"", 7, 8192, True)
+        trial = Trial(7, 2**40, (c.c_uint8 * 6)(), b"old", b"new", b"b" * 64)
+        base = b'{"counter":1}'
+        fields = (
+            b',"updater":4,"restore_rescue":1,"firmware_sha256":"' + b"a" * 64 +
+            b'","fallback":true,"download_id":7,"download_offset":8192,'
+            b'"download_state":"verified","download_error":""'
+        )
+        proof = (
+            b',"trial_id":7,"trial_previous_boot":"old","trial_boot":"new","trial_sha256":"' +
+            b"b" * 64 + b'","trial_revision":1099511627776,"trial_state":"proof"'
+        )
+        for record, extra in ((None, b""), (trial, proof)):
+            expected = base[:-1] + fields + extra + b"}"
+            for room in (0, 1):
+                cap = len(expected) + room
+                buf = c.create_string_buffer(base, cap + 1)
+                buf[cap] = b"!"
+                n = append(buf, cap, len(base), update, record, b"proof")
+                self.assertEqual(n, len(expected) if room else 0)
+                self.assertEqual(buf[cap], b"!")
+                if room:
+                    self.assertEqual(buf.raw[:n + 1], expected + b"\0")
+        trial.boot = b"x" * 17
+        buf = c.create_string_buffer(base, 1024)
+        self.assertEqual(append(buf, len(buf), len(base), update, trial, b"proof"), 0)
 
 
 class PollBody(OperatorTest):

@@ -4,6 +4,7 @@ it reads at boot."""
 
 import sys
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -128,6 +129,22 @@ class NetworkState(unittest.TestCase):
 
 
 class IdentityRecord(unittest.TestCase):
+    def test_each_record_requires_its_full_checksum(self):
+        profile = (b"Travel", b"password")
+        record = identity_record(7, KEY, profile)
+        for size in range(177):
+            self.assertEqual(identity(record[:size]), (7, KEY) if size >= 42 else None)
+            self.assertEqual(usb_wifi(record[:size]), profile if size >= 176 else None)
+
+    def test_rejects_malformed_wifi_even_with_a_valid_checksum(self):
+        record = identity_record(7, KEY, (b"Travel", b"password"))
+        for offset, value in ((0, 0), (4, 0), (36, 1), (44, 0), (100, 1)):
+            with self.subTest(offset=offset):
+                malformed = bytearray(record[:172])
+                malformed[64 + offset] = value
+                malformed += zlib.crc32(malformed[64:]).to_bytes(4, "little")
+                self.assertIsNone(usb_wifi(bytes(malformed)))
+
     def test_failed_usb_clear_does_not_override_a_later_hotspot_change(self):
         wifi = (b"Travel", b"password")
         record = identity_record(7, KEY, wifi)

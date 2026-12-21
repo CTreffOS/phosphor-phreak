@@ -1,8 +1,5 @@
 #include "stand.h"
 
-#include <inttypes.h>
-#include <stdarg.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -365,7 +362,7 @@ void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) 
   pp_frame(&s->playback, &s->display, local, &s->connection, grbw);
 }
 
-static PlaybackReport poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
+void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
   PlaybackReport report;
   pp_report(&s->playback, &s->display, local, &report);
   out->playing = report.playing;
@@ -378,11 +375,6 @@ static PlaybackReport poll_fields(const Stand *s, int64_t local, StandPollFields
   out->ipv4 = s->connection.ipv4;
   out->ipv6_global = s->connection.ipv6_global;
   out->dns = s->connection.dns;
-  return report;
-}
-
-void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
-  poll_fields(s, local, out);
 }
 
 bool stand_can_download(const Stand *s, int64_t local, uint64_t revision) {
@@ -427,152 +419,16 @@ bool stand_trial_confirmable(const Stand *s, const StandTrial *trial,
   return stand_can_download(s, local, trial->revision);
 }
 
-/* A poll body being written: `n` bytes so far, or more than `cap` once it
- * doesn't fit. */
-typedef struct {
-  char *out;
-  size_t cap, n;
-} Json;
-
-static void add(Json *j, const char *format, ...) {
-  va_list args;
-  va_start(args, format);
-  size_t room = j->n < j->cap ? j->cap - j->n : 0;
-  int n = vsnprintf(room ? j->out + j->n : NULL, room, format, args);
-  va_end(args);
-  j->n += n < 0 ? j->cap + 1 : (size_t)n;
-}
-
-/* `value` as a JSON string, or null. */
-static void add_string(Json *j, const char *value) {
-  if (!value) {
-    add(j, "null");
-    return;
-  }
-  add(j, "\"");
-  for (const unsigned char *c = (const unsigned char *)value; *c; c++)
-    add(j, *c == '"' || *c == '\\' ? "\\%c" : *c < 0x20 ? "\\u%04x" : "%c", *c);
-  add(j, "\"");
-}
-
-/* A revision, or null for none. */
-static void add_revision(Json *j, uint64_t revision) {
-  if (revision)
-    add(j, "%" PRIu64, revision);
-  else
-    add(j, "null");
-}
-
 size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *status,
                        char *out, size_t cap) {
-  static const char *const networks[] = {NULL, "40C3", "test"};
-  static const char *const dns[] = {NULL, "dhcp", "ra", "dhcpv6"};
-  StandPollFields f;
-  PlaybackReport report = poll_fields(s, local, &f);
-  Json j = {out, cap, 0};
-  add(&j, "{\"mac\":\"");
-  for (int i = 0; i < 6; i++)
-    add(&j, "%02x", s->mac[i]);
-  add(&j, "\",\"stand_number\":");
-  add(&j, f.stand_number ? "%u" : "null", f.stand_number);
-  add(&j, ",\"level\":%u", s->display.level);
-  add(&j, ",\"firmware\":");
-  add_string(&j, status->firmware);
-  add(&j, ",\"build\":");
-  add_string(&j, status->build);
-  add(&j, ",\"boot_id\":");
-  add_string(&j, status->boot_id);
-  add(&j, ",\"test_seen\":%" PRIu32 ",\"test_remaining\":%" PRId64,
-      s->test_seen, report.test_remaining);
-  const char *display = s->display.hotspot ? "setup" : report.identifying ? "identify" :
-      report.test_remaining ? "test" : f.playing ? "show" : "offline";
-  add(&j, ",\"identify_seen\":%" PRIu32 ",\"display\":\"%s\"",
-      s->connection.identify_seen, display);
-  /* Uptime in whole seconds, for reading; t1 carries the µs. */
-  add(&j, ",\"counter\":%" PRIu32 ",\"uptime\":%" PRId64 ",\"stored_revision\":",
-      status->counter, local / 1000000);
-  add_revision(&j, f.stored);
-  add(&j, ",\"playing\":");
-  add_revision(&j, f.playing);
-  if (status->channel) {
-    const uint8_t *b = status->bssid;
-    add(&j, ",\"rssi\":%d,\"bssid\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"channel\":%u",
-        status->rssi, b[0], b[1], b[2], b[3], b[4], b[5], status->channel);
-  } else {
-    add(&j, ",\"rssi\":null,\"bssid\":null,\"channel\":null");
-  }
-  add(&j, ",\"free_heap\":%" PRIu32 ",\"clock\":", status->free_heap);
-  if (report.synced) {
-    /* ppm with three decimals, in integers: printf may lack floats. */
-    int32_t ppb = f.clock_ppb, size = ppb < 0 ? -ppb : ppb;
-    add(&j, "{\"offset\":%" PRId64 ",\"ppm\":%s%" PRId32 ".%03" PRId32 ",\"rtt\":%" PRId64 "}",
-        f.clock_offset, ppb < 0 ? "-" : "", size / 1000, size % 1000, f.clock_rtt);
-  } else {
-    add(&j, "null");
-  }
-  add(&j, ",\"t1\":%" PRId64 ",\"network\":", local);
-  add_string(&j, networks[f.network]);
-  add(&j, ",\"ipv4\":%s,\"ipv6_global\":%s,\"dns_source\":", f.ipv4 ? "true" : "false",
-      f.ipv6_global ? "true" : "false");
-  add_string(&j, dns[f.dns]);
-  if (f.ipv4 && status->ipv4_address[0]) {
-    add(&j, ",\"ipv4_address\":");
-    add_string(&j, status->ipv4_address);
-  }
-  if (f.ipv6_global && status->ipv6_address[0]) {
-    add(&j, ",\"ipv6_address\":");
-    add_string(&j, status->ipv6_address);
-  }
-  add(&j, "}");
-  return j.n < cap ? j.n : 0;
+  PlaybackReport report;
+  pp_report(&s->playback, &s->display, local, &report);
+  return pp_poll_body(s->mac, &s->display, &s->connection, &report, s->test_seen,
+                      local, status, out, cap);
 }
 
 int64_t stand_poll_wait(const Stand *s, uint32_t random) {
   return pp_poll_wait(&s->connection, random);
-}
-
-/* CRC-32 as zlib computes it (reflected, polynomial 0xEDB88320). */
-static uint32_t crc32(const uint8_t *p, size_t n) {
-  uint32_t crc = 0xFFFFFFFF;
-  for (size_t i = 0; i < n; i++) {
-    crc ^= p[i];
-    for (int bit = 0; bit < 8; bit++)
-      crc = crc >> 1 ^ (0xEDB88320 & -(crc & 1));
-  }
-  return ~crc;
-}
-
-static bool valid_crc(const uint8_t *record, size_t size) {
-  const uint8_t *p = record + size - 4;
-  return crc32(record, size - 4) ==
-         (p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24);
-}
-
-bool stand_usb_wifi(const uint8_t *record, size_t n, uint8_t tag[STAND_USB_WIFI_TAG],
-                    char ssid[33], char password[64]) {
-  enum { SSID_SIZE = 33, PASSWORD_SIZE = 64 };
-  if (n < STAND_USB_WIFI_OFFSET + STAND_USB_WIFI_SIZE) return false;
-  const uint8_t *p = record + STAND_USB_WIFI_OFFSET;
-  const uint8_t *name = p + 4, *secret = name + SSID_SIZE;
-  const uint8_t *incoming = secret + PASSWORD_SIZE;
-  if (memcmp(p, "PPW1", 4) || !valid_crc(p, STAND_USB_WIFI_SIZE) ||
-      !name[0] || name[SSID_SIZE - 1] || memchr(secret, 0, 8) || secret[PASSWORD_SIZE - 1] ||
-      !memcmp(tag, incoming, STAND_USB_WIFI_TAG))
-    return false;
-  memcpy(tag, incoming, STAND_USB_WIFI_TAG);
-  memcpy(ssid, name, SSID_SIZE);
-  memcpy(password, secret, PASSWORD_SIZE);
-  return true;
-}
-
-bool stand_identity(const uint8_t *record, size_t n, uint16_t *number,
-                    uint8_t key[32]) {
-  if (n < STAND_IDENTITY_RECORD || memcmp(record, "PPID", 4) || record[4] != 1 ||
-      !valid_crc(record, STAND_IDENTITY_RECORD))
-    return false;
-  *number = record[5];
-  memcpy(key, record + 6, 32);
-  return true;
 }
 
 size_t stand_wifi_size(void) { return sizeof(StandWifi); }

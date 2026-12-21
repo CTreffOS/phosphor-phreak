@@ -7,6 +7,10 @@ mod clock;
 mod connectivity;
 #[cfg(not(target_arch = "wasm32"))]
 mod playback;
+#[cfg(not(target_arch = "wasm32"))]
+mod poll;
+#[cfg(not(target_arch = "wasm32"))]
+mod provisioning;
 
 #[cfg(target_os = "none")]
 #[panic_handler]
