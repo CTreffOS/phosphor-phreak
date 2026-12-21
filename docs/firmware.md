@@ -134,7 +134,7 @@ sha256sum "$out/signed.bin"
 
 ## Image hochladen
 
-Nur nach erfolgreicher Prüfung **Stands → Firmware images → Add signed image** öffnen,
+Nur nach erfolgreicher Prüfung **Stands → Firmware images** öffnen,
 `signed.bin` wählen und **Validate and upload** drücken. Version und volle
 SHA-256 mit dem lokalen Ergebnis vergleichen. Die Grenze von 1.966.080 Bytes
 schließt den Signatursektor ein. Dieselbe Datei für alle Stände aufbewahren:

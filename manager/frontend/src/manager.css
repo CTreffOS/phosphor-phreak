@@ -218,7 +218,7 @@ html {scroll-padding-top:110px}
   text-align: center;
 }
 .update-steps [aria-current] { border-color: var(--leaf); font-weight: bold; color: var(--foreground); }
-#firmware-download button { width: 100%; }
+#download-start { width: 100%; }
 #firmware-isolation { display: grid; gap: 8px; }
 #firmware-updates fieldset { display: grid; gap: 12px; }
 #firmware-updates > fieldset { margin-block-end: 12px; }
@@ -231,7 +231,21 @@ html {scroll-padding-top:110px}
 .brightness label { font-weight: bold; }
 .brightness input { grid-column: 1 / -1; }
 #stands-summary { margin: 0; }
-#firmware-upload { display: grid; gap: 16px; }
+.image-upload { display: grid; gap: 10px; }
+.image-upload input { flex: 1 1 230px; }
+@container (width < 460px) {
+  .image-upload button { width: 100%; }
+}
+.image-upload input::file-selector-button {
+  font: inherit;
+  color: var(--foreground);
+  background: var(--workspace);
+  border: 1px solid var(--outline);
+  border-radius: 3px;
+  padding: 2px 6px;
+  margin-inline-end: 8px;
+  cursor: pointer;
+}
 #firmware-result:not(:empty) { margin-block-start: 12px; }
 #firmware-images { list-style: none; padding: 0; margin: 12px 0 0; }
 #firmware-images li {
@@ -436,15 +450,14 @@ input[aria-invalid="true"] { border: 2px solid var(--lilac); }
 .problems:empty { display: none; }
 #release .row { display: flex; gap: 12px; }
 .history-list .release { border: 1px solid var(--outline); padding: 8px 10px; }
-dialog {
+#restore {
   width: min(42rem, 94vw);
   background: var(--workspace);
   color: var(--foreground);
   border: 2px solid var(--outline);
   overflow-wrap: anywhere;
 }
-dialog::backdrop { background: color-mix(in srgb, var(--ink) 55%, transparent); }
-dialog:has(#firmware-upload) { width: min(30rem, 94vw); }
+#restore::backdrop { background: color-mix(in srgb, var(--ink) 55%, transparent); }
 #restore select { font: inherit; min-height: 36px; }
 #restore-changes { border-inline-start: 6px solid var(--lilac); padding-inline-start: 26px; }
 #restore-problem { font-weight: bold; }

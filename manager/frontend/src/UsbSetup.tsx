@@ -4,9 +4,11 @@ import { imageLabel, type Image, type ImageLibrary } from "./firmwareApi";
 import { loadBundle, install } from "./usb";
 import type { UsbMode } from "./usb-stand";
 import { FleetSummary } from "./FleetSummary";
+import { ImageUpload } from "./ImageUpload";
 
 const modes = [["auto", "Auto"], ["setup", "Set up"], ["upgrade", "Upgrade"]] as const;
-export function UsbSetup({ images, refresh, error, addImage }: ImageLibrary) {
+export function UsbSetup(library: ImageLibrary) {
+  const { images, refresh, error, uploading } = library;
   const [mode, setMode] = useState<UsbMode>("auto");
   const [manualNumber, setManualNumber] = useState(false);
   const [network, setNetwork] = useState(false);
@@ -61,7 +63,7 @@ export function UsbSetup({ images, refresh, error, addImage }: ImageLibrary) {
         }}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy || !bundle || missing || needsSigned || error) return;
+          if (busy || uploading || !bundle || missing || needsSigned || error) return;
           const entry = images.find((i) => i.sha256 === selected);
           setBusy(true);
           try {
@@ -129,9 +131,9 @@ export function UsbSetup({ images, refresh, error, addImage }: ImageLibrary) {
             </select>
           </label>
           {needsSigned && <p role="alert">Choose or add a signed image with USB recovery.</p>}
-          <Button type="button" className="justify-self-start" onClick={() => addImage(added)}>Add signed image</Button>
           <details>
-            <summary>USB image requirements</summary>
+            <summary>Add a signed image</summary>
+            <ImageUpload {...library} onAdded={added} />
             <p>Signed images need USB recovery. Stands running signed firmware require a signed image.</p>
             <p>To install a local build with your own key, run <code>python -m firmware.upgrade --help</code>.</p>
           </details>
@@ -168,7 +170,7 @@ export function UsbSetup({ images, refresh, error, addImage }: ImageLibrary) {
               </div>
             )}
           </fieldset>
-          <Button type="submit" variant="default" disabled={missing || needsSigned || !!error}>
+          <Button type="submit" variant="default" disabled={uploading || missing || needsSigned || !!error}>
             Choose USB port and review
           </Button>
         </fieldset>

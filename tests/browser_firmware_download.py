@@ -137,19 +137,21 @@ def main():
                     page.locator("#firmware-library > summary").click()
                     page.wait_for_function("document.querySelector('#download-image').options.length === 2")
                     for panel in ("usb-setup", "firmware-library", "firmware-updates"):
-                        add = page.locator(f"#{panel}").get_by_role("button", name="Add signed image")
-                        add.click()
-                        dialog = page.get_by_role("dialog", name="Add signed image")
-                        submit = dialog.get_by_role("button", name="Validate and upload")
+                        section = page.locator(f"#{panel}")
+                        if panel != "firmware-library":
+                            section.get_by_text("Add a signed image", exact=True).click()
+                        upload = section.locator(".image-upload")
+                        submit = upload.get_by_role("button", name="Validate and upload")
                         expect(submit).to_be_disabled()
-                        dialog.locator("input").set_input_files(
+                        upload.locator("input").set_input_files(
                             {"name": "invalid.bin", "mimeType": "application/octet-stream", "buffer": b"invalid"}
                         )
                         expect(submit).to_be_enabled()
                         submit.click()
-                        expect(dialog.get_by_role("status")).to_contain_text("Upload failed")
-                        page.keyboard.press("Escape")
-                        expect(add).to_be_focused()
+                        expect(upload.get_by_role("status")).to_contain_text("Upload failed")
+                        upload.locator("input").set_input_files([])
+                        expect(submit).to_be_disabled()
+                        expect(upload.get_by_role("status")).to_be_hidden()
                     offer_image(page, "a" * 64)
                     assert "browser-fixture" in page.locator("#download-image").inner_text()
                     assert "Stand 1" in page.locator("#download-stand").inner_text()

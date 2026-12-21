@@ -7,8 +7,6 @@ import {
   imageLabel,
   path,
   shortHash,
-  slotSize,
-  uploadImage,
   stateLabel,
   queueAttemptLabel,
   targetLabel,
@@ -19,6 +17,7 @@ import {
   type Rollout,
 } from "./firmwareApi";
 import { UsbSetup } from "./UsbSetup";
+import { ImageUpload } from "./ImageUpload";
 import { FleetSummary } from "./FleetSummary";
 import { count } from "./model";
 
@@ -37,70 +36,8 @@ function eligible(t: Target) {
 function reasons(t: Target) {
   return t.reasons.join(" ") + (t.trial_capable ? "" : " Firmware needs the trial-capable USB upgrade.");
 }
-type OnAdded = (image: Image) => void;
-
-function Upload({ refresh, onAdded, close }: {
-  refresh: () => Promise<Image[] | null>;
-  onAdded: OnAdded;
-  close: () => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [file, select] = useState<File>();
-  const [busy, setBusy] = useState(false);
-  const [error, report] = useState("");
-  useEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
-  async function upload() {
-    if (!file || busy) return;
-    setBusy(true);
-    report("");
-    try {
-      const { sha256 } = await uploadImage(file);
-      const images = await refresh();
-      const image = images?.find((i) => i.sha256 === sha256);
-      if (!image) {
-        report("Upload complete. Reopen Firmware images to check the library.");
-        return;
-      }
-      onAdded(image);
-      dialog.current?.close();
-    } catch (e) {
-      report(`Upload failed: ${message(e)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <dialog ref={dialog} aria-labelledby="upload-title" onClose={close}
-      onCancel={(e) => { if (busy) e.preventDefault(); }}>
-      <form id="firmware-upload" onSubmit={(e) => {
-        e.preventDefault();
-        void upload();
-      }}>
-        <h2 className="section" id="upload-title">Add signed image</h2>
-        <div>Upload to the firmware library. This won't update any stands.</div>
-        <label className="grid gap-1">
-          Signed ESP32-C3 .bin file
-          <input type="file" accept=".bin" required disabled={busy} onChange={(e) => {
-            select(e.target.files?.[0]);
-            report("");
-          }} />
-          <span className="text-muted-foreground">Maximum size: {slotSize}</span>
-        </label>
-        <div role="status" className="empty:hidden">{busy ? "Validating image…" : error}</div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="default" disabled={busy || !file}>Validate and upload</Button>
-          <Button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Cancel</Button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
-
-function Library({ images, refresh, error, addImage }: ImageLibrary) {
+function Library(library: ImageLibrary) {
+  const { images, refresh, error, uploading } = library;
   const [busy, setBusy] = useState(false);
   const [status, report] = useState("");
   async function remove(i: Image) {
@@ -126,10 +63,8 @@ function Library({ images, refresh, error, addImage }: ImageLibrary) {
       <FleetSummary icon="image" title="Firmware images">
         {error ? "Unavailable" : count(images.length, "image")}
       </FleetSummary>
-      <Button variant="default" disabled={busy} onClick={() => addImage(({ version, sha256 }) =>
-        report(`Verified firmware ${version}. SHA-256: ${sha256}`))}>
-        Add signed image
-      </Button>
+      <ImageUpload {...library} uploading={busy || uploading} onAdded={({ version, sha256 }) =>
+        report(`Verified firmware ${version}. SHA-256: ${sha256}`)} />
       <p id="firmware-result" role="status">
         {status}
       </p>
@@ -140,13 +75,13 @@ function Library({ images, refresh, error, addImage }: ImageLibrary) {
           images.map((i) => (
             <li key={i.sha256}>
               <div>
-                <strong>{i.version}</strong> · Signature verified
+                <strong>{i.version}</strong> · {i.usb_recovery ? "USB and network" : "Network only"}
                 <div className="text-muted-foreground">
-                  {i.size.toLocaleString("en-US")} bytes · {i.usb_recovery ? "USB and network" : "Network only"}
+                  {i.size.toLocaleString("en-US")} bytes · Signature verified
                 </div>
                 <Fingerprint sha={i.sha256} />
               </div>
-              <Button disabled={busy} onClick={() => remove(i)}>
+              <Button disabled={busy || uploading} onClick={() => remove(i)}>
                 Delete image
               </Button>
             </li>
@@ -351,11 +286,8 @@ function useLibrary(active: boolean) {
 
 export function Firmware({ active }: { active: boolean }) {
   const { images, libraryError, refresh } = useLibrary(active);
-  const [onAdded, setOnAdded] = useState<OnAdded>();
-  function addImage(callback: OnAdded) {
-    setOnAdded(() => callback);
-  }
-  const library = { images, refresh, error: libraryError, addImage };
+  const [uploading, setUploading] = useState(false);
+  const library = { images, refresh, error: libraryError, uploading, setUploading };
   const [image, chooseImage] = useState("");
   const [stand, chooseStand] = useState("");
   const [history, showHistory] = useState(false);
@@ -424,7 +356,6 @@ export function Firmware({ active }: { active: boolean }) {
   }
   return (
     <>
-      {onAdded && <Upload refresh={refresh} onAdded={onAdded} close={() => setOnAdded(undefined)} />}
       <UsbSetup {...library} />
       <Library {...library} />
       <details id="firmware-updates" ref={updates}>
@@ -437,14 +368,7 @@ export function Firmware({ active }: { active: boolean }) {
           ))}
         </ol>
         <fieldset className="m-0 border-none p-0" disabled={busy}>
-          {starting && (
-            <div>
-              {!sha && <p>{libraryError || "Add a signed image to check which stands can update."}</p>}
-              <Button variant={sha ? "outline" : "default"} onClick={() => addImage((i) => chooseImage(i.sha256))}>
-                Add signed image
-              </Button>
-            </div>
-          )}
+          {starting && !sha && libraryError && <p>{libraryError}</p>}
           <form
             id="firmware-download"
             hidden={!starting || !sha}
@@ -452,7 +376,7 @@ export function Firmware({ active }: { active: boolean }) {
             onSubmit={(e) => {
               e.preventDefault();
               if (
-                confirm(
+                !uploading && confirm(
                   "Update this playing stand? It will reboot after download. The selected image may be an older build; downgrades use the same safeguards.",
                 )
               )
@@ -498,12 +422,18 @@ export function Firmware({ active }: { active: boolean }) {
               type="submit"
               id="download-start"
               disabled={
-                checkedImage !== sha || !!rollout?.active || !!attempt?.file || !mac || !sha || !!statusError || busy
+                uploading || checkedImage !== sha || !!rollout?.active || !!attempt?.file || !mac || !sha || !!statusError || busy
               }
             >
               {first ? `Update Stand ${first.number}` : "Start update"}
             </Button>
           </form>
+          {starting && (
+            <details open={!sha}>
+              <summary>Add a signed image</summary>
+              <ImageUpload {...library} onAdded={(i) => chooseImage(i.sha256)} />
+            </details>
+          )}
           <div id="download-status" role="status" hidden={!!queued && !statusError && attempt?.state !== "unknown"}>
             {statusError || (attempt ? (
               <>

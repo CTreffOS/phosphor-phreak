@@ -5,7 +5,8 @@ export type ImageLibrary = {
   images: Image[];
   refresh: () => Promise<Image[] | null>;
   error: string;
-  addImage: (onAdded: (image: Image) => void) => void;
+  uploading: boolean;
+  setUploading: (busy: boolean) => void;
 };
 export type Target = Device & { reasons: string[]; trial_capable: boolean };
 type AttemptState =
