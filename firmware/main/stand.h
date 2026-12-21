@@ -163,6 +163,27 @@ bool stand_import_wifi(StandProfile *network, const uint8_t *record, size_t len,
                        bool (*erase)(const void *), bool (*remember)(const uint8_t *));
 bool stand_setup_allowed(bool has_key, bool pending);
 
+enum { STAND_BLOB_MISSING = -1, STAND_BLOB_ERROR = -2 };
+typedef int (*StandReadBlob)(const char *, uint8_t *, size_t);
+typedef struct {
+  void *context;
+  bool (*identity)(void *, uint16_t *);
+  StandReadBlob read;
+  bool (*import_wifi)(void *, uint8_t *);
+  uint16_t (*number)(void);
+  int64_t (*now)(void);
+} StandStartup;
+bool stand_startup(Stand *s, uint8_t level, const StandStartup *ops, const char **error);
+
+typedef struct {
+  bool valid, unregistered, selected, ota0;
+  StandReadBlob read;
+  bool (*selectors_initial)(void);
+  bool (*keys_absent)(void);
+  bool (*bootstrap)(const uint8_t *, bool, bool, bool, bool);
+} StandUsbBoot;
+bool stand_boot_usb(const uint8_t *marker, const StandUsbBoot *boot);
+
 size_t stand_size(void);
 void stand_init(Stand *s, const uint8_t mac[6]);
 
