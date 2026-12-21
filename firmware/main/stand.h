@@ -1,14 +1,11 @@
 #pragma once
-/* Stand logic core: the stand's decisions in plain C, with no ESP-IDF calls.
- * The firmware shell forwards events into it and sends the frames it renders
- * to the strip; the host tests load the same code (tests/stand_harness.py).
- *
- * Times are µs. "Local" is the stand's own timer (esp_timer); "Manager" time is
+/* Times are µs. "Local" is the stand's own timer (esp_timer); "Manager" time is
  * Unix time as the Manager reports it. Not thread-safe: the shell serialises
  * calls. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "engine.h"
 
 /* Complete signed slot image. The verifier must authenticate the image
  * against the running application's key, never a key supplied by the Manager. */
@@ -24,12 +21,8 @@ bool stand_trial_expired(int64_t local);
 
 enum {
   STAND_PIXELS = 12,
-  STAND_FRAME_US = 25000,
   /* A stand polls the Manager every 5 s. */
   STAND_POLL_US = 5000000,
-  STAND_CLOCK_WINDOW = 8,
-  /* The frequency fit's samples: 10 min of polls and a margin. */
-  STAND_FIT_SAMPLES = 600000000 / STAND_POLL_US + 8,
   STAND_MAX_PLACES = 255,
   STAND_MAX_CUES = 32,
   STAND_MAX_SHOW = 14 + 8 * STAND_MAX_PLACES + 13 * STAND_MAX_CUES,
@@ -57,77 +50,13 @@ typedef enum {
   STAND_POLL_REFUSED,
 } StandPoll;
 
-/* One poll exchange: Manager − local time at the local midpoint `mid`. */
 typedef struct {
-  int64_t mid, offset, rtt;
-} StandSample;
-
-/* The clock a stand plays by, from local time `local` on: Manager time
- * `manager` there, running `drift_ppb` off the local timer, plus a slew of
- * `slew_ppb` until local time `slew_until`. */
-typedef struct {
-  int64_t local, manager, slew_until;
-  int32_t drift_ppb, slew_ppb;
-} StandClock;
-
-/* A release the stand holds: PP01 bytes and its start time (Manager µs). It
- * takes over the strip at `takes_over` (Manager µs): its start time, or when
- * it arrived if that had passed. Once `started`, it stays on even if the clock
- * steps back. Empty while `size` is 0. */
-typedef struct {
-  uint8_t pp01[STAND_MAX_SHOW];
-  uint16_t size;
-  uint32_t length_ms;
-  int64_t start_time, takes_over;
-  bool started;
-} StandRelease;
-
-typedef struct {
+  Playback playback;
+  StandDisplay display;
   uint8_t mac[6];
-  /* The release playing, and the newest one, which takes over from it. */
-  StandRelease playing, next;
-  uint8_t test[STAND_MAX_TEST];
-  uint8_t test_xy[2];
-  size_t test_size;
-  uint32_t test_length_ms, test_seen;
-  int64_t test_from;
-  uint64_t test_release;
-  /* Identify runs from local time `identify_from`. `identify_seen` is the
-   * Manager's counter as last seen, once `answered` since boot. */
-  int64_t identify_from;
+  uint32_t test_seen;
   uint32_t identify_seen;
   bool answered;
-  /* The stand number (0 without one), shown from local time `number_from`. */
-  uint16_t number;
-  int64_t number_from;
-  /* Whether a time sample has set the clock since boot. */
-  bool synced;
-  /* Whether the setup hotspot runs: then the strip holds the stand number. */
-  bool hotspot;
-  /* The last eight exchanges under 200 ms, oldest overwritten first. One
-   * over 2x the window's minimum keeps only its round trip, so a lasting rise
-   * in latency becomes the new minimum; `usable` marks the others. */
-  StandSample window[STAND_CLOCK_WINDOW];
-  uint8_t window_count, window_next;
-  bool usable[STAND_CLOCK_WINDOW];
-  /* 2x the window's minimum round trip: the slowest exchange accepted next. */
-  int64_t rtt_limit;
-  /* Samples for the frequency fit: those within 2x the window's minimum,
-   * the most recent kept however old, so a fit spans an outage. */
-  StandSample fit[STAND_FIT_SAMPLES];
-  uint8_t fit_count, fit_next;
-  /* How fast the offset changes, in ns per second of local time (ppb). */
-  int32_t drift_ppb;
-  bool fitted; /* whether drift_ppb has been fitted yet */
-  /* The window's best sample. */
-  StandSample best;
-  /* The clock played by: `before` until local time `change_at`, then `after`.
-   * The latest step, at `stepped_at`, faded out before and in after it if
-   * `seek_fade`. */
-  StandClock before, after;
-  int64_t change_at, stepped_at;
-  bool seek_fade;
-  uint8_t level; /* percent */
   /* Volatile download progress: never resumed after a reboot. */
   uint32_t download_seen, download_size, download_offset;
   int64_t download_progress_at;
@@ -211,7 +140,7 @@ void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3, int64_t t4,
 int64_t stand_manager_time(const Stand *s, int64_t local);
 
 /* The local time of the next frame after `local`: frames fall every
- * STAND_FRAME_US of Manager time, so every stand shows them together. */
+ * 25 ms of Manager time, so every stand shows them together. */
 int64_t stand_next_frame(const Stand *s, int64_t local);
 
 /* At boot: the identity record's stand number and whether it holds a key

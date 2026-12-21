@@ -8,7 +8,7 @@
 FROM rust:1.100.1-slim AS engine
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
-COPY firmware/engine.rs firmware/build-engine.sh firmware/Cargo.toml firmware/Cargo.lock firmware/
+COPY firmware/engine.rs firmware/clock.rs firmware/playback.rs firmware/build-engine.sh firmware/Cargo.toml firmware/Cargo.lock firmware/
 RUN sh firmware/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
 RUN sh firmware/build-engine.sh
 
@@ -24,7 +24,8 @@ RUN rustup target add riscv32imc-unknown-none-elf
 ARG FIRMWARE_VERSION=
 WORKDIR /src
 COPY manager/stand_name.py manager/
-COPY firmware/CMakeLists.txt firmware/engine.rs firmware/Cargo.toml firmware/Cargo.lock firmware/partitions.csv \
+COPY firmware/CMakeLists.txt firmware/engine.rs firmware/clock.rs firmware/playback.rs \
+     firmware/Cargo.toml firmware/Cargo.lock firmware/partitions.csv \
      firmware/provision.py firmware/sdkconfig.defaults firmware/web_bundle.py firmware/
 COPY firmware/main firmware/main
 RUN bash -c '. /opt/esp/idf/export.sh && \
