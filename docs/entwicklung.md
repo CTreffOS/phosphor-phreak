@@ -48,6 +48,10 @@ voraus). `just --list` zeigt alle Rezepte:
   z. B. `just flash-loop --bundle firmware-0.4.0.zip --public-key /pfad/firmware_public.pem --port /dev/ttyACM0`.
 - `just upgrade /dev/ttyACM0` spielt den signierten Build per USB auf einen
   bereits eingerichteten Stand.
+- `just tag v0.5.0` zeigt die letzten drei Commits von `upstream/main` und
+  erstellt und pusht nach Bestätigung den Firmware-Tag (siehe
+  [In GitHub Actions signieren](firmware.md#in-github-actions-signieren)).
+  Ein anderer Remote-Name: `just upstream=NAME tag v0.5.0`.
 
 Version und Schlüsselverzeichnis kannst du beim Aufruf setzen, etwa mit
 `just idf=idf.py version=0.4.1 firmware` oder

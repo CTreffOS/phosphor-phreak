@@ -121,6 +121,12 @@ Tag, Commit und Workflow prüfen: es gibt danach keine zweite Freigabe und keine
 manuellen Workflow-Dispatch. Die Firmware-Version entspricht dem Tag ohne `v`,
 das signierte Manifest enthält den vollständigen Quell-Commit.
 
+Den Tag mit `just tag v0.5.0` erstellen: Das Rezept prüft das Format, holt
+`main` vom Remote `upstream` (muss auf `CTreffOS/phosphor-phreak` zeigen),
+zeigt die letzten drei Commits und erstellt und pusht den annotierten Tag erst,
+wenn der Tagname zur Bestätigung erneut eingegeben wird. Tags aus einem Fork
+oder per Pull Request lösen keinen Release aus.
+
 Im Lauf **Firmware release** baut `firmware-build` ohne Secrets,
 `firmware-sign` signiert Anwendung und vollständiges Bundle, und der getrennte
 Veröffentlichungsjob lädt genau dieses Bundle in den GitHub Release und Manager.
