@@ -118,9 +118,11 @@ def upload(db, body, pem):
         raise ValueError("Invalid base64 application image.") from None
     version = validate(image, pem)
     digest = hashlib.sha256(image).hexdigest()
-    reserved = db.execute("SELECT sha256 FROM firmware_bundles WHERE version = ?", (version,)).fetchone()
-    if reserved and reserved["sha256"] != digest:
-        raise ValueError("Firmware version is permanently reserved for a different bundle.")
+    # Pre-bundle databases may already have several identities for this version.
+    history = {row["sha256"] for row in db.execute(
+        "SELECT sha256 FROM firmware_images WHERE version = ?", (version,))}
+    if history and digest not in history:
+        raise ValueError("Firmware version is permanently reserved for different image bytes.")
     db.execute("INSERT OR IGNORE INTO firmware_images VALUES (?, ?, ?)", (digest, version, len(image)))
     added = db.execute("INSERT OR IGNORE INTO firmware_files VALUES (?, ?)", (digest, image))
     return {"sha256": digest, "version": version, "size": len(image)}, added.rowcount

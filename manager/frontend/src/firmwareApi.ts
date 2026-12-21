@@ -92,7 +92,7 @@ export const targetLabel = (target: QueueItem) =>
     ? stateLabel("skipped")
     : queueAttemptLabel(target.attempt_state || target.state);
 
-export async function uploadImage(file: File) {
+export async function uploadBundle(file: File) {
   if (file.size > 3 * 1024 * 1024) throw new Error("Signed firmware bundle exceeds 3 MiB.");
   const bundle = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();

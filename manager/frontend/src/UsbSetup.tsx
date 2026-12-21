@@ -1,14 +1,15 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { message } from "./api";
-import { uploadImage, type Image } from "./firmwareApi";
+import { uploadBundle, type Image } from "./firmwareApi";
 import { loadUsbLibrary, install } from "./usb";
 
+const usbBundle = (image: Image) => image.bundle && image.usb_recovery;
 type Props = { images: Image[]; refresh: () => Promise<Image[] | null>; error: string };
 export function UsbSetup({ images, refresh, error }: Props) {
   const [usb, ready] = useState<Awaited<ReturnType<typeof loadUsbLibrary>>>();
   const [selected, choose] = useState("");
-  const bundles = images.filter((i) => i.bundle && i.usb_recovery);
+  const bundles = images.filter(usbBundle);
   const missing = !bundles.some((i) => i.sha256 === selected);
   const [busy, setBusy] = useState(false);
   const [status, report] = useState("");
@@ -16,8 +17,8 @@ export function UsbSetup({ images, refresh, error }: Props) {
     if (busy) return;
     if (usb) {
       const list = await refresh();
-      if (list && !list.some((i) => i.sha256 === selected && i.bundle && i.usb_recovery))
-        choose(list.find((i) => i.bundle && i.usb_recovery)?.sha256 ?? "");
+      if (list && !list.some((i) => i.sha256 === selected && usbBundle(i)))
+        choose(list.find(usbBundle)?.sha256 ?? "");
       return;
     }
     if (!window.isSecureContext || !navigator.serial) {
@@ -29,7 +30,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
     try {
       const [library, list] = await Promise.all([loadUsbLibrary(), refresh()]);
       if (!list) return;
-      choose(list.find((i) => i.bundle && i.usb_recovery)?.sha256 ?? "");
+      choose(list.find(usbBundle)?.sha256 ?? "");
       ready(library);
       report("USB support ready. Choose a signed firmware bundle and plug in one stand.");
     } catch {
@@ -42,15 +43,15 @@ export function UsbSetup({ images, refresh, error }: Props) {
     setBusy(true);
     report("Uploading to the firmware library…");
     try {
-      const { sha256, version } = await uploadImage(file);
+      const { sha256, version } = await uploadBundle(file);
       const list = await refresh();
       const image = list?.find((i) => i.sha256 === sha256);
       if (!image) {
         report("Could not find the uploaded bundle in the library.");
         return;
       }
-      if (image.bundle && image.usb_recovery) choose(sha256);
-      report(image.bundle && image.usb_recovery
+      if (usbBundle(image)) choose(sha256);
+      report(usbBundle(image)
         ? `Firmware ${version} is in the library and selected.`
         : `Firmware ${version} is in the library, but can't be installed over USB.`);
     } catch (error) {

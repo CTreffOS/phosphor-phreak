@@ -84,7 +84,10 @@ Die Partitionstabelle enthält genau die fünf Einträge aus
 Typen, Untertypen, Adressen, Größen und Flags `0`. Ein vorhandener ESP-IDF-
 MD5-Prüfeintrag muss stimmen; der Rest ist `0xff`. Die Anwendung muss sämtliche
 bisherigen Signatur-, Chip-, Projekt-, Slot- und Wiederherstellungsprüfungen
-erfüllen, einschließlich `PP-USB-RECOVERY-PROTOCOL-4`. Eine Manifest-Signatur
+erfüllen, einschließlich `PP-USB-RECOVERY-PROTOCOL-4`. Der ESP32-C3-Bootloader
+braucht einen ESP-IDF-Bootloader-Deskriptor im DRAM, gültige RAM-Segmente,
+einen Einsprungpunkt im geladenen IRAM, eine gültige Prüfsumme und den
+angehängten SHA-256-Digest ohne weitere Daten. Eine Manifest-Signatur
 beweist nicht, dass ein Bootloader auf unbekannter Hardware funktioniert.
 
 `manifest.sig` enthält genau die rohe 384-Byte-Signatur über sämtliche Bytes

@@ -5,7 +5,7 @@ import { usePoll } from "./usePoll";
 import {
   download,
   path,
-  uploadImage,
+  uploadBundle,
   stateLabel,
   queueAttemptLabel,
   targetLabel,
@@ -55,7 +55,7 @@ function Library({ images, refresh, error }: { images: Image[]; refresh: () => v
           setBusy(true);
           report("Validating…");
           try {
-            const { version, sha256 } = await uploadImage(new FormData(form).get("image") as File);
+            const { version, sha256 } = await uploadBundle(new FormData(form).get("image") as File);
             report(`Verified firmware ${version} in library. SHA-256: ${sha256}`);
             form.reset();
             refresh();

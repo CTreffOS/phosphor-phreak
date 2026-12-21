@@ -32,6 +32,7 @@ class Rollout(Confirmation):
 
     def test_bundle_migration_preserves_duplicate_legacy_versions_and_rollout_history(self):
         import base64
+        import hashlib
         import sqlite3
 
         from test_manager_bundles import bundle
@@ -40,10 +41,10 @@ class Rollout(Confirmation):
         rollout_id, _ = self.setup_queue()
         self.assertEqual(self.control(rollout_id, "stop").status_code, 200)
         legacy = sign(application(usb4=True), self.key)
-        imported = self.client.post("/api/firmware", headers=OPERATOR,
-                                   json={"image": base64.b64encode(legacy).decode()})
-        self.assertEqual(imported.status_code, 201)
-        second = imported.json()["sha256"]
+        second = hashlib.sha256(legacy).hexdigest()
+        with sqlite3.connect(self.database) as db:
+            db.execute("INSERT INTO firmware_images VALUES (?, ?, ?)", (second, "0.4.0", len(legacy)))
+            db.execute("INSERT INTO firmware_files VALUES (?, ?)", (second, legacy))
         self.assertEqual(self.client.post(f"/api/firmware/{second}/delete",
                                          headers=OPERATOR, json={}).status_code, 200)
         before_images = self.client.get("/api/firmware").json()

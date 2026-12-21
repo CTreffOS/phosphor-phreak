@@ -1,6 +1,7 @@
 """Protected-tag publication CLI. Never builds, signs, or replaces an asset."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -18,7 +19,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def request(url, token, method="GET", data=None, content_type="application/json",
-            accept="application/vnd.github+json"):
+            accept="application/vnd.github+json", *, statuses=None):
     headers = {
         "Accept": accept,
         "X-GitHub-Api-Version": "2022-11-28", "Content-Type": content_type,
@@ -27,6 +28,8 @@ def request(url, token, method="GET", data=None, content_type="application/json"
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     with urllib.request.build_opener(NoRedirect).open(req, timeout=60) as response:
+        if statuses and response.status not in statuses:
+            raise ValueError(f"Unexpected HTTP status {response.status}.")
         data = response.read(4 * 1024 * 1024 + 1)
         if len(data) > 4 * 1024 * 1024:
             raise ValueError("Oversized HTTP response.")
@@ -126,6 +129,19 @@ def download_asset(asset):
         return request(location, None, accept="application/octet-stream")
 
 
+def require_immutable_releases():
+    # GITHUB_TOKEN lacks Administration: read. Use the scoped token only here.
+    token = os.environ.get("FIRMWARE_SETTINGS_TOKEN")
+    if not token:
+        raise ValueError("Configure FIRMWARE_SETTINGS_TOKEN to check immutable releases.")
+    try:
+        settings = json.loads(request(api_url("/immutable-releases"), token, statuses=(200,)))
+    except (OSError, ValueError) as error:
+        raise ValueError("Cannot confirm immutable releases; check repository settings and read access.") from error
+    if not isinstance(settings, dict) or settings.get("enabled") is not True:
+        raise ValueError("Enable GitHub immutable releases before publishing firmware.")
+
+
 def publish(tag, commit, bundle, public_key):
     from firmware.bundle import verify
 
@@ -135,9 +151,11 @@ def publish(tag, commit, bundle, public_key):
         result = verify(data, pem)
         if result["version"] != tag[1:] or result["source_commit"] != commit:
             raise ValueError("Bundle version/source does not match the authorized tag.")
-        return data
+        return result
 
-    candidate = checked(bundle.read_bytes()) if bundle.exists() else None
+    candidate = bundle.read_bytes() if bundle.exists() else None
+    if candidate is not None:
+        checked(candidate)
     release = release_for(tag)
     if release is None:
         if candidate is None:
@@ -158,10 +176,12 @@ def publish(tag, commit, bundle, public_key):
             release = api(f"/releases/{release['id']}")
         if download_asset(release_asset(release, tag)) != candidate:
             raise ValueError("Existing Release asset differs; never overwrite it.")
+        require_immutable_releases()
         release = api(f"/releases/{release['id']}", "PATCH", {"draft": False})
     if release.get("immutable") is not True:
         raise ValueError("Enable GitHub immutable releases; refusing Manager delivery of a mutable Release.")
-    durable = checked(download_asset(release_asset(release, tag)))
+    durable = download_asset(release_asset(release, tag))
+    verified = checked(durable)
     if candidate is not None and durable != candidate:
         raise ValueError("Published Release differs from the signed artifact; never overwrite it.")
     url, token = os.environ["MANAGER_FIRMWARE_UPLOAD_URL"], os.environ["MANAGER_FIRMWARE_UPLOAD_TOKEN"]
@@ -172,8 +192,15 @@ def publish(tag, commit, bundle, public_key):
                 parsed.scheme == "http" and parsed.hostname == "127.0.0.1"))):
         raise ValueError("Configure the full HTTPS Manager bundle upload endpoint and dedicated token.")
     try:
-        request(url, token, "POST", durable, "application/zip", "application/json")
-    except OSError as error:
+        receipt = json.loads(request(url, token, "POST", durable, "application/zip",
+                                     "application/json", statuses=(200, 201)))
+        if (not isinstance(receipt, dict) or receipt.get("bundle") is not True
+                or receipt.get("bundle_id") != verified["identity"]
+                or receipt.get("sha256") != hashlib.sha256(verified["application"]).hexdigest()
+                or receipt.get("version") != verified["version"]
+                or receipt.get("source_commit") != verified["source_commit"]):
+            raise ValueError("Manager did not acknowledge the published firmware bundle.")
+    except (OSError, ValueError, RecursionError) as error:
         raise ValueError(
             "Manager delivery failed; immutable Release retained. Rerun failed jobs to retry "
             "the exact signed bundle (no build/sign needed)."

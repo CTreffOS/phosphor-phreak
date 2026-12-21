@@ -46,6 +46,32 @@ approval is needed and no firmware rollout starts.
       authentication, version conflicts and delivery retry in focused tests.
       Report hardware or live-deployment checks not performed.
 
+## Comments
+
+### Review follow-up against `a6cb5e1` (SPEC2, SPEC3, standards)
+
+- The local HTTP fixture reproduced publication while immutability was off.
+  GitHub's [repository endpoint](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository)
+  documents 200 with `enabled: true`, 404 when disabled and Administration
+  read permission. The delivery environment needs `FIRMWARE_SETTINGS_TOKEN`
+  scoped to this repository with that read permission. Missing confirmation
+  leaves the draft unpublished; the published Release is still checked,
+  since the two requests cannot be atomic. Existing immutable Releases
+  remain usable for retry without the settings token.
+- The CLI previously reported success for all nine invalid local receipt
+  cases. It now accepts only 200/201 with the verified bundle ID, application
+  SHA-256, version, source commit and bundle flag. Failed delivery retries
+  use the exact Release bytes. No external publication or upload was run.
+- A space-padded secret previously authorized an upload. Only one optional
+  LF or CRLF is removed now; spaces, tabs, bare CR and extra newlines fail
+  closed. Updated signing-tool pins cover both changed verifier files.
+- Review verification across tickets 01 and 02: native and WASM builds,
+  locked Ruff, 520 Python tests including local Traefik, 58 focused firmware
+  and USB checks, actionlint, design lint, frontend lint, TypeScript, six Node
+  tests, Vite build and three Chromium scripts passed. Browser checks included
+  Room assignment and Timeline playback. Docker CLI/socket unavailable;
+  hosted Actions, live repository settings and real stands remain unverified.
+
 ## Answer
 
 Implemented on `feature/firmware-bundles-02-publication` from clean integration

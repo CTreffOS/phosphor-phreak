@@ -33,9 +33,10 @@ test("USB setup and upgrade use the selected bundle's matching files", async (t)
     root + "ota-data.bin", root + "application.bin",
   ]);
   const app = bundle.fileArray.find(({ address }) => address === 0x20000)!.data;
-  const setup = setupFiles(bundle.fileArray, app, new Uint8Array([9]));
+  const setup = setupFiles(bundle.fileArray, new Uint8Array([9]));
   assert.deepEqual(setup.map(({ address }) => address), [0, 0x8000, 0xf000, 0x11000, 0x12000, 0x20000]);
   assert.deepEqual(setup[0].data, first);
+  assert.deepEqual(setup[3].data, new Uint8Array([9]));
   assert.deepEqual(setup[5].data, second);
   const upgrade = upgradeFiles(app, sha, new Uint8Array(16));
   assert.deepEqual(upgrade.map((step) => step.map(({ address }) => address)), [[0x12000], [0xf000, 0x20000]]);

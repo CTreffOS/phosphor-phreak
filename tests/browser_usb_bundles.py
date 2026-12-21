@@ -180,6 +180,9 @@ def main():
                     page.evaluate("globalThis.usbFixture.table = [0]")
                     page.get_by_role("button", name="Choose USB port and write").click()
                     expect(page.locator("#usb-setup-status")).to_contain_text("another partition layout")
+                    expect(page.locator("#usb-setup-status")).to_contain_text("matching layout")
+                    expect(page.locator("#usb-setup-status")).to_contain_text("docs/rettung.md")
+                    expect(page.locator("#usb-setup-status")).not_to_contain_text("firmware.upgrade")
                     assert len(dialogs) == dialog_count
                     expect(page.locator("#download-image option")).to_have_count(3)
                     assert not any("/static/usb/manifest.json" in url for url in requests)

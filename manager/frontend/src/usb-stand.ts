@@ -206,12 +206,10 @@ export async function inspectStand(loader: ESPLoader, table: Uint8Array) {
   return stand;
 }
 
-// A USB setup's writes: the selected bundle (bootloader, partition table,
-// boot selector, app), the chosen app in its place, the identity record, and
-// a cleared recovery marker so a signed app never finds a stale one.
-export function setupFiles(bundleFiles: FlashFile[], app: Uint8Array, identity: Uint8Array) {
+// Add identity and clear any stale recovery marker alongside the complete bundle.
+export function setupFiles(bundleFiles: FlashFile[], identity: Uint8Array) {
   return [
-    ...bundleFiles.map((file) => (file.address === APP ? { address: APP, data: app } : file)),
+    ...bundleFiles,
     { address: IDENTITY, data: identity },
     { address: RECOVERY_MARKER, data: new Uint8Array(4096).fill(0xff) },
   ].sort((a, b) => a.address - b.address);

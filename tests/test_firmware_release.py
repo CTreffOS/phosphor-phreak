@@ -16,7 +16,7 @@ import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from test_firmware_bundle import partition_table
+from test_firmware_bundle import boot_image, partition_table
 from test_manager_firmware import application
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +32,11 @@ class GitHub(BaseHTTPRequestHandler):
         state["requests"].append(("GET", self.path))
         if self.path == REPO:
             data = {"default_branch": "main"}
+        elif self.path == REPO + "/immutable-releases":
+            if self.headers.get("Authorization") != "Bearer settings-read-only":
+                self.send_error(403)
+                return
+            data = state.get("settings", {"enabled": True, "enforced_by_owner": False})
         elif self.path == REPO + "/branches/main":
             data = {"protected": state["protected"]}
         elif self.path == REPO + "/compare/" + "a" * 40 + "...main":
@@ -74,12 +79,12 @@ class GitHub(BaseHTTPRequestHandler):
             status = 201
         elif self.path == "/api/ci/firmware-bundles":
             state["deliveries"].append((dict(self.headers), data))
-            response, status = {}, state["delivery_status"]
+            response, status = state.get("receipt", {}), state["delivery_status"]
         else:
             response, status = {}, 404
         self.send_response(status)
         self.end_headers()
-        self.wfile.write(json.dumps(response).encode())
+        self.wfile.write(response if isinstance(response, bytes) else json.dumps(response).encode())
 
     def assert_draft(self, data):
         if json.loads(data) != {
@@ -124,6 +129,7 @@ class ReleaseCLI(unittest.TestCase):
                 "GITHUB_EVENT_NAME": "push", "GITHUB_REF_PROTECTED": "true",
                 "GITHUB_REF_TYPE": "tag", "GITHUB_API_URL": self.api,
                 "GITHUB_TOKEN": "github-test-token",
+                "FIRMWARE_SETTINGS_TOKEN": "settings-read-only",
             } | env, capture_output=True, text=True,
         )
 
@@ -190,7 +196,7 @@ class ReleaseCLI(unittest.TestCase):
                 serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
             (root / "phosphor_phreak.bin").write_bytes(application(usb4=True))
             (root / "bootloader").mkdir()
-            (root / "bootloader/bootloader.bin").write_bytes(b"test bootloader")
+            (root / "bootloader/bootloader.bin").write_bytes(boot_image())
             (root / "partition_table").mkdir()
             (root / "partition_table/partition-table.bin").write_bytes(partition_table())
             (root / "ota_data_initial.bin").write_bytes(b"\xff" * 8192)
@@ -206,7 +212,8 @@ class ReleaseCLI(unittest.TestCase):
                 "--key", str(key), "--source-commit", "a" * 40, "--output", str(bundle),
             ], cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(assembled.returncode, 0, assembled.stderr)
-            self.assertEqual(load(bundle, public.read_bytes())["version"], "0.4.0")
+            verified = load(bundle, public.read_bytes())
+            self.assertEqual(verified["version"], "0.4.0")
             saved = bundle.read_bytes()
             key.unlink()  # Publication and retries cannot sign.
             env = {
@@ -214,6 +221,15 @@ class ReleaseCLI(unittest.TestCase):
                 "MANAGER_FIRMWARE_UPLOAD_TOKEN": "upload-only-test-token",
             }
             args = ["publish", "--bundle", str(bundle), "--public-key", str(public)]
+            for settings in (None, {"enabled": False}, {}):
+                self.state["settings"] = settings
+                refused = self.cli(*args, **env)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("immutable releases", refused.stderr)
+                self.assertTrue(self.state["release"]["draft"])
+                self.assertFalse(self.state["deliveries"])
+                self.assertNotIn(("PATCH", REPO + "/releases/1"), self.state["requests"])
+            del self.state["settings"]
             self.state["delivery_status"] = 503
             failed = self.cli(*args, **env)
             self.assertNotEqual(failed.returncode, 0)
@@ -221,6 +237,9 @@ class ReleaseCLI(unittest.TestCase):
             self.assertTrue(self.state["release"]["immutable"])
             self.assertEqual(self.state["bundle"], saved)
             self.state["delivery_status"] = 200
+            receipt = {"bundle": True, "bundle_id": verified["identity"], "version": "0.4.0",
+                       "source_commit": "a" * 40, "sha256": hashlib.sha256(verified["application"]).hexdigest()}
+            self.state["receipt"] = receipt
             bundle.unlink()  # Expired Actions artifacts do not prevent delivery.
             retry = self.cli(*args, **env)
             self.assertEqual(retry.returncode, 0, retry.stderr)
@@ -234,6 +253,16 @@ class ReleaseCLI(unittest.TestCase):
                 ("PATCH", REPO + "/releases/1"),
                 ("POST", "/api/ci/firmware-bundles"), ("POST", "/api/ci/firmware-bundles"),
             ])
+            self.state["delivery_status"] = 201
+            self.assertEqual(self.cli(*args, **env).returncode, 0)
+            for status, body in [(202, receipt), (200, {}), (201, b"not JSON"), (200, []),
+                                 *((200, receipt | {field: "wrong"}) for field in receipt)]:
+                with self.subTest(status=status, body=body):
+                    self.state.update(delivery_status=status, receipt=body)
+                    result = self.cli(*args, **env)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Release retained", result.stderr)
+                    self.assertEqual(self.state["deliveries"][-1][1], saved)
 
     def test_conflicting_published_bundle_is_never_replaced_or_delivered(self):
         from test_firmware_bundle import bundle_files, make_bundle
@@ -248,7 +277,7 @@ class ReleaseCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             bundle, public = root / "bundle.zip", root / "public.pem"
-            bundle.write_bytes(make_bundle(private, files | {"bootloader.bin": b"changed"}))
+            bundle.write_bytes(make_bundle(private, files | {"bootloader.bin": boot_image(2)}))
             public.write_bytes(private.public_key().public_bytes(
                 serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
             result = self.cli("publish", "--bundle", str(bundle), "--public-key", str(public))
@@ -292,6 +321,8 @@ class Workflow(unittest.TestCase):
             "firmware-build", "firmware-sign", "firmware-publish")]
         self.assertNotIn("secrets.", yaml.safe_dump(build))
         self.assertNotIn("MANAGER_", yaml.safe_dump(sign))
+        self.assertNotIn("FIRMWARE_SETTINGS_TOKEN", yaml.safe_dump(sign))
+        self.assertIn("secrets.FIRMWARE_SETTINGS_TOKEN", yaml.safe_dump(publish))
         self.assertNotIn("SIGNING_KEY", yaml.safe_dump(publish))
         self.assertNotIn("actions/checkout@", yaml.safe_dump(sign))
         self.assertEqual(sign["environment"], "firmware-signing")
@@ -367,7 +398,7 @@ class Workflow(unittest.TestCase):
                 (build / name).write_text("raise RuntimeError('artifact Python executed')\n")
             (build / "phosphor_phreak.bin").write_bytes(application(usb4=True))
             for name, data in [
-                ("bootloader/bootloader.bin", b"test bootloader"),
+                ("bootloader/bootloader.bin", boot_image()),
                 ("partition_table/partition-table.bin", partition_table()),
                 ("ota_data_initial.bin", b"\xff" * 8192),
             ]:
@@ -389,7 +420,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             verified = load(root / "firmware-0.4.0.zip", public)
             self.assertEqual(verified["source_commit"], "a" * 40)
-            self.assertEqual(verified["files"]["bootloader.bin"], b"test bootloader")
+            self.assertEqual(verified["files"]["bootloader.bin"], boot_image())
             self.assertFalse(list(root.glob("firmware-key.*")))
 
 

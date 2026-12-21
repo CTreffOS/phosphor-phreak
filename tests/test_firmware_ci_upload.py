@@ -5,7 +5,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from test_firmware_bundle import bundle_files, make_bundle
+from test_firmware_bundle import boot_image, bundle_files, make_bundle
 from test_manager import ManagerTest
 
 UPLOAD = "/api/ci/firmware-bundles"
@@ -53,7 +53,8 @@ class CIUpload(ManagerTest):
         ]:
             response = self.client.post(UPLOAD, headers=headers, content=self.bundle)
             self.assertEqual(response.status_code, 401, response.text)
-        for token in ("", "too-short", "x" * 257, "x" * 32 + " space", "é" * 32):
+        for token in ("", "too-short", "x" * 257, "x" * 32 + " space", "é" * 32,
+                      " " + TOKEN, TOKEN + "\t\n", TOKEN + "\n\n", TOKEN + "\r"):
             (self.folder / "upload-token").write_text(token)
             self.client = self.start()
             self.assertEqual(self.client.post(UPLOAD, headers=HEADERS, content=self.bundle).status_code, 401)
@@ -96,7 +97,7 @@ class CIUpload(ManagerTest):
             self.assertEqual(ci.json(), manual.json())
         self.assertEqual(self.client.get("/api/firmware").json(), [])
         first = self.client.post(UPLOAD, headers=HEADERS, content=self.bundle).json()
-        conflict = make_bundle(self.key, self.files | {"bootloader.bin": b"changed support"})
+        conflict = make_bundle(self.key, self.files | {"bootloader.bin": boot_image(2)})
         self.assertEqual(self.client.post(UPLOAD, headers=HEADERS, content=conflict).status_code, 400)
         self.client.post(f"/api/firmware/{first['sha256']}/delete",
                          headers={"X-Manager": "1"}, json={})

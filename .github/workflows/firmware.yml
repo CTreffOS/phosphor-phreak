@@ -105,8 +105,8 @@ jobs:
           # Pin reviewed file bytes independently of tag or merge strategy.
           cd "$trusted"
           sha256sum -c - <<'PINS'
-          8b7a9cb215d6e11094901df7c31547410e2193b08f519d2e6410fe9e79221823  firmware/bundle.py
-          dd1473f7b15f320aaea84f8b9d95b7afcf344769ebbc31f30e8b5d205926f392  manager/firmware.py
+          452204c5eb008c858be058195a70f24ef0115004a5fd29ae5a371559800d5c05  firmware/bundle.py
+          bc070d68842347c0ec53e3623a255b72c443fb3c6e6ed7696fc302c66e7c7723  manager/firmware.py
           d69131d26b412df5110f1f0438aeeb9750c56caf1e6aab28465c9c965210c6f7  pyproject.toml
           c29db0b4c85ed4622d913d704946658255ef0a9f0d9b6caa394d472a7895005f  uv.lock
           PINS
@@ -189,6 +189,7 @@ jobs:
       - name: Publish once, require GitHub immutability, then deliver exact Release bytes
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          FIRMWARE_SETTINGS_TOKEN: ${{ secrets.FIRMWARE_SETTINGS_TOKEN }}
           SOURCE_COMMIT: ${{ needs.firmware-build.outputs.source_commit }}
           FIRMWARE_PUBLIC_KEY: ${{ vars.FIRMWARE_PUBLIC_KEY }}
           MANAGER_FIRMWARE_UPLOAD_URL: ${{ vars.MANAGER_FIRMWARE_UPLOAD_URL }}

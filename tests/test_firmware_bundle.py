@@ -11,6 +11,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from esptool.bin_image import ELFSection, ESP32C3FirmwareImage
 
 from test_manager_firmware import application, sign
 
@@ -27,10 +28,19 @@ def partition_table():
     return (data + b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(data).digest()).ljust(0xc00, b"\xff")
 
 
+def boot_image(version=1, entry=0x403cbf10, address=0x403cbf10):
+    image = ESP32C3FirmwareImage()
+    image.entrypoint = entry
+    descriptor = struct.pack("<B3xI32s24s16x", 0x50, version, b"v5.5.6", b"")
+    image.segments = [ELFSection(b".data", 0x3fcd5820, descriptor, 0),
+                      ELFSection(b".text", address, b"\x6f\0\0\0", 0)]
+    return image.save(None)
+
+
 def bundle_files(key):
     return {
         "application.bin": sign(application(usb4=True), key),
-        "bootloader.bin": b"bootloader",
+        "bootloader.bin": boot_image(),
         "partition-table.bin": partition_table(),
         "ota-data.bin": b"\xff" * 8192,
     }
@@ -81,8 +91,30 @@ class BundleTest(unittest.TestCase):
         compressed = make_bundle(self.key, self.files, compression=zipfile.ZIP_DEFLATED)
         self.assertNotEqual(data, compressed)
         self.assertEqual(verify(compressed, self.pem)["identity"], result["identity"])
-        changed = self.files | {"bootloader.bin": b"other bootloader"}
+        changed = self.files | {"bootloader.bin": boot_image(2)}
         self.assertNotEqual(verify(make_bundle(self.key, changed), self.pem)["identity"], result["identity"])
+
+    def test_signed_bootloader_must_be_an_intact_c3_ram_image(self):
+        from firmware.bundle import verify
+
+        valid = boot_image()
+
+        def redigest(body):
+            return body + hashlib.sha256(body).digest()
+
+        # esptool pads parsed segment data to four bytes; the on-disk length matters.
+        unaligned = valid[:116] + struct.pack("<I", 3) + valid[120:-32]
+        for name, bad in {
+            "garbage": b"bootloader", "truncated": valid[:31], "trailing": valid + b"\xff",
+            "chip": redigest(valid[:12] + b"\x02" + valid[13:-32]),
+            "checksum": redigest(valid[:-33] + bytes([valid[-33] ^ 1])),
+            "digest": valid[:-32] + bytes(32), "entry": boot_image(entry=0),
+            "address": boot_image(address=0x403ffffc, entry=0x403ffffc),
+            "application": application(),
+            "unaligned": redigest(unaligned),
+        }.items():
+            with self.subTest(case=name), self.assertRaisesRegex(ValueError, "bootloader"):
+                verify(make_bundle(self.key, self.files | {"bootloader.bin": bad}), self.pem)
 
     def test_cli_assembles_the_signed_build_and_verifies_its_own_output(self):
         from firmware.bundle import main, verify

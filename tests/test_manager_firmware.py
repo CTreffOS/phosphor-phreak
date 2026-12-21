@@ -100,10 +100,21 @@ class Firmware(ManagerTest):
             self.assertEqual(response.status_code, 400)
             self.assertIn("recovery", response.json()["error"].lower())
 
+    def test_legacy_version_remains_reserved_after_payload_deletion(self):
+        first = self.upload(self.image).json()
+        other = sign(application(size=8192), self.key)
+        self.assertEqual(self.upload(other).status_code, 400)
+        delete = f"{API}/{first['sha256']}/delete"
+        self.assertEqual(self.client.post(delete, headers=OPERATOR, json={}).status_code, 200)
+        self.client = self.start()
+        self.assertEqual(self.upload(other).status_code, 400)
+        self.assertEqual(self.client.get(API).json(), [])
+        self.assertEqual(self.upload(self.image).json(), first)
+
     def test_operator_can_delete_and_restore_exact_image_independently_of_version(self):
         self.assertEqual(self.upload(self.image, {}).status_code, 403)
         first = self.upload(self.image).json()
-        second = self.upload(sign(application(), self.key)).json()
+        second = self.upload(sign(application(version=b"0.4.1"), self.key)).json()
         delete = f"{API}/{first['sha256']}/delete"
         self.assertEqual(self.client.post(delete, json={}).status_code, 403)
         for path in (API, delete):
@@ -116,7 +127,7 @@ class Firmware(ManagerTest):
         self.assertEqual(self.client.get(API).json(), [first | {"usb_recovery": False}, second | {"usb_recovery": False}])
 
     def test_the_library_says_which_images_a_usb_upgrade_can_install_and_serves_them(self):
-        usb = sign(application(usb4=True), self.key)
+        usb = sign(application(usb4=True, version=b"0.4.1"), self.key)
         self.upload(self.image)
         self.upload(usb)
         listed = {i["sha256"]: i["usb_recovery"] for i in self.client.get(API).json()}

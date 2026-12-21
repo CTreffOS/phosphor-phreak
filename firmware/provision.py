@@ -83,11 +83,7 @@ class Build:
                 raise SystemExit("Signed build: use python -m firmware.upgrade on a provisioned stand.")
         except (OSError, ValueError) as e:
             raise SystemExit(f"Can't read {path}: build the firmware first ({e}).")
-        extra = args["extra_esptool_args"]
-        self.chip = extra["chip"]
-        self.before = esptool_option(extra["before"])
-        self.after = esptool_option(extra["after"])
-        self.stub = extra.get("stub", True)
+        self.chip = args["extra_esptool_args"]["chip"]
         self.write_flash_args = [
             esptool_option(a) if a.startswith("--") else a for a in args["write_flash_args"]
         ]
@@ -102,29 +98,11 @@ class Build:
             if offset < IDENTITY_OFFSET + IDENTITY_SIZE and end > IDENTITY_OFFSET:
                 raise SystemExit(f"{file.name} would overwrite the identity record.")
 
-    def connection_args(self, port):
-        args = ["--chip", self.chip]
-        if port:
-            args += ["--port", port]
-        return args + ["--before", self.before]
 
-    def write_flash(self, port, identity_file):
-        files = self.files | {IDENTITY_OFFSET: identity_file}
-        return (
-            self.connection_args(port)
-            + ["--after", self.after]
-            + ([] if self.stub else ["--no-stub"])
-            + ["write-flash", *self.write_flash_args]
-            + [a for offset in sorted(files) for a in (hex(offset), str(files[offset]))]
-        )
-
-
-class BundleBuild(Build):
+class BundleBuild:
     """A verified bundle's fixed write plan, without artifact-supplied options."""
 
     def __init__(self, bundle, directory):
-        self.chip, self.before, self.after, self.stub = "esp32c3", "default-reset", "hard-reset", True
-        self.write_flash_args = ["--flash-mode", "keep", "--flash-size", "keep", "--flash-freq", "keep"]
         self.files = {}
         for entry in bundle["manifest"]["files"]:
             path = Path(directory) / entry["name"]
@@ -133,6 +111,21 @@ class BundleBuild(Build):
         marker = Path(directory) / "recovery.bin"
         marker.write_bytes(b"\xff" * 4096)
         self.files[0x12000] = marker
+
+    def connection_args(self, port):
+        args = ["--chip", "esp32c3"]
+        if port:
+            args += ["--port", port]
+        return args + ["--before", "default-reset"]
+
+    def write_flash(self, port, identity_file):
+        files = self.files | {IDENTITY_OFFSET: identity_file}
+        return (
+            self.connection_args(port)
+            + ["--after", "hard-reset", "write-flash"]
+            + ["--flash-mode", "keep", "--flash-size", "keep", "--flash-freq", "keep"]
+            + [a for offset in sorted(files) for a in (hex(offset), str(files[offset]))]
+        )
 
 
 def read_mac(esptool, build, port):

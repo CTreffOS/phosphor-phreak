@@ -13,6 +13,8 @@ from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from esptool import FatalError
+from esptool.bin_image import ESP32C3FirmwareImage
 
 from manager.firmware import MAX_BUNDLE_SIZE, SLOT, USB_RECOVERY_MARKER, image_has_marker, validate
 
@@ -42,6 +44,32 @@ def _json_object(pairs):
 
 def _canonical(manifest):
     return json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
+def _bootloader(data):
+    try:
+        image = ESP32C3FirmwareImage(io.BytesIO(data))
+    except (FatalError, RuntimeError, TypeError, struct.error):
+        raise ValueError("Invalid ESP-IDF bootloader.") from None
+    if (image.chip_id != 5 or not image.append_digest or image.data_length + 32 != len(data)
+            or image.stored_digest != image.calc_digest or image.checksum != image.calculate_checksum()):
+        raise ValueError("Invalid ESP32-C3 bootloader chip, length, checksum or digest.")
+    # The ROM loads the second-stage bootloader into RAM before flash mapping.
+    descriptor = entry = False
+    for segment in image.segments:
+        # esptool pads segment.data on read, so check the declared length.
+        size, = struct.unpack_from("<I", data, segment.file_offs + 4)
+        start, end = segment.addr, segment.addr + size
+        region = next((name for low, high, name in image.ROM_LOADER.MEMORY_MAP
+                       if name in ("DRAM", "IRAM") and low <= start < end <= high), None)
+        if not region or start % 4 or end % 4:
+            raise ValueError("Invalid bootloader RAM segment.")
+        if region == "DRAM" and len(segment.data) >= 80 and segment.data[0] == 0x50:
+            descriptor = True  # esp_bootloader_desc_t
+        if region == "IRAM" and start <= image.entrypoint < end:
+            entry = True
+    if not descriptor or not entry or image.entrypoint % 2:
+        raise ValueError("Missing bootloader descriptor or invalid entry point.")
 
 
 def _partition_layout(data):
@@ -132,6 +160,7 @@ def verify(data: bytes, pem: bytes) -> dict:
                 or not isinstance(entry["sha256"], str)
                 or entry["sha256"] != hashlib.sha256(files[name]).hexdigest()):
             raise ValueError("Installation file name, address, size or SHA-256 mismatch.")
+    _bootloader(files["bootloader.bin"])
     _partition_layout(files["partition-table.bin"])
     if files["ota-data.bin"] != b"\xff" * 8192:
         raise ValueError("Expected erased initial OTA selector data.")

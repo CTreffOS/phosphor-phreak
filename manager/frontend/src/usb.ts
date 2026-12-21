@@ -28,7 +28,7 @@ const library = "/api/firmware";
 const refusals = {
   secured: "This stand is hardware-secured; USB setup can't write to it.",
   layout:
-    "This stand has another partition layout or foreign firmware. Use the USB upgrader (python -m firmware.upgrade).",
+    "This stand has another partition layout or foreign firmware. Both browser and offline upgrades require a matching layout. See docs/rettung.md before recovery. Stand data may be lost.",
   usbRecovery: "This image has no USB recovery. Choose an image that can be installed over USB.",
   unsigned: "This stand runs signed firmware. Choose a signed image.",
   unknown: "The Manager doesn't know this stand. Do a USB setup to give this stand a number: enter one.",
@@ -159,7 +159,7 @@ export async function install(
       const registered = await post<{ number: number; key: string }>("/api/provision", { mac, ...choice });
       number = registered.number;
       identity = identityRecord(number, registered.key, wifi);
-      steps = [setupFiles(bundle.fileArray, app, identity)];
+      steps = [setupFiles(bundle.fileArray, identity)];
     }
     writing = true;
     for (const fileArray of steps) {

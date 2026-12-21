@@ -13,12 +13,13 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from starlette.testclient import TestClient
 
 from manager.app import create_app
+from test_firmware_bundle import boot_image
 from test_manager import ManagerTest
 from test_manager_deploy import run_backup
 from test_manager_firmware import API, OPERATOR, application, sign
 
 
-def bundle(key, image=None, bootloader=b"\xe9" + bytes(4095), source_commit="a" * 40, version="0.4.0"):
+def bundle(key, image=None, bootloader=None, source_commit="a" * 40, version="0.4.0"):
     """Independent publisher fixture: sign exactly the declared manifest bytes."""
     import struct
 
@@ -31,7 +32,7 @@ def bundle(key, image=None, bootloader=b"\xe9" + bytes(4095), source_commit="a" 
                               (0, 0x11, 0x200000, 0x1e0000, b"ota_1"),
                           ]).ljust(0x1000, b"\xff")
     files = [
-        ("bootloader", "bootloader.bin", 0, bootloader),
+        ("bootloader", "bootloader.bin", 0, boot_image() if bootloader is None else bootloader),
         ("partition_table", "partition-table.bin", 0x8000, partitions),
         ("ota_data", "ota-data.bin", 0xf000, b"\xff" * 8192),
         ("application", "application.bin", 0x20000, image or sign(application(usb4=True), key)),
@@ -141,7 +142,7 @@ class Bundles(ManagerTest):
             self.client = restart()
             self.addCleanup(self.client.close)
             for changed in (
-                bundle(self.key, image=image, bootloader=b"\xe9" + bytes(8191))[0],
+                bundle(self.key, image=image, bootloader=boot_image(2))[0],
                 bundle(self.key, image=image, source_commit="b" * 40)[0],
                 bundle(self.key, image=sign(application(usb4=True, size=8192), self.key))[0],
             ):

@@ -41,6 +41,30 @@ and recovery, without an unsigned default.
 
 ## Comments
 
+### Review follow-up against `a6cb5e1` (SPEC1, SPEC4, SPEC5)
+
+- The signed manifest previously admitted arbitrary bootloader bytes. Ten
+  invalid cases reproduced this, including a different chip, a damaged digest
+  and a segment length masked by esptool padding. Verification now checks
+  the C3 RAM image, descriptor, entry point, bounds, checksum and digest.
+  Esptool generates the test images. A separate local check assembled and
+  verified all four ticket 03 ESP-IDF 5.5.6 outputs (version `0.0.0`, 20,912-byte
+  bootloader) with a disposable signing key. Hardware compatibility remains
+  unverified.
+- Legacy HTTP import returned 201 for new bytes under an existing version.
+  It now rejects that conflict before and after deletion and restart. The
+  migration fixture seeds duplicate history and confirms exact restoration
+  and unchanged rollout history.
+- Chromium reproduced the incompatible-layout message recommending an
+  equally incompatible offline upgrade. It now checks the matching-layout
+  requirement and recovery reference. The USB setup plan takes the complete
+  selected bundle and identity. The offline flash command belongs only to
+  the verified bundle; the old build reader is used solely by the exporter.
+  Browser selection shares one eligibility check, and both forms call
+  `uploadBundle`.
+
+### Original implementation
+
 - Claimed on `feature/firmware-bundles-01-signed-bundles`, based on integration
   commit `c833053306d23a4eafdb980157f0d8a02350bfc4`; clean worktree confirmed.
 - TDD seams are those approved in the spec: operator HTTP and persisted storage,

@@ -156,7 +156,8 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
     try:
         upload_token = Path(os.environ.get(
             "MANAGER_FIRMWARE_UPLOAD_TOKEN_FILE", "/run/secrets/firmware_upload_token"
-        )).read_bytes().strip()
+        )).read_bytes()
+        upload_token = upload_token.removesuffix(b"\r\n" if upload_token.endswith(b"\r\n") else b"\n")
     except OSError:
         upload_token = b""
     if not 32 <= len(upload_token) <= 256 or any(c < 33 or c > 126 for c in upload_token):
