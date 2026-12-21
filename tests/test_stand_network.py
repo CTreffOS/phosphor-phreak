@@ -20,6 +20,32 @@ NONE, C3, TEST = Stand.NETWORK_NONE, Stand.NETWORK_40C3, Stand.NETWORK_TEST
 
 
 class NetworkChoice(unittest.TestCase):
+    def test_waits_two_seconds_to_join_then_retries_every_fifteen_seconds(self):
+        wifi = Wifi(has_test=True, local=0)
+        self.assertFalse(wifi.connect_due(0))
+        wifi.scanned(True, SECOND)
+        self.assertFalse(wifi.connect_due(3 * SECOND - 1))
+        self.assertTrue(wifi.connect_due(3 * SECOND))
+        self.assertFalse(wifi.connect_due(18 * SECOND - 1))
+        self.assertTrue(wifi.connect_due(18 * SECOND))
+
+    def test_disconnect_restarts_delay_and_scan_defers_attempt(self):
+        wifi = Wifi(has_test=True, local=0)
+        wifi.scanned(False, 0)
+        self.assertTrue(wifi.connect_due(2 * SECOND))
+        wifi.dropped(5 * SECOND)
+        self.assertFalse(wifi.connect_due(7 * SECOND - 1))
+        self.assertFalse(wifi.connect_due(7 * SECOND, scanning=True))
+        self.assertTrue(wifi.connect_due(8 * SECOND))
+        self.assertFalse(wifi.connect_due(23 * SECOND, associated=True))
+
+    def test_fallback_starts_a_fresh_join_delay(self):
+        wifi = Wifi(has_test=True, local=0)
+        wifi.scanned(True, 0)
+        self.assertEqual(wifi.check(MINUTE), TEST)
+        self.assertFalse(wifi.connect_due(MINUTE + 2 * SECOND - 1))
+        self.assertTrue(wifi.connect_due(MINUTE + 2 * SECOND))
+
     def test_joins_40c3_when_it_is_visible(self):
         wifi = Wifi(has_test=True, local=0)
         self.assertTrue(wifi.scan_due(0))

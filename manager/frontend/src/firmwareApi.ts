@@ -4,6 +4,13 @@ export type Image = {
   version: string; sha256: string; size: number; usb_recovery: boolean;
   bundle?: boolean; bundle_id?: string; source_commit?: string;
 };
+export type ImageLibrary = {
+  images: Image[];
+  refresh: () => Promise<Image[] | null>;
+  error: string;
+  uploading: boolean;
+  setUploading: (busy: boolean) => void;
+};
 export type Target = Device & { reasons: string[]; trial_capable: boolean };
 type AttemptState =
   | "offered" | "downloading" | "verified" | "rebooting" | "confirming" | "unknown"
@@ -53,6 +60,10 @@ export type Status = {
   }[];
 };
 export const path = "/api/firmware";
+const bundleBytes = 3 * 1024 * 1024;
+export const bundleSize = "3 MiB";
+export const shortHash = (sha: string) => `${sha.slice(0, 12)}…`;
+export const imageLabel = (image: Image) => `${image.version} · ${shortHash(image.sha256)}`;
 export async function download(sha: string, history: boolean) {
   const read = (id: string) =>
     get<Status>(`${path}/download?sha256=${encodeURIComponent(id)}&history=${Number(history)}`);
@@ -93,7 +104,7 @@ export const targetLabel = (target: QueueItem) =>
     : queueAttemptLabel(target.attempt_state || target.state);
 
 export async function uploadBundle(file: File) {
-  if (file.size > 3 * 1024 * 1024) throw new Error("Signed firmware bundle exceeds 3 MiB.");
+  if (file.size > bundleBytes) throw new Error(`Signed firmware bundle exceeds ${bundleSize}.`);
   const bundle = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);

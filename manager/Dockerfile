@@ -7,7 +7,8 @@
 FROM rust:1.100.1-slim AS engine
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
-COPY firmware/engine.rs firmware/build-engine.sh firmware/Cargo.toml firmware/Cargo.lock firmware/
+COPY firmware/engine.rs firmware/clock.rs firmware/connectivity.rs firmware/playback.rs \
+     firmware/build-engine.sh firmware/Cargo.toml firmware/Cargo.lock firmware/
 RUN sh firmware/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
 RUN sh firmware/build-engine.sh
 

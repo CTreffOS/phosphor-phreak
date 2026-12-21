@@ -132,7 +132,7 @@ def main():
                     page.goto(base + "/#stands")
                     page.locator("#usb-setup > summary").click()
                     expect(page.locator("#usb-setup")).to_contain_text("No complete signed bundles stored.")
-                    expect(page.locator("#usb-upload")).to_be_enabled()
+                    expect(page.locator("#usb-setup .image-upload input")).to_be_enabled()
                     review = page.get_by_role("button", name="Choose USB port and review")
                     expect(review).to_be_disabled()
                     expect(page.get_by_role("tab", name="Room", exact=True)).to_be_enabled()
@@ -142,15 +142,18 @@ def main():
                     expect(page.locator("#usb-setup")).to_contain_text("No complete signed bundles stored.")
                     expect(page.locator("#usb-image option")).to_have_count(1)
                     expect(review).to_be_disabled()
-                    page.get_by_text("Import a signed firmware bundle (.zip)", exact=True).click()
-                    page.locator("#usb-upload").set_input_files({
+                    page.locator("#usb-setup").get_by_text("Import a signed firmware bundle (.zip)", exact=True).click()
+                    upload = page.locator("#usb-setup .image-upload")
+                    upload.locator("input").set_input_files({
                         "name": "signed-bundle.zip", "mimeType": "application/zip", "buffer": b"test bundle"})
+                    upload.get_by_role("button", name="Validate and upload").click()
                     expect(page.locator("#usb-setup-status")).to_contain_text("1.2.3 is in the library and selected")
                     assert uploads == [{"bundle": base64.b64encode(b"test bundle").decode()}]
-                    page.locator("#usb-upload").set_input_files({
+                    upload.locator("input").set_input_files({
                         "name": "too-large.zip", "mimeType": "application/zip",
                         "buffer": bytes(3 * 1024 * 1024 + 1)})
-                    expect(page.locator("#usb-setup-status")).to_contain_text("exceeds 3 MiB")
+                    upload.get_by_role("button", name="Validate and upload").click()
+                    expect(upload.get_by_role("status")).to_contain_text("exceeds 3 MiB")
                     assert len(uploads) == 1
                     library.append(rows[2])
                     page.locator("#usb-setup > summary").click()

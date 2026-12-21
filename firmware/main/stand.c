@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "engine.h"
 
 bool stand_trial_expired(int64_t local) { return local >= 120000000; }
 
@@ -55,45 +54,6 @@ bool stand_verify_download(const uint8_t *image, size_t size, const char *expect
       return false;
   return true;
 }
-
-enum { FADE_IN_US = 300000 };
-/* A release fades in over FADE_IN_US, after the one before fades out over
- * SWITCH_FADE_US. At boot the strip waits up to SYNC_WAIT_US for time. */
-enum { SWITCH_FADE_US = 150000, SYNC_WAIT_US = 30000000 };
-/* A poll slower than this says little about the time. */
-enum { MAX_RTT_US = 200000, WINDOW_SPAN_US = STAND_CLOCK_WINDOW * STAND_POLL_US };
-/* The frequency is fitted over the last 10 min of polls once they span 3 min:
- * a shorter span can't tell 100 ppm from a few ms of queueing, and would throw
- * away a frequency learned before an outage. A crystal is trusted to within
- * 100 ppm. */
-enum { FIT_MIN_SPAN_US = 180000000, MAX_DRIFT_PPB = 100000 };
-/* How far a fitted frequency is trusted, for weighing a sample's age. */
-enum { FITTED_DRIFT_PPB = 2000 };
-/* Errors under 125 ms are slewed at 1.6 %; larger ones step, fading out over
- * 150 ms first while a show plays. */
-enum { SLEW_LIMIT_US = 125000, SLEW_PPB = 16000000, SEEK_FADE_US = 150000 };
-
-/* The status pixel blinks 1 s in every 3 s at about 35 %. */
-enum { STATUS_PIXEL = STAND_PIXELS - 1, STATUS_US = 3000000, STATUS_ON_US = 1000000 };
-
-/* The stand number fills in from pixel 1, the ones bit, one bit every
- * 120 ms, then holds: 5.5 s in all. Fewer than 50 stands need 6 bits. */
-enum { NUMBER_BIT_US = 120000, NUMBER_US = 5500000, NUMBER_BITS = 6 };
-/* Identify: the whole strip blinks at 55, 200 ms on and off, for 1.5 s, then
- * the stand number shows; all that twice. */
-enum { BLINK_US = 1500000, BLINK_HALF_US = 200000, BLINK_LEVEL = 55,
-       IDENTIFY_US = 2 * (BLINK_US + NUMBER_US) };
-
-/* 40C3 gets this long to give an address before the test network takes over,
- * and is tried again this often from the test network. */
-enum { WIFI_JOIN_US = 60000000, WIFI_RETRY_US = 300000000 };
-/* Polls back off to this while the Manager can't be reached, and wait this
- * long after a refusal. */
-enum { MAX_BACKOFF_US = 60000000 };
-/* With no network to join, scan again this often. */
-enum { WIFI_SCAN_US = 10000000 };
-/* BOOT held this long, then released, opens the setup hotspot. */
-enum { HOTSPOT_HOLD_US = 4000000 };
 
 size_t stand_size(void) { return sizeof(Stand); }
 
@@ -327,515 +287,109 @@ void stand_download_cancel(Stand *s, uint32_t id) {
 void stand_init(Stand *s, const uint8_t mac[6]) {
   memset(s, 0, sizeof(*s));
   memcpy(s->mac, mac, 6);
-  s->level = 25;
-  s->rtt_limit = MAX_RTT_US;
-  s->number_from = s->identify_from = INT64_MIN / 2;
-}
-
-static uint64_t revision(const StandRelease *r) {
-  return r && r->size ? pp_revision(r->pp01, r->size) : 0;
-}
-
-/* This stand's x, y in release `r`, or NULL without a place. */
-static const uint8_t *place(const Stand *s, const StandRelease *r) {
-  return r && r->size ? pp_place(r->pp01, r->size, s->mac) : NULL;
-}
-
-static int64_t clock_at(const StandClock *c, int64_t local);
-
-/* The release on the strip at Manager time `manager`. Before the first time
- * sample, the stand's own clock reaches a release's start time only once the
- * boot wait is over (see stand_release). */
-static const StandRelease *shown(const Stand *s, int64_t manager) {
-  if (s->next.size && manager >= s->next.takes_over)
-    return &s->next;
-  if (s->playing.size && manager >= s->playing.takes_over)
-    return &s->playing;
-  return NULL;
-}
-
-/* Settle what has happened by `local`: a release that took over is started,
- * and the next one becomes the one playing. */
-static void settle(Stand *s, int64_t local) {
-  int64_t manager = stand_manager_time(s, local);
-  if (s->next.size && manager >= s->next.takes_over) {
-    s->playing = s->next;
-    s->next.size = 0;
-    s->playing.started = true;
-  } else if (s->playing.size && manager >= s->playing.takes_over) {
-    s->playing.started = true;
-  }
-}
-
-/* Whether this stand shows a release at `local`, rather than no release. */
-static bool showing(const Stand *s, int64_t local) {
-  return place(s, shown(s, stand_manager_time(s, local))) != NULL;
-}
-
-/* When a release starting at `start_time`, named at `local`, takes over. */
-static int64_t takeover(const Stand *s, int64_t start_time, int64_t local) {
-  /* Manager time as now known, even while a step waits to be shown. */
-  int64_t manager = clock_at(&s->after, local);
-  if (start_time >= manager)
-    return start_time;
-  if (!showing(s, local))
-    return manager;
-  /* Fade out first, or finish a fade-out already under way. */
-  int64_t faded = manager + SWITCH_FADE_US;
-  if (s->next.size && s->next.takes_over > manager && s->next.takes_over < faded)
-    return s->next.takes_over;
-  return faded;
-}
-
-static void hold(StandRelease *r, const uint8_t *pp01, size_t n, uint32_t length,
-                 int64_t start_time, int64_t takes_over) {
-  memcpy(r->pp01, pp01, n);
-  r->size = (uint16_t)n;
-  r->length_ms = length;
-  r->start_time = start_time;
-  r->takes_over = takes_over;
-  r->started = false;
+  s->display.level = 25;
+  s->display.number_from = s->display.identify_from = INT64_MIN / 2;
+  if (!pp_playback_init(&s->playback, sizeof(s->playback), mac))
+    abort();
 }
 
 bool stand_release(Stand *s, const uint8_t *pp01, size_t n, int64_t start_time,
                    int64_t local) {
-  uint32_t length = n <= STAND_MAX_SHOW ? pp_length(pp01, n) : 0;
-  if (!length)
-    return false;
-  const StandRelease *newest = s->next.size ? &s->next : &s->playing;
-  if (newest->size == n && newest->start_time == start_time &&
-      !memcmp(newest->pp01, pp01, n))
-    return true;
-  settle(s, local);
-  if (!s->synced && !s->playing.size && !s->next.size) {
-    /* No time yet: play it from its beginning once the boot wait is over,
-     * on the stand's own clock, until a time sample steps it into place. */
-    int64_t begin = local > SYNC_WAIT_US ? local : SYNC_WAIT_US;
-    s->before = s->after = (StandClock){.local = begin, .manager = start_time,
-                                        .slew_until = begin};
-    s->change_at = 0;
-    hold(&s->playing, pp01, n, length, start_time, start_time);
-    return true;
-  }
-  hold(&s->next, pp01, n, length, start_time, takeover(s, start_time, local));
-  return true;
+  return pp_release(&s->playback, pp01, n, start_time, local);
 }
 
-void stand_stop(Stand *s) { s->playing.size = s->next.size = 0; }
+void stand_stop(Stand *s) { pp_stop(&s->playback); }
 
 void stand_device_test(Stand *s, const char *boot, const char *offered_boot,
                        uint32_t id, const uint8_t *pp01, size_t n,
                        int64_t ttl, int64_t t1, int64_t local) {
   if (strcmp(boot, offered_boot) || id < s->test_seen)
     return;
-  if (!pp01) {
+  if (pp01 && (id == s->test_seen || ttl <= 0 || ttl > 15000000 ||
+               local < t1 || local - t1 >= ttl))
+    return;
+  if (pp_device_test(&s->playback, pp01, n, local))
     s->test_seen = id;
-    s->test_size = 0;
-    return;
-  }
-  /* Charge the whole round trip against the offer, even before clock sync. */
-  if (id == s->test_seen || ttl <= 0 || ttl > 15000000 || local < t1 ||
-      local - t1 >= ttl || n > sizeof(s->test))
-    return;
-  uint32_t length = pp_length(pp01, n);
-  const uint8_t *spot = length ? pp_test_place(pp01, n, s->mac) : NULL;
-  if (!spot)
-    return;
-  memcpy(s->test_xy, spot, sizeof(s->test_xy));
-  memcpy(s->test, pp01, n);
-  s->test_size = n;
-  s->test_length_ms = length;
-  s->test_seen = id;
-  s->test_from = local;
-  s->test_release = revision(shown(s, stand_manager_time(s, local)));
-}
-
-static int64_t test_remaining(const Stand *s, int64_t local) {
-  int64_t elapsed = local - s->test_from;
-  return s->test_size && elapsed >= 0 && elapsed < 120000000 &&
-         revision(shown(s, stand_manager_time(s, local))) == s->test_release
-             ? 120000000 - elapsed : 0;
-}
-
-/* Each exchange bounds the offset by its midpoint +/- half its RTT.
- * Project those intervals to the newest poll. The width of their intersection
- * is concave in drift: its slope is the age of the tightest upper bound
- * minus the age of the tightest lower bound. Find the middle of the range
- * maximizing this width, so queuing on either path has little influence. */
-static int32_t fit_edge(const Stand *s, const StandSample *newest, bool upper_end) {
-  int32_t lo = -MAX_DRIFT_PPB, hi = MAX_DRIFT_PPB;
-  while (lo < hi) {
-    int32_t slope = lo + (hi - lo) / 2;
-    int64_t upper = INT64_MAX, lower = INT64_MIN, up_age = 0, down_age = 0;
-    for (int i = 0; i < s->fit_count; i++) {
-      const StandSample *p = &s->fit[i];
-      int64_t age = newest->mid - p->mid;
-      /* 100 ppm drifts 1 s in 2.7 h: anything further apart is a clock
-       * discontinuity, or too old to trust. Also keeps the scaling in range. */
-      int64_t delta = p->offset - newest->offset;
-      if (delta < -1000000 || delta > 1000000)
-        continue;
-      int64_t offset = delta * 1000000000 + age * slope;
-      int64_t radius = p->rtt * 500000000;
-      if (offset + radius < upper) {
-        upper = offset + radius;
-        up_age = age;
-      }
-      if (offset - radius > lower) {
-        lower = offset - radius;
-        down_age = age;
-      }
-    }
-    if (up_age > down_age || (upper_end && up_age == down_age))
-      lo = slope + 1;
-    else
-      hi = slope;
-  }
-  return lo;
-}
-
-static void fit_drift(Stand *s, const StandSample *newest) {
-  for (int i = 0; i < s->fit_count; i++) {
-    int64_t age = newest->mid - s->fit[i].mid;
-    if (age >= FIT_MIN_SPAN_US) {
-      s->drift_ppb = (fit_edge(s, newest, false) + fit_edge(s, newest, true)) / 2;
-      s->fitted = true;
-      return;
-    }
-  }
-}
-
-static int64_t scaled(int64_t us, int32_t ppb) { return us * ppb / 1000000000; }
-
-static int64_t clock_at(const StandClock *c, int64_t local) {
-  int64_t since = local - c->local;
-  int64_t slew_for = c->slew_until - c->local;
-  int64_t slewed = since < 0 ? 0 : since < slew_for ? since : slew_for;
-  return c->manager + since + scaled(since, c->drift_ppb) + scaled(slewed, c->slew_ppb);
-}
-
-/* Manager time at `local` as the best sample and the fitted drift say. */
-static int64_t estimate(const Stand *s, int64_t local) {
-  return local + s->best.offset + scaled(local - s->best.mid, s->drift_ppb);
-}
-
-static StandClock clock_from(const Stand *s, int64_t local) {
-  return (StandClock){.local = local, .manager = estimate(s, local),
-                      .slew_until = local, .drift_ppb = s->drift_ppb};
-}
-
-/* Bring the clock played by toward the estimate, from local time `now`. */
-static void correct(Stand *s, int64_t now) {
-  if (now < s->change_at) {
-    /* A step is under way: step to the newer estimate instead. */
-    s->after = clock_from(s, s->change_at);
-    return;
-  }
-  s->before = s->after;
-  int64_t error = estimate(s, now) - clock_at(&s->before, now);
-  /* Nothing shows the jump unless a release plays here. */
-  bool visible = showing(s, now);
-  if (visible && error > -SLEW_LIMIT_US && error < SLEW_LIMIT_US) {
-    int64_t size = error < 0 ? -error : error;
-    s->after = (StandClock){.local = now, .manager = clock_at(&s->before, now),
-                            .drift_ppb = s->drift_ppb,
-                            .slew_ppb = error < 0 ? -SLEW_PPB : SLEW_PPB,
-                            .slew_until = now + size * 1000000000 / SLEW_PPB};
-    s->change_at = now;
-  } else {
-    s->change_at = s->stepped_at = visible ? now + SEEK_FADE_US : now;
-    s->seek_fade = visible;
-    s->after = clock_from(s, s->change_at);
-    if (!visible)
-      s->before = s->after;
-    /* The seek fade covers the step: a release that took over doesn't fade
-     * in again if the clock passes its takeover once more. */
-    if (s->playing.started)
-      s->playing.takes_over = INT64_MIN / 2;
-  }
-}
-
-static void push_sample(StandSample *samples, uint8_t capacity, uint8_t *next,
-                        uint8_t *count, StandSample sample) {
-  samples[*next] = sample;
-  *next = (*next + 1) % capacity;
-  if (*count < capacity)
-    ++*count;
 }
 
 void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3,
                        int64_t t4, bool new_connection) {
-  StandSample sample = {.mid = t1 + (t4 - t1) / 2,
-                        .offset = ((t2 - t1) + (t3 - t4)) / 2,
-                        .rtt = (t4 - t1) - (t3 - t2)};
-  if (new_connection || sample.rtt < 0 || sample.rtt > MAX_RTT_US)
-    return;
-  /* Age the reference even when a poll is too slow. Only the RTT of a
-   * rejected exchange participates in the next window's delay threshold. */
-  bool accepted = sample.rtt <= s->rtt_limit;
-  s->usable[s->window_next] = accepted;
-  push_sample(s->window, STAND_CLOCK_WINDOW, &s->window_next, &s->window_count,
-              accepted ? sample : (StandSample){.rtt = sample.rtt});
-  /* The best sample has the tightest bound on the offset now: half its round
-   * trip, plus what an unknown frequency error adds over its age. Once the
-   * frequency is fitted, that is the smallest round trip. */
-  const StandSample *best = NULL;
-  int64_t minimum = MAX_RTT_US, tightest = INT64_MAX;
-  int32_t unknown_ppb = s->fitted ? FITTED_DRIFT_PPB : MAX_DRIFT_PPB;
-  for (int i = 0; i < s->window_count; i++) {
-    const StandSample *p = &s->window[i];
-    if (p->rtt < minimum)
-      minimum = p->rtt;
-    int64_t age = sample.mid - p->mid;
-    /* Expire old offsets after eight poll periods, retaining RTT screening. */
-    if (!s->usable[i] || age > WINDOW_SPAN_US)
-      continue;
-    int64_t bound = p->rtt / 2 + scaled(age, unknown_ppb);
-    if (bound < tightest) {
-      tightest = bound;
-      best = p;
-    }
-  }
-  s->rtt_limit = 2 * minimum;
-  if (!accepted)
-    return;
-  s->best = *best;
-  push_sample(s->fit, STAND_FIT_SAMPLES, &s->fit_next, &s->fit_count, sample);
-  fit_drift(s, &sample);
-  settle(s, t4);
-  bool first = !s->synced, was_showing = showing(s, t4);
-  correct(s, t4);
-  if (first) {
-    s->synced = true;
-    /* A release held back through the boot wait fades in now. */
-    int64_t manager = clock_at(&s->after, t4);
-    if (!was_showing && s->playing.size && s->playing.takes_over < manager)
-      s->playing.takes_over = manager;
-  }
+  if (!new_connection)
+    pp_time_sample(&s->playback, t1, t2, t3, t4);
 }
 
 int64_t stand_manager_time(const Stand *s, int64_t local) {
-  return clock_at(local < s->change_at ? &s->before : &s->after, local);
-}
-
-/* Solve for a grid deadline within one continuous clock segment. */
-static int64_t next_on_grid(const StandClock *clock, int64_t local) {
-  int64_t manager = clock_at(clock, local);
-  int64_t grid = manager - manager % STAND_FRAME_US + STAND_FRAME_US;
-  int64_t at = local + (grid - manager);
-  for (int i = 0; i < 2; i++)
-    at += grid - clock_at(clock, at);
-  /* Integer scaling can skip or repeat a microsecond. Render on the
-   * first tick reaching the grid, never just before the cue changes. */
-  while (clock_at(clock, at) < grid)
-    at++;
-  while (at > local + 1 && clock_at(clock, at - 1) >= grid)
-    at--;
-  return at;
+  return pp_manager_time(&s->playback, local);
 }
 
 int64_t stand_next_frame(const Stand *s, int64_t local) {
-  if (local < s->change_at) {
-    int64_t at = next_on_grid(&s->before, local);
-    if (at < s->change_at)
-      return at;
-    /* A step can skip or repeat grid times. Include the change itself. */
-    if (s->after.manager % STAND_FRAME_US == 0)
-      return s->change_at;
-    local = s->change_at;
-  }
-  return next_on_grid(&s->after, local);
+  return pp_next_frame(&s->playback, local);
 }
 
 void stand_boot_identity(Stand *s, uint16_t provisioned, bool has_key,
                          uint16_t stored, int64_t local) {
-  s->has_key = has_key;
-  s->number = stored ? stored : provisioned;
-  if (s->number)
-    s->number_from = local;
+  pp_boot_identity(&s->connection, &s->display, provisioned, has_key, stored, local);
 }
 
 void stand_network(Stand *s, StandNetwork network) {
-  if (network != s->network) {
-    s->unreachable = 0;
-    if (s->poll != STAND_POLL_REFUSED)
-      s->poll = STAND_POLL_NONE;
-  }
-  s->network = network;
-  if (network == STAND_NETWORK_NONE)
-    stand_addresses(s, false, false, STAND_DNS_NONE);
+  pp_network(&s->connection, network);
 }
 
 void stand_addresses(Stand *s, bool ipv4, bool ipv6_global, StandDns dns) {
-  s->ipv4 = ipv4;
-  s->ipv6_global = ipv6_global;
-  s->dns = dns;
+  s->connection.ipv4 = ipv4;
+  s->connection.ipv6_global = ipv6_global;
+  s->connection.dns = dns;
 }
 
 void stand_poll_failed(Stand *s, bool refused) {
-  s->poll = refused ? STAND_POLL_REFUSED : STAND_POLL_UNREACHABLE;
-  if (!refused && s->unreachable < UINT8_MAX)
-    s->unreachable++;
+  pp_poll_failed(&s->connection, refused);
 }
 
 bool stand_poll_answer(Stand *s, uint16_t number, uint32_t identify, int64_t local) {
-  s->poll = STAND_POLL_ANSWERED;
-  s->unreachable = 0;
-  if (s->answered && identify > s->identify_seen)
-    stand_identify(s, local);
-  s->identify_seen = identify;
-  s->answered = true;
-  if (!number || number == s->number)
-    return false;
-  /* Show a new number once, so its sticker can be fixed; Identify, if it
-   * runs, shows it anyway. */
-  s->number = number;
-  s->number_from = local;
-  return true;
+  return pp_poll_answer(&s->connection, &s->display, number, identify, local);
 }
 
-/* The status pixel's colour as R, G, B, W at full level, or NULL when all is
- * well: red without a key or when refused, lilac without Wi-Fi, amber while
- * the Manager doesn't answer. */
-static const uint8_t *status_color(const Stand *s) {
-  static const uint8_t lilac[4] = {0xB7, 0x8F, 0xBF, 0}, amber[4] = {0xE0, 0x9A, 0x2A, 0},
-                       red[4] = {0xFF, 0, 0, 0};
-  if (!s->has_key)
-    return red;
-  if (s->network == STAND_NETWORK_NONE)
-    return lilac;
-  switch (s->poll) {
-  case STAND_POLL_ANSWERED:
-    return NULL;
-  case STAND_POLL_REFUSED:
-    return red;
-  default:
-    return amber;
-  }
-}
-
-void stand_identify(Stand *s, int64_t local) { s->identify_from = local; }
+void stand_identify(Stand *s, int64_t local) { s->display.identify_from = local; }
 
 void stand_hotspot(Stand *s) {
   stand_stop(s);
-  s->hotspot = true;
+  s->display.hotspot = true;
 }
 
 void stand_set_level(Stand *s, uint8_t percent) {
   if (percent <= 100)
-    s->level = percent;
-}
-
-/* Set strip pixel `p` (G, R, B, W) to `rgbw` at `percent`. */
-static void put(uint8_t *p, const uint8_t rgbw[4], int64_t percent) {
-  p[0] = (uint8_t)(rgbw[1] * percent / 100);
-  p[1] = (uint8_t)(rgbw[0] * percent / 100);
-  p[2] = (uint8_t)(rgbw[2] * percent / 100);
-  p[3] = (uint8_t)(rgbw[3] * percent / 100);
-}
-
-/* The stand number, `since` µs into its display: 1 is leaf green at 90 %,
- * 0 the white LED at 20/255. */
-static void show_number(const Stand *s, int64_t since, uint8_t grbw[STAND_PIXELS * 4]) {
-  static const uint8_t leaf[4] = {0x75, 0xB5, 0x4B, 0}, white[4] = {0, 0, 0, 20};
-  for (int i = 0; i < NUMBER_BITS && s->number >> i; i++) {
-    if (since < i * NUMBER_BIT_US)
-      break;
-    if (s->number >> i & 1)
-      put(grbw + 4 * i, leaf, 90);
-    else
-      put(grbw + 4 * i, white, 100);
-  }
-}
-
-/* Position in release `r` at Manager time `manager`: (Manager time − start time) mod length. */
-static uint32_t position_ms(const StandRelease *r, int64_t manager) {
-  int64_t length = (int64_t)r->length_ms * 1000;
-  int64_t since = (manager - r->start_time) % length;
-  return (uint32_t)((since < 0 ? since + length : since) / 1000);
+    s->display.level = percent;
 }
 
 void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]) {
-  memset(grbw, 0, STAND_PIXELS * 4);
-  if (s->hotspot) {
-    show_number(s, NUMBER_US, grbw);
-    return;
-  }
-  int64_t manager = stand_manager_time(s, local);
-  const StandRelease *r = shown(s, manager);
-  const uint8_t *xy = place(s, r);
-  int64_t identifying = local - s->identify_from;
-  if (local >= s->identify_from && identifying < IDENTIFY_US) {
-    int64_t since = identifying % (BLINK_US + NUMBER_US);
-    if (since >= BLINK_US)
-      show_number(s, since - BLINK_US, grbw);
-    else if (since / BLINK_HALF_US % 2 == 0)
-      memset(grbw, BLINK_LEVEL, STAND_PIXELS * 4);
-    return;
-  }
-  uint8_t rgbw[4];
-  if (test_remaining(s, local)) {
-    uint32_t ms = ((local - s->test_from) / 1000) % s->test_length_ms;
-    pp_color(s->test, s->test_size, s->test_xy[0], s->test_xy[1], ms, rgbw);
-    for (int i = 0; i < STAND_PIXELS; i++)
-      put(grbw + 4 * i, rgbw, s->level);
-    return;
-  }
-  if (local >= s->number_from && local - s->number_from < NUMBER_US) {
-    show_number(s, local - s->number_from, grbw);
-    return;
-  }
-  if (!xy) {
-    /* No release here: the offline animation, at absolute levels, on the
-     * stand's own timer, since stands needn't agree on it. */
-    pp_offline(local / 1000, rgbw);
-    for (int i = 0; i < STAND_PIXELS; i++)
-      put(grbw + 4 * i, rgbw, 100);
-    const uint8_t *status = status_color(s);
-    if (status && local % STATUS_US < STATUS_ON_US)
-      put(grbw + 4 * STATUS_PIXEL, status, 35);
-    return;
-  }
-  pp_color(r->pp01, r->size, xy[0], xy[1], position_ms(r, manager), rgbw);
-  int64_t gain = s->level, since = manager - r->takes_over;
-  if (since >= 0 && since < FADE_IN_US)
-    gain = gain * since / FADE_IN_US;
-  if (r == &s->playing && s->next.size) {
-    int64_t to_next = s->next.takes_over - manager;
-    if (to_next < SWITCH_FADE_US)
-      gain = gain * to_next / SWITCH_FADE_US;
-  }
-  if (s->seek_fade) {
-    int64_t to_step = s->stepped_at - local;
-    if (to_step > 0 && to_step < SEEK_FADE_US)
-      gain = gain * to_step / SEEK_FADE_US;
-    else if (to_step <= 0 && -to_step < FADE_IN_US)
-      gain = gain * -to_step / FADE_IN_US;
-  }
-  for (int i = 0; i < STAND_PIXELS; i++)
-    put(grbw + 4 * i, rgbw, gain);
+  pp_frame(&s->playback, &s->display, local, &s->connection, grbw);
+}
+
+static PlaybackReport poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
+  PlaybackReport report;
+  pp_report(&s->playback, &s->display, local, &report);
+  out->playing = report.playing;
+  out->stored = report.stored;
+  out->clock_offset = report.offset;
+  out->clock_rtt = report.rtt;
+  out->clock_ppb = report.ppb;
+  out->stand_number = s->display.number;
+  out->network = s->connection.network;
+  out->ipv4 = s->connection.ipv4;
+  out->ipv6_global = s->connection.ipv6_global;
+  out->dns = s->connection.dns;
+  return report;
 }
 
 void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out) {
-  const StandRelease *r = shown(s, stand_manager_time(s, local));
-  out->playing = place(s, r) ? revision(r) : 0;
-  out->stored = revision(s->next.size ? &s->next : &s->playing);
-  out->clock_offset = stand_manager_time(s, local) - local;
-  out->clock_rtt = s->best.rtt;
-  /* The offset shrinks as fast as the timer gains. */
-  out->clock_ppb = -s->drift_ppb;
-  out->stand_number = s->number;
-  out->network = s->network;
-  out->ipv4 = s->ipv4;
-  out->ipv6_global = s->ipv6_global;
-  out->dns = s->dns;
+  poll_fields(s, local, out);
 }
 
 bool stand_can_download(const Stand *s, int64_t local, uint64_t revision) {
-  StandPollFields f;
-  stand_poll_fields(s, local, &f);
-  return revision && f.playing == revision && !s->hotspot && !test_remaining(s, local) &&
-         !(local >= s->identify_from && local - s->identify_from < IDENTIFY_US);
+  PlaybackReport report;
+  pp_report(&s->playback, &s->display, local, &report);
+  return revision && report.playing == revision && !s->display.hotspot &&
+         !report.test_remaining && !report.identifying;
 }
 
 bool stand_trial_switchable(const Stand *s, const StandTrial *offer, const StandTrial *held,
@@ -914,14 +468,14 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
   static const char *const networks[] = {NULL, "40C3", "test"};
   static const char *const dns[] = {NULL, "dhcp", "ra", "dhcpv6"};
   StandPollFields f;
-  stand_poll_fields(s, local, &f);
+  PlaybackReport report = poll_fields(s, local, &f);
   Json j = {out, cap, 0};
   add(&j, "{\"mac\":\"");
   for (int i = 0; i < 6; i++)
     add(&j, "%02x", s->mac[i]);
   add(&j, "\",\"stand_number\":");
   add(&j, f.stand_number ? "%u" : "null", f.stand_number);
-  add(&j, ",\"level\":%u", s->level);
+  add(&j, ",\"level\":%u", s->display.level);
   add(&j, ",\"firmware\":");
   add_string(&j, status->firmware);
   add(&j, ",\"build\":");
@@ -929,11 +483,11 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
   add(&j, ",\"boot_id\":");
   add_string(&j, status->boot_id);
   add(&j, ",\"test_seen\":%" PRIu32 ",\"test_remaining\":%" PRId64,
-      s->test_seen, test_remaining(s, local));
-  const char *display = s->hotspot ? "setup" :
-      local >= s->identify_from && local - s->identify_from < IDENTIFY_US ? "identify" :
-      test_remaining(s, local) ? "test" : f.playing ? "show" : "offline";
-  add(&j, ",\"identify_seen\":%" PRIu32 ",\"display\":\"%s\"", s->identify_seen, display);
+      s->test_seen, report.test_remaining);
+  const char *display = s->display.hotspot ? "setup" : report.identifying ? "identify" :
+      report.test_remaining ? "test" : f.playing ? "show" : "offline";
+  add(&j, ",\"identify_seen\":%" PRIu32 ",\"display\":\"%s\"",
+      s->connection.identify_seen, display);
   /* Uptime in whole seconds, for reading; t1 carries the µs. */
   add(&j, ",\"counter\":%" PRIu32 ",\"uptime\":%" PRId64 ",\"stored_revision\":",
       status->counter, local / 1000000);
@@ -948,7 +502,7 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
     add(&j, ",\"rssi\":null,\"bssid\":null,\"channel\":null");
   }
   add(&j, ",\"free_heap\":%" PRIu32 ",\"clock\":", status->free_heap);
-  if (s->synced) {
+  if (report.synced) {
     /* ppm with three decimals, in integers: printf may lack floats. */
     int32_t ppb = f.clock_ppb, size = ppb < 0 ? -ppb : ppb;
     add(&j, "{\"offset\":%" PRId64 ",\"ppm\":%s%" PRId32 ".%03" PRId32 ",\"rtt\":%" PRId64 "}",
@@ -974,19 +528,7 @@ size_t stand_poll_body(const Stand *s, int64_t local, const StandPollStatus *sta
 }
 
 int64_t stand_poll_wait(const Stand *s, uint32_t random) {
-  int64_t limit = MAX_BACKOFF_US;
-  if (s->has_key && s->poll != STAND_POLL_REFUSED) {
-    if (s->poll == STAND_POLL_NONE)
-      return 0;
-    if (s->poll == STAND_POLL_ANSWERED)
-      return STAND_POLL_US;
-    /* Doubling from 5 s; past 60 s nothing changes, so stop counting. */
-    int doublings = s->unreachable > 0 ? s->unreachable - 1 : 0;
-    limit = doublings >= 4 ? MAX_BACKOFF_US : (int64_t)STAND_POLL_US << doublings;
-    if (limit > MAX_BACKOFF_US)
-      limit = MAX_BACKOFF_US;
-  }
-  return limit - limit / 4 + limit / 4 * random / UINT32_MAX;
+  return pp_poll_wait(&s->connection, random);
 }
 
 /* CRC-32 as zlib computes it (reflected, polynomial 0xEDB88320). */
@@ -1034,69 +576,3 @@ bool stand_identity(const uint8_t *record, size_t n, uint16_t *number,
 }
 
 size_t stand_wifi_size(void) { return sizeof(StandWifi); }
-
-void stand_wifi_init(StandWifi *w, bool has_test, int64_t local) {
-  memset(w, 0, sizeof(*w));
-  w->has_test = has_test;
-  w->scan_at = local;
-}
-
-bool stand_wifi_scan_due(const StandWifi *w, int64_t local) {
-  return w->target != STAND_NETWORK_40C3 && local >= w->scan_at;
-}
-
-static StandNetwork join(StandWifi *w, StandNetwork network, int64_t local) {
-  w->target = network;
-  w->addressed = false;
-  w->since = local;
-  if (network == STAND_NETWORK_TEST)
-    w->scan_at = local + WIFI_RETRY_US;
-  return network;
-}
-
-StandNetwork stand_wifi_scanned(StandWifi *w, bool sees_40c3, int64_t local) {
-  if (sees_40c3)
-    return join(w, STAND_NETWORK_40C3, local);
-  if (w->has_test && w->target != STAND_NETWORK_TEST)
-    return join(w, STAND_NETWORK_TEST, local);
-  w->scan_at = local + (w->has_test ? WIFI_RETRY_US : WIFI_SCAN_US);
-  return STAND_NETWORK_NONE;
-}
-
-void stand_wifi_address(StandWifi *w, bool addressed, int64_t local) {
-  if (w->addressed && !addressed)
-    w->since = local;
-  w->addressed = addressed;
-}
-
-StandNetwork stand_wifi_check(StandWifi *w, int64_t local) {
-  if (w->target == STAND_NETWORK_40C3 && !w->addressed && w->has_test &&
-      local - w->since >= WIFI_JOIN_US)
-    return join(w, STAND_NETWORK_TEST, local);
-  return STAND_NETWORK_NONE;
-}
-
-bool stand_button(StandButton *b, bool pressed, int64_t local) {
-  bool released = b->pressed && !pressed;
-  if (pressed && !b->pressed)
-    b->pressed_at = local;
-  b->pressed = pressed;
-  return released && local - b->pressed_at >= HOTSPOT_HOLD_US;
-}
-
-uint8_t stand_hotspot_channel(const uint8_t *heard, size_t n) {
-  /* 20 MHz channels 5 MHz apart overlap when fewer than 4 apart. */
-  static const uint8_t allowed[] = {1, 5, 9};
-  uint8_t best = allowed[0];
-  size_t fewest = SIZE_MAX;
-  for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
-    size_t overlapping = 0;
-    for (size_t j = 0; j < n; j++)
-      overlapping += abs(heard[j] - allowed[i]) < 4;
-    if (overlapping < fewest) {
-      fewest = overlapping;
-      best = allowed[i];
-    }
-  }
-  return best;
-}

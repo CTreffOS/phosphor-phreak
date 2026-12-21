@@ -137,7 +137,7 @@ export async function install(
     );
     if ("refused" in plan) throw new Error(refusals[plan.refused]);
 
-    const download = await get<Status>("/api/firmware/download?history=0").catch(() => undefined);
+    const download = await get<Status>(`${library}/download?history=0`).catch(() => undefined);
     const warning = rolloutWarning(mac, download?.rollout);
     const upgrade = plan.mode === "upgrade";
     const target = plan.number

@@ -1,15 +1,15 @@
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
-import { message } from "./api";
-import { uploadBundle, type Image } from "./firmwareApi";
+import { imageLabel, type Image, type ImageLibrary } from "./firmwareApi";
 import { loadUsbLibrary, install } from "./usb";
 import type { UsbMode } from "./usb-stand";
 import { FleetSummary } from "./FleetSummary";
+import { ImageUpload } from "./ImageUpload";
 
-const usbBundle = (image: Image) => image.bundle && image.usb_recovery;
-type Props = { images: Image[]; refresh: () => Promise<Image[] | null>; error: string };
+const usbBundle = (image: Image) => !!image.bundle && image.usb_recovery;
 const modes = [["auto", "Auto"], ["setup", "Set up"], ["upgrade", "Upgrade"]] as const;
-export function UsbSetup({ images, refresh, error }: Props) {
+export function UsbSetup(library: ImageLibrary) {
+  const { images, refresh, error, uploading } = library;
   const [mode, setMode] = useState<UsbMode>("auto");
   const [manualNumber, setManualNumber] = useState(false);
   const [network, setNetwork] = useState(false);
@@ -45,26 +45,11 @@ export function UsbSetup({ images, refresh, error }: Props) {
       setBusy(false);
     }
   }
-  async function upload(file: File) {
-    setBusy(true);
-    report("Uploading to the firmware library…");
-    try {
-      const { sha256, version } = await uploadBundle(file);
-      const list = await refresh();
-      const image = list?.find((i) => i.sha256 === sha256);
-      if (!image) {
-        report("Could not find the uploaded bundle in the library.");
-        return;
-      }
-      if (usbBundle(image)) choose(sha256);
-      report(usbBundle(image)
-        ? `Firmware ${version} is in the library and selected.`
-        : `Firmware ${version} is in the library, but can't be installed over USB.`);
-    } catch (error) {
-      report(`Upload failed: ${message(error)}`);
-    } finally {
-      setBusy(false);
-    }
+  function added(image: Image) {
+    if (usbBundle(image)) choose(image.sha256);
+    report(usbBundle(image)
+      ? `Firmware ${image.version} is in the library and selected.`
+      : `Firmware ${image.version} is in the library, but can't be installed over USB.`);
   }
   return (
     <details
@@ -84,7 +69,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
         }}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy || !usb || missing || error) return;
+          if (busy || uploading || !usb || missing || error) return;
           const entry = bundles.find((i) => i.sha256 === selected);
           if (!entry) return;
           setBusy(true);
@@ -140,7 +125,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
               {missing && <option disabled value={selected}>Choose a signed bundle</option>}
               {bundles.map((i) => (
                 <option key={i.sha256} value={i.sha256}>
-                  {i.version} signed · SHA-256 {i.sha256.slice(0, 12)}…
+                  {imageLabel(i)} · signed
                 </option>
               ))}
             </select>
@@ -148,17 +133,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
           {!bundles.length && <p>No complete signed bundles stored. Import a signed firmware bundle (.zip) here or in Firmware images. Legacy image-only records remain available for network updates, not USB installation.</p>}
           <details>
             <summary>Import a signed firmware bundle (.zip)</summary>
-            <input
-              aria-label="Upload a signed bundle to the library"
-              id="usb-upload"
-              type="file"
-              accept=".zip"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void upload(file);
-                e.target.value = "";
-              }}
-            />
+            <ImageUpload {...library} onAdded={added} />
             <p>USB installation uses the selected signed bundle's own application and matching support files.</p>
             <p>To install a local build with your own key, run <code>python -m firmware.upgrade --help</code>.</p>
           </details>
@@ -195,7 +170,7 @@ export function UsbSetup({ images, refresh, error }: Props) {
               </div>
             )}
           </fieldset>
-          <Button type="submit" variant="default" disabled={missing || !!error}>
+          <Button type="submit" variant="default" disabled={uploading || missing || !!error}>
             Choose USB port and review
           </Button>
         </fieldset>
