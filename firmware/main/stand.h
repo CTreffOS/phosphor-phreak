@@ -232,6 +232,35 @@ typedef struct {
   char previous_hash[65];
 } StandTrialRecord;
 
+typedef struct {
+  double id, revision, size, ttl;
+  const char *sha256, *boot, *previous_boot, *url, *mac, *state;
+  bool withdrawal;
+} StandUpdateMessage;
+
+enum { OFFER_IGNORED, OFFER_ACCEPTED, OFFER_REFUSED };
+uint64_t stand_offer_revision(double revision);
+int stand_firmware_offer(StandDownload *download, const StandUpdateMessage *message,
+                         const char *boot, int64_t local, bool available, bool visible);
+bool stand_outcome_ack(const StandTrialRecord *record, const StandUpdateMessage *message,
+                       const char *boot);
+int64_t stand_switch_offer(const StandUpdateMessage *message, const uint8_t mac[6],
+                           int64_t start, int64_t local, StandTrial *offer);
+typedef struct {
+  int64_t (*now)(void);
+  bool (*visible)(int64_t, uint64_t);
+  bool (*fallback)(void);
+  bool (*select)(const void *);
+  bool (*mark)(void);
+  bool (*save)(void *, const StandTrialRecord *);
+} StandTrialOps;
+enum { SWITCH_SKIP, SWITCH_RESTORE, SWITCH_RESTART };
+int stand_switch_trial(StandTrialRecord *record, const StandTrial *offer, const StandTrial *held,
+                       const char *running_hash, const void *verified_slot, int64_t ttl,
+                       int64_t start, const StandTrialOps *ops);
+int stand_confirm_trial(StandTrialRecord *record, const StandUpdateMessage *message,
+                        const uint8_t mac[6], bool pending, bool rollback, const StandTrialOps *ops);
+
 bool stand_trial_record_valid(const StandTrialRecord *record, const uint8_t mac[6]);
 bool pp_trial_switchable(const uint8_t mac[6], const StandTrial *offer, const StandTrial *held,
                          bool verified, bool fallback, int64_t local);

@@ -144,6 +144,269 @@ const _: () = {
 
 type Save = extern "C" fn(*mut c_void, &Record) -> bool;
 
+#[repr(C)]
+struct Message {
+    id: f64,
+    revision: f64,
+    size: f64,
+    ttl: f64,
+    sha256: *const c_char,
+    boot: *const c_char,
+    previous_boot: *const c_char,
+    url: *const c_char,
+    mac: *const c_char,
+    state: *const c_char,
+    withdrawal: bool,
+}
+
+fn positive(value: f64, max: u64) -> Option<u64> {
+    (value >= 1.0 && value <= max as f64 && value as u64 as f64 == value).then_some(value as u64)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_offer_revision(revision: f64) -> u64 {
+    positive(revision, (1 << 53) - 1).unwrap_or(0)
+}
+
+fn digest(bytes: &[u8]) -> bool {
+    bytes.len() == 64 && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl Message {
+    fn bytes(&self, field: *const c_char) -> &[u8] {
+        if field.is_null() {
+            &[]
+        } else {
+            unsafe { CStr::from_ptr(field) }.to_bytes()
+        }
+    }
+
+    fn trial(&self, mac: [u8; 6], switch: bool) -> Option<Trial> {
+        let id = positive(self.id, u32::MAX.into())? as u32;
+        let revision = stand_offer_revision(self.revision);
+        let hash = self.bytes(self.sha256);
+        let previous = self.bytes(if switch {
+            self.boot
+        } else {
+            self.previous_boot
+        });
+        let boot = if switch {
+            &[][..]
+        } else {
+            self.bytes(self.boot)
+        };
+        if revision == 0
+            || !digest(hash)
+            || !(1..=16).contains(&previous.len())
+            || (!switch && !(1..=16).contains(&boot.len()))
+        {
+            return None;
+        }
+        let mut trial = Trial {
+            id,
+            revision,
+            mac,
+            previous_boot: [0; 17],
+            boot: [0; 17],
+            sha256: [0; 65],
+        };
+        trial.previous_boot[..previous.len()].copy_from_slice(previous);
+        trial.boot[..boot.len()].copy_from_slice(boot);
+        trial.sha256[..64].copy_from_slice(hash);
+        Some(trial)
+    }
+}
+
+#[repr(i32)]
+#[derive(Debug, PartialEq)]
+enum Offer {
+    Ignored,
+    Accepted,
+    Refused,
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn stand_firmware_offer(
+    download: &mut Download,
+    message: &Message,
+    boot: *const c_char,
+    local: i64,
+    available: bool,
+    visible: bool,
+) -> Offer {
+    let Some(id) = positive(message.id, u32::MAX.into()) else {
+        return Offer::Ignored;
+    };
+    let id = id as u32;
+    if message.boot.is_null() || id < download.seen {
+        return Offer::Ignored;
+    }
+    if message.withdrawal {
+        pp_download_cancel(download, id);
+        return Offer::Ignored;
+    }
+    if id == download.seen {
+        return Offer::Ignored;
+    }
+    if available
+        && visible
+        && digest(message.bytes(message.sha256))
+        && message.bytes(message.url) == b"/stand/v1/firmware/range"
+        && stand_offer_revision(message.revision) != 0
+        && let Some(size) = positive(message.size, SLOT.into())
+        && unsafe { pp_download_offer(download, boot, message.boot, id, size as u32, local) }
+    {
+        return Offer::Accepted;
+    }
+    pp_download_cancel(download, id);
+    Offer::Refused
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn stand_outcome_ack(
+    record: &Record,
+    message: &Message,
+    boot: *const c_char,
+) -> bool {
+    let confirmed = match message.bytes(message.state) {
+        b"confirmed" => true,
+        b"rollback" => false,
+        _ => return false,
+    };
+    let Some(ack) = message.trial(record.trial.mac, false) else {
+        return false;
+    };
+    unsafe {
+        stand_trial_outcome_matches(
+            Some(&record.trial),
+            Some(&ack),
+            record.phase,
+            confirmed,
+            boot,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_switch_offer(
+    message: &Message,
+    mac: &[u8; 6],
+    start: i64,
+    local: i64,
+    out: &mut core::mem::MaybeUninit<Trial>,
+) -> i64 {
+    let ttl = positive(message.ttl, AUTHORIZATION_US as u64).unwrap_or(0) as i64;
+    if stand_trial_authorization_valid(ttl, start, local)
+        && let Some(offer) = message.trial(*mac, true)
+    {
+        out.write(offer);
+        return ttl;
+    }
+    0
+}
+
+#[repr(C)]
+struct TrialOps {
+    now: extern "C" fn() -> i64,
+    visible: extern "C" fn(i64, u64) -> bool,
+    fallback: extern "C" fn() -> bool,
+    select: extern "C" fn(*const c_void) -> bool,
+    mark: extern "C" fn() -> bool,
+    save: Save,
+}
+
+#[repr(i32)]
+#[derive(Debug, PartialEq)]
+enum Switch {
+    Skip,
+    Restore,
+    Restart,
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn stand_switch_trial(
+    record: &mut Record,
+    offer: &Trial,
+    held: &Trial,
+    running_hash: *const c_char,
+    verified_slot: *const c_void,
+    ttl: i64,
+    start: i64,
+    ops: &TrialOps,
+) -> Switch {
+    let eligible = || {
+        let fallback = (ops.fallback)();
+        let local = (ops.now)();
+        stand_trial_authorization_valid(ttl, start, local)
+            && pp_trial_switchable(
+                &held.mac,
+                offer,
+                held,
+                !verified_slot.is_null(),
+                fallback,
+                local,
+            )
+            && (ops.visible)(local, offer.revision)
+    };
+    let preparation = unsafe {
+        stand_trial_prepare(
+            Some(record),
+            Some(offer),
+            running_hash,
+            eligible(),
+            Some(ops.save),
+            core::ptr::null_mut(),
+        )
+    };
+    match preparation {
+        Preparation::NotPrepared => Switch::Skip,
+        Preparation::Saved
+            if eligible()
+                && (ops.select)(verified_slot)
+                && stand_trial_authorization_valid(ttl, start, (ops.now)()) =>
+        {
+            Switch::Restart
+        }
+        _ => Switch::Restore,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_confirm_trial(
+    record: &mut Record,
+    message: &Message,
+    mac: &[u8; 6],
+    pending: bool,
+    rollback: bool,
+    ops: &TrialOps,
+) -> Mark {
+    let Some(ack) = message.trial(*mac, false) else {
+        return Mark::Failed;
+    };
+    let hex = b"0123456789abcdef";
+    let address = message.bytes(message.mac);
+    if address.len() != 12
+        || !mac
+            .iter()
+            .zip(address.as_chunks::<2>().0)
+            .all(|(&b, pair)| *pair == [hex[(b >> 4) as usize], hex[(b & 15) as usize]])
+    {
+        return Mark::Failed;
+    }
+    let confirmable = |trial: &Trial| {
+        let local = (ops.now)();
+        pp_trial_confirmable(mac, trial, &ack, local) && (ops.visible)(local, trial.revision)
+    };
+    let context = core::ptr::null_mut();
+    if !confirmable(&record.trial)
+        || !pp_trial_begin_confirmation(record, pending, rollback, Some(ops.save), context)
+    {
+        return Mark::Failed;
+    }
+    let marked = confirmable(&record.trial) && (ops.mark)();
+    stand_trial_finish_confirmation(Some(record), marked, (ops.now)(), Some(ops.save), context)
+}
+
 fn text(field: &[u8]) -> Option<&[u8]> {
     CStr::from_bytes_until_nul(field).ok().map(CStr::to_bytes)
 }
@@ -155,9 +418,7 @@ impl Trial {
             && self.mac == other.mac
             && self.sha256 == other.sha256
             && self.sha256[64] == 0
-            && self.sha256[..64]
-                .iter()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && digest(&self.sha256[..64])
             && text(&self.previous_boot)
                 .is_some_and(|boot| !boot.is_empty() && Some(boot) == text(&other.previous_boot))
     }
