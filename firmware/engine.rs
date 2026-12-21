@@ -12,6 +12,8 @@ mod poll;
 #[cfg(not(target_arch = "wasm32"))]
 mod provisioning;
 #[cfg(not(target_arch = "wasm32"))]
+mod reply;
+#[cfg(not(target_arch = "wasm32"))]
 mod updates;
 #[cfg(not(target_arch = "wasm32"))]
 mod usb_trial;

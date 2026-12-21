@@ -92,7 +92,7 @@ extern "C" fn pp_poll_failed(connection: &mut Connection, refused: bool) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_poll_answer(
+pub(super) extern "C" fn pp_poll_answer(
     connection: &mut Connection,
     display: &mut Display,
     number: u16,

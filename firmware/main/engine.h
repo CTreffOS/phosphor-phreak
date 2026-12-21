@@ -40,7 +40,9 @@ typedef struct {
 bool pp_playback_init(Playback *player, size_t size, const uint8_t mac[6]);
 bool pp_release(Playback *player, const uint8_t *image, size_t size, int64_t start, int64_t local);
 void pp_stop(Playback *player);
-bool pp_device_test(Playback *player, const uint8_t *image, size_t size, int64_t local);
+void pp_offer_test(Playback *player, uint32_t *seen, const char *boot, const char *target,
+                   uint32_t id, const uint8_t *image, size_t size, int64_t ttl,
+                   int64_t t1, int64_t local);
 void pp_time_sample(Playback *player, int64_t t1, int64_t t2, int64_t t3, int64_t t4);
 int64_t pp_manager_time(const Playback *player, int64_t local);
 int64_t pp_next_frame(const Playback *player, int64_t local);

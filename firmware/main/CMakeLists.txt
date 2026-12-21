@@ -11,7 +11,7 @@ add_custom_command(OUTPUT "${engine}" COMMAND cargo rustc --locked --release
     --lib --crate-type staticlib --target riscv32imc-unknown-none-elf
     DEPENDS "${crate}/Cargo.toml" "${crate}/Cargo.lock" "${crate}/engine.rs"
             "${crate}/clock.rs" "${crate}/connectivity.rs" "${crate}/playback.rs"
-            "${crate}/poll.rs" "${crate}/provisioning.rs"
+            "${crate}/poll.rs" "${crate}/provisioning.rs" "${crate}/reply.rs"
             "${crate}/updates.rs" "${crate}/usb_trial.rs" VERBATIM)
 add_custom_target(show_engine DEPENDS "${engine}")
 add_dependencies(${COMPONENT_LIB} show_engine)

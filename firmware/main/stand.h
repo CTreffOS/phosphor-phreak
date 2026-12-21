@@ -63,6 +63,41 @@ typedef struct {
   StandDownload download;
 } Stand;
 
+typedef struct {
+  int64_t t1, t4;
+  double t2, t3, number, identify, level, start, test_id, test_ttl;
+  const uint8_t *image;
+  size_t size;
+  const char *boot, *test_boot;
+  const uint8_t *test;
+  size_t test_size;
+  bool new_connection;
+} StandReply;
+
+typedef struct {
+  uint8_t bytes[8 + STAND_MAX_SHOW];
+  size_t len;
+} StandReleaseRecord;
+
+typedef struct {
+  StandReleaseRecord newest, previous;
+  uint16_t pending_number;
+  bool pending_release;
+  uint8_t level;
+} StandStorage;
+
+typedef size_t (*StandRead)(const char *, uint8_t *, size_t);
+typedef bool (*StandWrite)(const char *, const uint8_t *, size_t);
+size_t stand_storage_size(void);
+void pp_restore(Playback *player, StandStorage *storage, StandRead read, int64_t local);
+void pp_apply_reply(Playback *player, StandDisplay *display, StandConnection *connection,
+                    uint32_t *seen, StandStorage *storage, const StandReply *reply, int64_t local);
+void stand_restore(Stand *s, StandStorage *storage, StandRead read, int64_t local);
+bool stand_prepare_reply(StandStorage *storage, const StandReply *reply, bool (*save_level)(uint8_t));
+void stand_apply_reply(Stand *s, StandStorage *storage, const StandReply *reply, int64_t local);
+bool stand_save_reply(StandStorage *storage, StandWrite write, bool (*save_number)(uint16_t),
+                      bool (*commit)(void));
+
 /* Fields of the next poll's body that the core decides. */
 typedef struct {
   uint64_t playing; /* revision on the strip; 0 while no release plays here */
