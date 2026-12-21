@@ -34,8 +34,8 @@ Build, signing/assembly and publication/delivery run separately. Signing consume
 only same-run build data, checks out no repository and executes no artifact
 scripts; its tooling and dependency lock are pinned by reviewed file hashes. Only signing gets
 the existing RSA-3072 private key, never a Manager credential. Delivery gets only
-an upload-only bearer, Release publication rights and a repository-scoped
-Administration read token to check release immutability, never the signing key.
+an upload-only bearer and Release publication rights, never the signing key; it
+delivers only a Release that GitHub reports as immutable after publication.
 The Manager stores only the public verification key. Retain the offline private
 key backup: changing it requires another USB visit to every stand.
 

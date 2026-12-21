@@ -32,11 +32,6 @@ class GitHub(BaseHTTPRequestHandler):
         state["requests"].append(("GET", self.path))
         if self.path == REPO:
             data = {"default_branch": "main"}
-        elif self.path == REPO + "/immutable-releases":
-            if self.headers.get("Authorization") != "Bearer settings-read-only":
-                self.send_error(403)
-                return
-            data = state.get("settings", {"enabled": True, "enforced_by_owner": False})
         elif self.path == REPO + "/branches/main":
             data = {"protected": state["protected"]}
         elif self.path == REPO + "/compare/" + "a" * 40 + "...main":
@@ -100,7 +95,7 @@ class GitHub(BaseHTTPRequestHandler):
         if self.path != REPO + "/releases/1" or data != {"draft": False}:
             self.send_error(400)
             return
-        state["release"].update(draft=False, immutable=True)
+        state["release"].update(draft=False, immutable=state.get("immutable_releases", True))
         self.send_response(200)
         self.end_headers()
         self.wfile.write(json.dumps(state["release"]).encode())
@@ -129,7 +124,6 @@ class ReleaseCLI(unittest.TestCase):
                 "GITHUB_EVENT_NAME": "push", "GITHUB_REF_PROTECTED": "true",
                 "GITHUB_REF_TYPE": "tag", "GITHUB_API_URL": self.api,
                 "GITHUB_TOKEN": "github-test-token",
-                "FIRMWARE_SETTINGS_TOKEN": "settings-read-only",
             } | env, capture_output=True, text=True,
         )
 
@@ -221,15 +215,15 @@ class ReleaseCLI(unittest.TestCase):
                 "MANAGER_FIRMWARE_UPLOAD_TOKEN": "upload-only-test-token",
             }
             args = ["publish", "--bundle", str(bundle), "--public-key", str(public)]
-            for settings in (None, {"enabled": False}, {}):
-                self.state["settings"] = settings
-                refused = self.cli(*args, **env)
-                self.assertNotEqual(refused.returncode, 0)
-                self.assertIn("immutable releases", refused.stderr)
-                self.assertTrue(self.state["release"]["draft"])
-                self.assertFalse(self.state["deliveries"])
-                self.assertNotIn(("PATCH", REPO + "/releases/1"), self.state["requests"])
-            del self.state["settings"]
+            self.state["immutable_releases"] = False
+            refused = self.cli(*args, **env)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("immutable releases", refused.stderr)
+            self.assertFalse(self.state["release"]["immutable"])
+            self.assertFalse(self.state["deliveries"])
+            # Recovery: enable the setting, delete the mutable Release, rerun.
+            self.state["immutable_releases"] = True
+            self.state["release"] = None
             self.state["delivery_status"] = 503
             failed = self.cli(*args, **env)
             self.assertNotEqual(failed.returncode, 0)
@@ -248,9 +242,12 @@ class ReleaseCLI(unittest.TestCase):
                 self.assertEqual(headers["Authorization"], "Bearer upload-only-test-token")
                 self.assertEqual(headers["Content-Type"], "application/zip")
             writes = [r for r in self.state["requests"] if r[0] != "GET"]
-            self.assertEqual(writes, [
+            publication = [
                 ("POST", REPO + "/releases"), ("POST", "/uploads?name=firmware-0.4.0.zip"),
                 ("PATCH", REPO + "/releases/1"),
+            ]
+            self.assertEqual(writes, [  # Refused mutable Release, then the rerun after deletion.
+                *publication, *publication,
                 ("POST", "/api/ci/firmware-bundles"), ("POST", "/api/ci/firmware-bundles"),
             ])
             self.state["delivery_status"] = 201
@@ -321,8 +318,7 @@ class Workflow(unittest.TestCase):
             "firmware-build", "firmware-sign", "firmware-publish")]
         self.assertNotIn("secrets.", yaml.safe_dump(build))
         self.assertNotIn("MANAGER_", yaml.safe_dump(sign))
-        self.assertNotIn("FIRMWARE_SETTINGS_TOKEN", yaml.safe_dump(sign))
-        self.assertIn("secrets.FIRMWARE_SETTINGS_TOKEN", yaml.safe_dump(publish))
+        self.assertNotIn("FIRMWARE_SETTINGS_TOKEN", yaml.safe_dump(self.workflow))
         self.assertNotIn("SIGNING_KEY", yaml.safe_dump(publish))
         self.assertNotIn("actions/checkout@", yaml.safe_dump(sign))
         self.assertEqual(sign["environment"], "firmware-signing")
