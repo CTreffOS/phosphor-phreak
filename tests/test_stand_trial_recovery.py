@@ -21,6 +21,103 @@ USBErase = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_char_p)
 USBSaveReceipt = c.CFUNCTYPE(c.c_bool, c.c_void_p, c.c_void_p, c.c_size_t)
 
 
+class DownloadState(c.Structure):
+    _fields_ = [("seen", c.c_uint32), ("size", c.c_uint32), ("offset", c.c_uint32),
+                ("progress_at", c.c_int64), ("active", c.c_bool)]
+
+
+class Message(c.Structure):
+    _fields_ = [(name, c.c_double) for name in ("id", "revision", "size", "ttl")] + [
+        (name, c.c_char_p) for name in ("sha256", "boot", "previous_boot", "url", "mac", "state")
+    ] + [("withdrawal", c.c_bool)]
+
+
+Now = c.CFUNCTYPE(c.c_int64)
+Visible = c.CFUNCTYPE(c.c_bool, c.c_int64, c.c_uint64)
+Check = c.CFUNCTYPE(c.c_bool)
+
+
+class TrialOps(c.Structure):
+    _fields_ = [("now", Now), ("visible", Visible), ("fallback", Check),
+                ("select", USBAction), ("mark", Check), ("save", SaveTrial)]
+
+
+class UpdateMessages(unittest.TestCase):
+    def setUp(self):
+        self.message = Message(7, 42, 8192, 5000, b"a" * 64, b"old", None,
+                               b"/stand/v1/firmware/range", MAC.encode())
+        self.mac = bytes.fromhex(MAC)
+        self.offer = Trial()
+        self.record = TrialRecord()
+        self.decode = library().stand_switch_offer
+        self.decode.argtypes = [c.POINTER(Message), c.c_char_p, c.c_int64, c.c_int64, c.POINTER(Trial)]
+        self.decode.restype = c.c_int64
+        self.assertEqual(self.decode(self.message, self.mac, 0, 1, self.offer), 5000)
+        self.events = []
+        self.local = 1
+        self.ops = TrialOps(Now(lambda: self.local), Visible(lambda t, rev: rev == 42),
+                            Check(lambda: True), USBAction(lambda slot: self.event("select")),
+                            Check(lambda: self.event("mark")), SaveTrial(lambda _, r: self.event(r.contents.phase)))
+
+    def event(self, event):
+        self.events.append(event)
+        return True
+
+    def test_bad_offer_cannot_start_a_download(self):
+        apply = library().stand_firmware_offer
+        apply.argtypes = [c.POINTER(DownloadState), c.POINTER(Message), c.c_char_p, c.c_int64, c.c_bool, c.c_bool]
+        for field, value in (("revision", 2**53), ("size", 8193), ("sha256", b"F" * 64),
+                             ("url", b"/other"), ("boot", b"stale")):
+            message = Message.from_buffer_copy(self.message)
+            setattr(message, field, value)
+            download = DownloadState()
+            self.assertEqual(apply(download, message, b"old", 0, True, True), 2)
+            self.assertEqual(apply(download, self.message, b"old", 1, True, True), 0)
+        download = DownloadState()
+        self.assertEqual(apply(download, self.message, b"old", 0, True, True), 1)
+        self.assertTrue(download.active)
+        self.message.withdrawal = True
+        self.message.sha256 = None
+        self.assertEqual(apply(download, self.message, b"old", 1, True, True), 0)
+        self.assertFalse(download.active)
+
+    def test_switch_rechecks_authorization_after_save_and_selection(self):
+        switch = library().stand_switch_trial
+        switch.argtypes = [c.POINTER(TrialRecord), c.POINTER(Trial), c.POINTER(Trial), c.c_char_p,
+                           c.c_void_p, c.c_int64, c.c_int64, c.POINTER(TrialOps)]
+        for times, result, events in (((1, 2, 3), 2, [1, "select"]), ((1, 5000), 1, [1]),
+                                      ((1, 2, 5000), 1, [1, "select"]), ((5000,), 0, [])):
+            self.events.clear()
+            ticks = iter(times)
+            self.ops.now = Now(lambda: next(ticks))
+            self.assertEqual(switch(TrialRecord(), self.offer, self.offer, b"b" * 64,
+                                    1, 5000, 0, self.ops), result)
+            self.assertEqual(self.events, events)
+        self.message.ttl = 2.5
+        self.assertEqual(self.decode(self.message, self.mac, 0, 1, self.offer), 0)
+
+    def test_confirmation_requires_the_matching_mac_before_marking(self):
+        confirm = library().stand_confirm_trial
+        confirm.argtypes = [c.POINTER(TrialRecord), c.POINTER(Message), c.c_char_p, c.c_bool,
+                            c.c_bool, c.POINTER(TrialOps)]
+        self.record.trial = self.offer
+        self.record.trial.boot = b"new"
+        self.record.phase = 2
+        self.message.previous_boot, self.message.boot = b"old", b"new"
+        self.message.mac = b"000000000000"
+        self.assertEqual(confirm(self.record, self.message, self.mac, True, True, self.ops), 0)
+        self.assertFalse(self.events)
+        self.message.mac = MAC.encode()
+        self.assertEqual(confirm(self.record, self.message, self.mac, True, True, self.ops), 1)
+        self.assertEqual(self.events, [6, "mark", 4])
+        ack = library().stand_outcome_ack
+        ack.argtypes = [c.POINTER(TrialRecord), c.POINTER(Message), c.c_char_p]
+        ack.restype = c.c_bool
+        self.message.state = b"confirmed"
+        self.assertTrue(ack(self.record, self.message, b"new"))
+        self.assertFalse(ack(self.record, self.message, b"old"))
+
+
 class TrialRecovery(unittest.TestCase):
     def setUp(self):
         self.lib = library()

@@ -4,7 +4,6 @@
  * the strip, and polls the Manager over HTTPS. Nothing listens for inbound
  * traffic, except the setup page while the BOOT hotspot runs. */
 #include <inttypes.h>
-#include <ctype.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -498,11 +497,9 @@ static bool answered(int64_t t1, bool new_connection, const char *boot_id) {
   stand_apply_reply(&stand, &storage, &answer, now_us());
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
   const cJSON *offer = cJSON_GetObjectItem(root, "firmware_download");
-  const cJSON *revision = cJSON_GetObjectItem(offer, "revision");
+  uint64_t revision = stand_offer_revision(reply_number(offer, "revision"));
   int64_t offer_time = now_us();
-  bool visible = cJSON_IsNumber(revision) && revision->valuedouble >= 1 &&
-                 revision->valuedouble <= 9007199254740991.0 &&
-                 stand_can_download(&stand, offer_time, (uint64_t)revision->valuedouble);
+  bool visible = revision && stand_can_download(&stand, offer_time, revision);
 #endif
   xSemaphoreGive(mutex);
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
@@ -686,138 +683,102 @@ static bool verify_application(const esp_partition_t *part, size_t expected, cha
   return valid;
 }
 
+static const char *reply_string(const cJSON *object, const char *name) {
+  return cJSON_GetStringValue(cJSON_GetObjectItem(object, name));
+}
+
+static StandUpdateMessage update_message(const cJSON *object) {
+  return (StandUpdateMessage){
+      .id = reply_number(object, "id"), .revision = reply_number(object, "revision"),
+      .size = reply_number(object, "size"), .ttl = reply_number(object, "ttl"),
+      .sha256 = reply_string(object, "sha256"), .boot = reply_string(object, "boot_id"),
+      .previous_boot = reply_string(object, "previous_boot"), .url = reply_string(object, "url"),
+      .mac = reply_string(object, "mac"), .state = reply_string(object, "state"),
+      .withdrawal = !cJSON_GetObjectItem(object, "sha256"),
+  };
+}
+
 static void firmware_offer(const cJSON *offer, const char *boot, int64_t local, bool visible) {
   if (!cJSON_IsObject(offer)) return;
-  const cJSON *id = cJSON_GetObjectItem(offer, "id"),
-              *target = cJSON_GetObjectItem(offer, "boot_id"),
-              *sha = cJSON_GetObjectItem(offer, "sha256"),
-              *size = cJSON_GetObjectItem(offer, "size"),
-              *rev = cJSON_GetObjectItem(offer, "revision"),
-              *url = cJSON_GetObjectItem(offer, "url");
-  if (!cJSON_IsNumber(id) || id->valuedouble < 1 || id->valuedouble > UINT32_MAX ||
-      id->valuedouble != (uint32_t)id->valuedouble || !cJSON_IsString(target)) return;
-  uint32_t attempt = (uint32_t)id->valuedouble;
+  StandUpdateMessage message = update_message(offer);
   xSemaphoreTake(download_mutex, portMAX_DELAY);
-  if (!sha) {
-    stand_download_cancel(&stand, attempt);
-  } else if (attempt > stand.download.seen) {
-    bool valid = cJSON_IsString(sha) && strlen(sha->valuestring) == 64 &&
-                 cJSON_IsString(url) && !strcmp(url->valuestring, "/stand/v1/firmware/range") &&
-                 cJSON_IsNumber(size) && size->valuedouble >= 8192 &&
-                 size->valuedouble <= 0x1e0000 && size->valuedouble == (uint32_t)size->valuedouble &&
-                 cJSON_IsNumber(rev) && rev->valuedouble >= 1 && rev->valuedouble <= 9007199254740991.0 &&
-                 rev->valuedouble == (uint64_t)rev->valuedouble && running_verified && download_available && !pending_firmware;
-    if (valid)
-      for (int i = 0; i < 64; i++)
-        if (!isdigit((unsigned char)sha->valuestring[i]) &&
-            !(sha->valuestring[i] >= 'a' && sha->valuestring[i] <= 'f')) valid = false;
-    if (valid && visible &&
-        stand_download_offer(&stand, boot, target->valuestring, attempt, (uint32_t)size->valuedouble, local)) {
-      memcpy(download_hash, sha->valuestring, 65);
-      download_revision = (uint64_t)rev->valuedouble;
-      range_counter = 0;
-      download_verified = download_failed = false;
-      download_error = NULL;
-    } else {
-      stand_download_cancel(&stand, attempt);
-      download_verified = false;
-      download_failed = true;
-      download_error = "Offer refused";
-    }
+  bool available = running_verified && download_available && !pending_firmware;
+  int result = stand_firmware_offer(&stand.download, &message, boot, local, available, visible);
+  if (result == OFFER_ACCEPTED) {
+    memcpy(download_hash, message.sha256, sizeof(download_hash));
+    download_revision = (uint64_t)message.revision;
+    range_counter = 0;
+    download_verified = download_failed = false;
+    download_error = NULL;
+  } else if (result == OFFER_REFUSED) {
+    download_verified = false;
+    download_failed = true;
+    download_error = "Offer refused";
   }
   xSemaphoreGive(download_mutex);
 }
 
-static bool trial_json(const cJSON *object, StandTrial *t, bool confirm) {
-  const cJSON *id = cJSON_GetObjectItem(object, "id"), *rev = cJSON_GetObjectItem(object, "revision"),
-              *sha = cJSON_GetObjectItem(object, "sha256"),
-              *old = cJSON_GetObjectItem(object, confirm ? "previous_boot" : "boot_id"),
-              *boot = confirm ? cJSON_GetObjectItem(object, "boot_id") : NULL;
-  if (!cJSON_IsNumber(id) || id->valuedouble < 1 || id->valuedouble > UINT32_MAX ||
-      id->valuedouble != (uint32_t)id->valuedouble || !cJSON_IsNumber(rev) ||
-      rev->valuedouble < 1 || rev->valuedouble > 9007199254740991.0 ||
-      rev->valuedouble != (uint64_t)rev->valuedouble || !cJSON_IsString(sha) ||
-      strlen(sha->valuestring) != 64 || !cJSON_IsString(old) ||
-      !old->valuestring[0] || strlen(old->valuestring) > 16 ||
-      (confirm && (!cJSON_IsString(boot) || !boot->valuestring[0] || strlen(boot->valuestring) > 16)))
-    return false;
-  memset(t, 0, sizeof(*t));
-  t->id = (uint32_t)id->valuedouble;
-  t->revision = (uint64_t)rev->valuedouble;
-  memcpy(t->mac, mac, sizeof(t->mac));
-  memcpy(t->sha256, sha->valuestring, 65);
-  strcpy(t->previous_boot, old->valuestring);
-  if (confirm) strcpy(t->boot, boot->valuestring);
-  return true;
+static bool trial_visible(int64_t local, uint64_t revision) {
+  return stand_can_download(&stand, local, revision);
 }
+
+static bool trial_fallback(void) { return running_verified && active_slot_recorded(); }
+
+static bool select_trial(const void *slot) {
+  const esp_partition_t *part = slot;
+  if (esp_ota_set_boot_partition(part) != ESP_OK) return false;
+  const esp_partition_t *selected = esp_ota_get_boot_partition();
+  return selected && selected->address == part->address;
+}
+
+static bool mark_trial(void) { return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK; }
+
+static const StandTrialOps trial_ops = {
+    .now = now_us, .visible = trial_visible, .fallback = trial_fallback,
+    .select = select_trial, .mark = mark_trial, .save = persist_trial,
+};
 
 static void trial_reply(const cJSON *root, int64_t request_start) {
   const cJSON *outcome = cJSON_GetObjectItem(root, "firmware_outcome_ack");
-  const cJSON *state = cJSON_GetObjectItem(outcome, "state");
-  StandTrial ack;
+  const cJSON *proof = cJSON_GetObjectItem(root, "firmware_confirm");
+  const cJSON *offer = cJSON_GetObjectItem(root, "firmware_switch");
+  if (!outcome && !proof && !offer) return;
   xSemaphoreTake(download_mutex, portMAX_DELAY);
-  if (trial_json(outcome, &ack, true) && cJSON_IsString(state) &&
-      (!strcmp(state->valuestring, "confirmed") || !strcmp(state->valuestring, "rollback")) &&
-      stand_trial_outcome_matches(&trial_record.trial, &ack, trial_record.phase,
-                                  !strcmp(state->valuestring, "confirmed"), boot_id)) {
-    if (nvs_erase_key(store, "fw_trial") == ESP_OK && nvs_commit(store) == ESP_OK)
+  if (outcome) {
+    StandUpdateMessage message = update_message(outcome);
+    if (stand_outcome_ack(&trial_record, &message, boot_id) &&
+        nvs_erase_key(store, "fw_trial") == ESP_OK && nvs_commit(store) == ESP_OK)
       memset(&trial_record, 0, sizeof(trial_record));
   }
-  const cJSON *proof = cJSON_GetObjectItem(root, "firmware_confirm");
-  const cJSON *proof_mac = cJSON_GetObjectItem(proof, "mac");
-  char mac_text[13];
-  snprintf(mac_text, sizeof(mac_text), "%02x%02x%02x%02x%02x%02x",
-           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  if (!trial_storage_fault && trial_json(proof, &ack, true) &&
-      cJSON_IsString(proof_mac) && !strcmp(proof_mac->valuestring, mac_text)) {
+  if (proof && !trial_storage_fault) {
+    StandUpdateMessage message = update_message(proof);
     xSemaphoreTake(mutex, portMAX_DELAY);
-    if (stand_trial_begin_confirmation(&trial_record, &stand, &ack, pending_firmware,
-                                       esp_ota_check_rollback_is_possible(), now_us(), persist_trial, NULL)) {
-      bool marked = stand_trial_confirmable(&stand, &trial_record.trial, &ack, now_us()) &&
-                     esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
-      int result = stand_trial_finish_confirmation(&trial_record, marked, now_us(), persist_trial, NULL);
-      if (result == TRIAL_MARK_CONFIRMED) {
-        pending_firmware = false;
-      } else if (result == TRIAL_MARK_ROLLBACK) {
-        esp_ota_mark_app_invalid_rollback_and_reboot();
-      }
-    }
+    int result = stand_confirm_trial(&trial_record, &message, mac, pending_firmware,
+                                     esp_ota_check_rollback_is_possible(), &trial_ops);
+    if (result == TRIAL_MARK_CONFIRMED) pending_firmware = false;
+    else if (result == TRIAL_MARK_ROLLBACK) esp_ota_mark_app_invalid_rollback_and_reboot();
     xSemaphoreGive(mutex);
   }
-  const cJSON *offer = cJSON_GetObjectItem(root, "firmware_switch");
-  const cJSON *ttl = cJSON_GetObjectItem(offer, "ttl");
-  int64_t lifetime = cJSON_IsNumber(ttl) && ttl->valuedouble >= 1 && ttl->valuedouble <= 5000000 &&
-                     ttl->valuedouble == (int64_t)ttl->valuedouble ? (int64_t)ttl->valuedouble : 0;
-  bool needs_restoration = false;
-  StandTrial held = {.id = stand.download.seen, .revision = download_revision};
-  memcpy(held.mac, mac, sizeof(held.mac));
-  memcpy(held.previous_boot, boot_id, sizeof(held.previous_boot));
-  memcpy(held.sha256, download_hash, sizeof(held.sha256));
-  if (!trial_record.phase && !pending_firmware && !trial_storage_fault &&
-      stand_trial_authorization_valid(lifetime, request_start, now_us()) && trial_json(offer, &ack, false)) {
-    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-    bool verified = download_verified && stand.download.offset == stand.download.size && part &&
-                    verify_application(part, stand.download.size, NULL, download_hash);
-    xSemaphoreTake(mutex, portMAX_DELAY);
-    bool fallback = running_verified && active_slot_recorded();
-    bool valid = stand_trial_authorization_valid(lifetime, request_start, now_us()) &&
-                 stand_trial_switchable(&stand, &ack, &held, verified, fallback, now_us());
-    int preparation = stand_trial_prepare(&trial_record, &ack, running_hash, valid, persist_trial, NULL);
-    if (preparation != TRIAL_NOT_PREPARED) {
-      bool saved = preparation == TRIAL_PREPARE_SAVED;
-      bool eligible = saved && stand_trial_authorization_valid(lifetime, request_start, now_us()) &&
-                      stand_trial_switchable(&stand, &ack, &held, verified,
-                                                        running_verified && active_slot_recorded(), now_us());
-      bool switched = eligible && esp_ota_set_boot_partition(part) == ESP_OK;
-      const esp_partition_t *selected = esp_ota_get_boot_partition();
-      if (stand_trial_restart_authorized(switched, selected && part && selected->address == part->address,
-                                         lifetime, request_start, now_us())) {
-        esp_restart();
-      } else needs_restoration = true;
+  if (offer && !trial_record.phase && !pending_firmware && !trial_storage_fault) {
+    StandUpdateMessage message = update_message(offer);
+    StandTrial requested;
+    int64_t ttl = stand_switch_offer(&message, mac, request_start, now_us(), &requested);
+    if (ttl) {
+      StandTrial held = {.id = stand.download.seen, .revision = download_revision};
+      memcpy(held.mac, mac, sizeof(held.mac));
+      memcpy(held.previous_boot, boot_id, sizeof(held.previous_boot));
+      memcpy(held.sha256, download_hash, sizeof(held.sha256));
+      const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+      bool verified = download_verified && stand.download.offset == stand.download.size && part &&
+                      verify_application(part, stand.download.size, NULL, download_hash);
+      xSemaphoreTake(mutex, portMAX_DELAY);
+      int action = stand_switch_trial(&trial_record, &requested, &held, running_hash,
+                                      verified ? part : NULL, ttl, request_start, &trial_ops);
+      if (action == SWITCH_RESTART) esp_restart();
+      xSemaphoreGive(mutex);
+      if (action == SWITCH_RESTORE) retry_prepared();
     }
-    xSemaphoreGive(mutex);
   }
-  if (needs_restoration) retry_prepared();
   xSemaphoreGive(download_mutex);
 }
 
