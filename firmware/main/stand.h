@@ -428,6 +428,28 @@ typedef struct {
 } StandResponse;
 
 typedef struct {
+  uint32_t held, offset, length, counter, retry_ms;
+} StandTransfer;
+
+typedef struct {
+  bool (*open)(void);
+  void (*abort)(void);
+  bool (*write)(const uint8_t *, uint32_t);
+  int64_t (*now)(void);
+} StandSlotOps;
+
+typedef struct {
+  const char *error;
+  bool verified;
+} StandDownloadStatus;
+
+bool stand_next_range(StandDownload *, StandTransfer *, StandDownloadStatus *, uint32_t checked,
+                      bool visible, uint32_t capacity, const StandSlotOps *);
+bool stand_write_range(StandDownload *, StandTransfer *, StandDownloadStatus *, bool visible,
+                       const StandResponse *, int code, const StandSlotOps *);
+void stand_finish_range(StandDownload *, StandTransfer *, StandDownloadStatus *, bool valid);
+
+typedef struct {
   int64_t last;
   uint32_t network, counter;
   bool reset_client;

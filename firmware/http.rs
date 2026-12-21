@@ -1,8 +1,8 @@
 use crate::connectivity::{Connection, pp_poll_wait};
 
 #[repr(C)]
-struct Response {
-    bytes: *mut u8,
+pub(super) struct Response {
+    pub(super) bytes: *mut u8,
     capacity: usize,
     len: usize,
     first: i64,
@@ -42,7 +42,11 @@ extern "C" fn stand_http_ok(response: &Response, status: i32) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn stand_range_retry_ms(response: &Response, status: i32, expected: usize) -> u32 {
+pub(super) extern "C" fn stand_range_retry_ms(
+    response: &Response,
+    status: i32,
+    expected: usize,
+) -> u32 {
     if stand_http_ok(response, status) && response.len == expected {
         0
     } else {
@@ -83,7 +87,12 @@ impl Schedule {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn stand_range_length(offset: u32, size: u32, capacity: u32, counter: &mut u32) -> u32 {
+pub(super) extern "C" fn stand_range_length(
+    offset: u32,
+    size: u32,
+    capacity: u32,
+    counter: &mut u32,
+) -> u32 {
     let length = size.saturating_sub(offset).min(capacity);
     if length != 0 {
         *counter = counter.wrapping_add(1);
