@@ -58,18 +58,10 @@ extern const uint8_t isrg_root_x1_end[] asm("_binary_isrg_root_x1_pem_end");
 #define MANAGER_RANGE_URL "https://manager.phosphor-phreak.de/stand/v1/firmware/range"
 extern const char manager_roots_start[] asm("_binary_manager_roots_pem_start");
 
-typedef struct {
-  uint16_t n;
-  uint8_t b[STAND_MAX_SHOW];
-} Show;
 static Stand stand;
 static StandWifi wifi;
-/* The newest release and the one before it, each stored with its start time
- * (Manager µs), so a reboot before the newest starts plays the previous one. */
-static Show released, previous;
-static int64_t released_start, previous_start;
+static StandStorage storage;
 static uint8_t mac[6];
-static uint8_t level = 25;
 static atomic_bool pending_firmware;
 /* Whether the identity record holds the stand's key. */
 static bool has_key;
@@ -169,31 +161,6 @@ static void retry_prepared(void);
 static rmt_channel_handle_t channel;
 static rmt_encoder_handle_t encoder;
 static int64_t now_us(void) { return esp_timer_get_time(); }
-static void load(const char *k, Show *s) {
-  size_t n = STAND_MAX_SHOW;
-  if (nvs_get_blob(store, k, s->b, &n) == ESP_OK && pp_length(s->b, n))
-    s->n = n;
-}
-/* A release record: its start time, then the PP01, written as one blob so
- * the two can't disagree after a failed write or a power cut. */
-static uint8_t record[8 + STAND_MAX_SHOW];
-static void load_release(const char *k, Show *s, int64_t *start) {
-  size_t n = sizeof(record);
-  if (nvs_get_blob(store, k, record, &n) != ESP_OK || n <= 8 ||
-      !pp_length(record + 8, n - 8))
-    return;
-  memcpy(start, record, 8);
-  memcpy(s->b, record + 8, n - 8);
-  s->n = n - 8;
-}
-/* Hand the stored releases to the core: the previous one first, so it plays
- * until the newest one's start time. */
-static void play_stored(void) {
-  int64_t t = now_us();
-  if (previous.n)
-    stand_release(&stand, previous.b, previous.n, previous_start, t);
-  stand_release(&stand, released.b, released.n, released_start, t);
-}
 static TaskHandle_t render_task;
 static void frame_due(void *arg) { xTaskNotifyGive(render_task); }
 /* Each frame is rendered ahead for its slot on the shared clock's grid and
@@ -384,10 +351,6 @@ static void network_task(void *arg) {
     vTaskDelay(pdMS_TO_TICKS(250));
   }
 }
-/* Polling the Manager. Since boot, only the poll task writes `released`,
- * `previous` and `record`. One client keeps its TLS connection open between polls
- * and is made again only after an error, a change of network or of address
- * family. Only the poll task uses these. */
 enum { BODY_MAX = 1536, REPLY_MAX = (STAND_MAX_SHOW + 2) / 3 * 4 +
                                     (STAND_MAX_TEST + 2) / 3 * 4 + 1024 };
 static esp_http_client_handle_t client;
@@ -448,16 +411,9 @@ static bool ready_client(bool ipv4) {
   return true;
 }
 
-static void save_release(const char *k, const Show *s, int64_t start) {
-  memcpy(record, &start, 8);
-  memcpy(record + 8, s->b, s->n);
-  if (nvs_set_blob(store, k, record, 8 + s->n) != ESP_OK)
-    ESP_LOGE("poll", "storing release %s failed", k);
-}
-
 /* A release from a reply, into `delivered`: its size, or 0 if it doesn't
  * decode or its sha256 doesn't match. */
-static size_t decode_release(const cJSON *release, int64_t *start) {
+static size_t decode_release(const cJSON *release, double *start) {
   const cJSON *pp01 = cJSON_GetObjectItem(release, "pp01"),
               *sha = cJSON_GetObjectItem(release, "sha256"),
               *at = cJSON_GetObjectItem(release, "start_time");
@@ -469,79 +425,86 @@ static size_t decode_release(const cJSON *release, int64_t *start) {
     return 0;
   uint8_t digest[32];
   char hex[65];
-  mbedtls_sha256(delivered, n, digest, 0);
+  if (mbedtls_sha256(delivered, n, digest, 0) != 0)
+    return 0;
   hex32(digest, hex);
   if (strcasecmp(hex, sha->valuestring)) {
     ESP_LOGE("poll", "release sha256 mismatch");
     return 0;
   }
-  *start = (int64_t)at->valuedouble;
+  *start = at->valuedouble;
   return n;
 }
 
-/* Called under the stand mutex. Only a withdrawal omits the image. */
-static void device_test(const cJSON *test, const char *boot, int64_t t1) {
-  const cJSON *id = cJSON_GetObjectItem(test, "id"),
-              *target = cJSON_GetObjectItem(test, "boot_id"),
-              *pp01 = cJSON_GetObjectItem(test, "pp01"),
-              *ttl = cJSON_GetObjectItem(test, "ttl");
-  uint8_t bytes[STAND_MAX_TEST];
-  size_t n = 0;
-  if (!cJSON_IsString(target) || !cJSON_IsNumber(id) ||
-      id->valuedouble < 1 || id->valuedouble > UINT32_MAX)
-    return;
-  if (pp01 && (!cJSON_IsString(pp01) || !cJSON_IsNumber(ttl) ||
-               ttl->valuedouble < 1 || ttl->valuedouble > 15000000 ||
-               mbedtls_base64_decode(bytes, sizeof(bytes), &n,
-                                     (const uint8_t *)pp01->valuestring,
-                                     strlen(pp01->valuestring)) != 0))
-    return;
-  stand_device_test(&stand, boot, target->valuestring, (uint32_t)id->valuedouble,
-                    pp01 ? bytes : NULL, n, pp01 ? ttl->valueint : 0, t1, now_us());
+static size_t read_release(const char *name, uint8_t *data, size_t capacity) {
+  size_t n = capacity;
+  return nvs_get_blob(store, name, data, &n) == ESP_OK ? n : 0;
 }
 
-/* Hand an answer to the core: time first, so a release is timed by it. Keep a
- * new release with the one before it, and a new stand number. Returns false
- * if the reply isn't an answer. */
+static bool write_release(const char *name, const uint8_t *data, size_t n) {
+  return nvs_set_blob(store, name, data, n) == ESP_OK;
+}
+
+static bool save_number(uint16_t number) {
+  return nvs_set_u16(store, "number", number) == ESP_OK;
+}
+
+static bool commit_reply(void) { return nvs_commit(store) == ESP_OK; }
+
+static bool save_level(uint8_t level) {
+  if (nvs_set_u8(store, "level", level) == ESP_OK && commit_reply())
+    return true;
+  ESP_LOGE("poll", "storing brightness failed");
+  return false;
+}
+
+static double reply_number(const cJSON *object, const char *name) {
+  const cJSON *value = cJSON_GetObjectItem(object, name);
+  return cJSON_IsNumber(value) ? value->valuedouble : -1;
+}
+
+static void decode_test(const cJSON *test, StandReply *answer, uint8_t *bytes) {
+  const cJSON *target = cJSON_GetObjectItem(test, "boot_id"),
+              *image = cJSON_GetObjectItem(test, "pp01");
+  if (!cJSON_IsString(target))
+    return;
+  if (image) {
+    if (!cJSON_IsString(image) ||
+        mbedtls_base64_decode(bytes, STAND_MAX_TEST, &answer->test_size,
+                              (const uint8_t *)image->valuestring, strlen(image->valuestring)) != 0)
+      return;
+    answer->test = bytes;
+    answer->test_ttl = reply_number(test, "ttl");
+  }
+  answer->test_id = reply_number(test, "id");
+  answer->test_boot = target->valuestring;
+}
+
 static bool answered(int64_t t1, bool new_connection, const char *boot_id) {
   cJSON *root = cJSON_ParseWithLength(reply, reply_n);
-  const cJSON *t2 = cJSON_GetObjectItem(root, "t2"), *t3 = cJSON_GetObjectItem(root, "t3"),
-              *number = cJSON_GetObjectItem(root, "stand_number"),
-              *identify = cJSON_GetObjectItem(root, "identify"),
-              *brightness = cJSON_GetObjectItem(root, "level"),
-              *release = cJSON_GetObjectItem(root, "release");
-  /* A number out of range would wrap when cast: not an answer. */
-  bool numbered = cJSON_IsNull(number) ||
-                  (cJSON_IsNumber(number) && number->valuedouble >= 0 &&
-                   number->valuedouble <= UINT16_MAX);
-  if (!cJSON_IsNumber(t2) || !cJSON_IsNumber(t3) || !cJSON_IsNumber(identify) ||
-      identify->valuedouble < 0 || identify->valuedouble > UINT32_MAX || !numbered) {
+  if (!cJSON_IsObject(root)) {
     cJSON_Delete(root);
     return false;
   }
-  int64_t start = 0;
-  size_t n = cJSON_IsObject(release) ? decode_release(release, &start) : 0;
-  bool fresh = n && !(n == released.n && start == released_start &&
-                      !memcmp(delivered, released.b, n));
-  uint16_t stand_number = cJSON_IsNumber(number) ? (uint16_t)number->valueint : 0;
-  /* Only acknowledge a level we can restore offline. Retry failures next poll.
-   * Keep flash writes outside the render lock. */
-  if (cJSON_IsNumber(brightness) && brightness->valuedouble == brightness->valueint &&
-      brightness->valueint >= 0 && brightness->valueint <= 100 && brightness->valueint != level) {
-    if (nvs_set_u8(store, "level", brightness->valueint) == ESP_OK && nvs_commit(store) == ESP_OK)
-      level = brightness->valueint;
-    else
-      ESP_LOGE("poll", "storing brightness failed");
+  const cJSON *number = cJSON_GetObjectItem(root, "stand_number");
+  StandReply answer = {
+      .t1 = t1, .t4 = reply_t4, .new_connection = new_connection,
+      .t2 = reply_number(root, "t2"), .t3 = reply_number(root, "t3"),
+      .number = cJSON_IsNull(number) ? 0 : reply_number(root, "stand_number"),
+      .identify = reply_number(root, "identify"), .level = reply_number(root, "level"),
+      .boot = boot_id, .image = delivered,
+  };
+  if (!stand_prepare_reply(&storage, &answer, save_level)) {
+    cJSON_Delete(root);
+    return false;
   }
+  const cJSON *release = cJSON_GetObjectItem(root, "release");
+  if (cJSON_IsObject(release))
+    answer.size = decode_release(release, &answer.start);
+  static uint8_t test[STAND_MAX_TEST];
+  decode_test(cJSON_GetObjectItem(root, "device_test"), &answer, test);
   xSemaphoreTake(mutex, portMAX_DELAY);
-  stand_set_level(&stand, level);
-  stand_time_sample(&stand, t1, (int64_t)t2->valuedouble, (int64_t)t3->valuedouble,
-                    reply_t4, new_connection);
-  bool renumbered = stand_poll_answer(&stand, stand_number,
-                                      (uint32_t)identify->valuedouble, reply_t4);
-  if (fresh)
-    fresh = stand_release(&stand, delivered, n, start, now_us());
-  device_test(cJSON_GetObjectItem(root, "device_test"), boot_id, t1);
+  stand_apply_reply(&stand, &storage, &answer, now_us());
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
   const cJSON *offer = cJSON_GetObjectItem(root, "firmware_download");
   const cJSON *revision = cJSON_GetObjectItem(offer, "revision");
@@ -556,20 +519,8 @@ static bool answered(int64_t t1, bool new_connection, const char *boot_id) {
   trial_reply(root, t1);
 #endif
   cJSON_Delete(root);
-  if (fresh) {
-    previous = released;
-    previous_start = released_start;
-    released.n = n;
-    memcpy(released.b, delivered, n);
-    released_start = start;
-    if (previous.n)
-      save_release("previous", &previous, previous_start);
-    save_release("newest", &released, released_start);
-  }
-  if (renumbered && nvs_set_u16(store, "number", stand_number) != ESP_OK)
-    ESP_LOGE("poll", "storing stand number %u failed", stand_number);
-  if ((fresh || renumbered) && nvs_commit(store) != ESP_OK)
-    ESP_LOGE("poll", "committing to NVS failed");
+  if (!stand_save_reply(&storage, write_release, save_number, commit_reply))
+    ESP_LOGE("poll", "storing reply failed");
   return true;
 }
 
@@ -1082,11 +1033,6 @@ void app_main(void) {
   ESP_ERROR_CHECK(nvs_flash_init());
   ESP_ERROR_CHECK(nvs_open("fleet", NVS_READWRITE, &store));
   wifi_setup_load(store, &network);
-  load_release("newest", &released, &released_start);
-  load_release("previous", &previous, &previous_start);
-  if (!released.n)
-    load("released", &released); /* stored by older firmware, start time 0 */
-  nvs_get_u8(store, "level", &level);
   mutex = xSemaphoreCreateMutex();
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
   download_mutex = xSemaphoreCreateMutex();
@@ -1099,7 +1045,9 @@ void app_main(void) {
   ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
   ESP_ERROR_CHECK(esp_wifi_get_mac(WIFI_IF_STA, mac));
   stand_init(&stand, mac);
-  stand_set_level(&stand, level);
+  uint8_t level;
+  if (nvs_get_u8(store, "level", &level) == ESP_OK)
+    stand_set_level(&stand, level);
   /* A stand number the Manager sent wins over the identity record's. Without
    * a valid record the stand has no key, so the offline animation shows red. */
   uint16_t provisioned = 0, number = 0;
@@ -1218,8 +1166,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(esp_wifi_start());
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
   stand_wifi_init(&wifi, network.ssid[0] != 0, now_us());
-  if (released.n)
-    play_stored();
+  stand_restore(&stand, &storage, read_release, now_us());
   xTaskCreate(render, "show", 6144, NULL, 5, NULL);
   xTaskCreate(network_task, "network", 4096, NULL, 3, NULL);
   /* TLS needs the room. */

@@ -13,6 +13,7 @@
 !firmware/playback.rs
 !firmware/poll.rs
 !firmware/provisioning.rs
+!firmware/reply.rs
 !firmware/updates.rs
 !firmware/usb_trial.rs
 manager/__pycache__/

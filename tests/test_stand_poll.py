@@ -12,13 +12,45 @@ from test_manager import stand_key
 from test_manager_releases import OPERATOR, OperatorTest, place
 from test_stand_firmware import Trial
 
-from stand_harness import PollStatus, Stand
+from stand_harness import PollStatus, Reply, Stand
 
 SECOND = 1_000_000
 MAC = "a0b1c2d3e4f5"
 # Manager time = local time + OFFSET for this stand.
 OFFSET = 1_800_000_000 * SECOND - 40 * SECOND
 RED = "ff000040"
+
+
+class Flash:
+    def __init__(self):
+        self.records = {}
+        self.numbers = []
+        self.level = 25
+        self.fail = None
+        self.writes = []
+        self.saved = True
+
+    def write(self, key, data, size):
+        self.writes.append(key)
+        if self.fail == key:
+            return False
+        self.records[key] = c.string_at(data, size)
+        return True
+
+    def save_number(self, number):
+        if self.fail == b"number":
+            return False
+        self.numbers.append(number)
+        return True
+
+    def save_level(self, level):
+        if not self.commit():
+            return False
+        self.level = level
+        return True
+
+    def commit(self):
+        return self.fail != b"commit"
 
 
 class Shell:
@@ -35,17 +67,17 @@ class Shell:
         self.counter = 0
         self.boot = "5f0c2a9e81d34b77"
         self.new_connection = True
-        self.stored_numbers = []
-        self.stored_level = None
+        self.flash = Flash()
+        self.core.restore(self.flash.records)
 
     def local(self):
         return self.test.now - OFFSET
 
-    def offline_boot(self, release):
+    def offline_boot(self):
         core = Stand(self.mac)
-        core.level(self.stored_level)
-        core.boot_identity(0, True, self.stored_numbers[-1], 0)
-        core.release(base64.b64decode(release["pp01"]), release["start_time"], 0)
+        core.level(self.flash.level)
+        core.boot_identity(0, True, self.flash.numbers[-1] if self.flash.numbers else 0, 0)
+        core.restore(self.flash.records)
         return core
 
     def body(self, **status):
@@ -73,22 +105,23 @@ class Shell:
         return response
 
     def answer(self, reply, t1, t4):
-        self.core.time_sample(t1, reply["t2"], reply["t3"], t4, self.new_connection)
+        number = reply.get("stand_number", -1)
+        answer = Reply(t1=t1, t4=t4, t2=reply.get("t2", -1), t3=reply.get("t3", -1),
+                       new_connection=self.new_connection, number=0 if number is None else number,
+                       identify=reply.get("identify", -1), level=reply.get("level", -1),
+                       boot=self.boot.encode())
         self.new_connection = False
-        if "level" in reply:
-            self.stored_level = reply["level"]
-            self.core.level(self.stored_level)
-        if self.core.poll_answer(reply["stand_number"], reply["identify"], t4):
-            self.stored_numbers.append(reply["stand_number"])
         release = reply.get("release")
         if release:
             pp01 = base64.b64decode(release["pp01"])
             if hashlib.sha256(pp01).hexdigest() == release["sha256"]:
-                self.core.release(pp01, release["start_time"], t4)
+                answer.image, answer.size, answer.start = pp01, len(pp01), release["start_time"]
         if test := reply.get("device_test"):
-            pp01 = base64.b64decode(test["pp01"]) if "pp01" in test else None
-            self.core.device_test(self.boot, test["boot_id"], test["id"], pp01,
-                                  test.get("ttl", 0), t1, t4)
+            answer.test_boot, answer.test_id = test["boot_id"].encode(), test["id"]
+            if "pp01" in test:
+                pp01 = base64.b64decode(test["pp01"])
+                answer.test, answer.test_size, answer.test_ttl = pp01, len(pp01), test.get("ttl", 0)
+        return self.core.answer(answer, self.flash)
 
 
 class UpdateStatus(c.Structure):
@@ -308,11 +341,14 @@ class FleetBrightness(OperatorTest):
         self.client = self.start()
         self.put_draft([place(1, stand=2), place(2, stand=1)], cues=[solid("c8645028")])
         second = self.approve().json()
-        stored = a.poll().json()["release"]
+        a.poll()
         b.poll()
         self.now = second["start_time"] + SECOND
         self.assertEqual(a.core.frame(a.local()), [(40, 80, 32, 16)] * 12)
-        self.assertEqual(a.offline_boot(stored).frame(37 * SECOND), [(40, 80, 32, 16)] * 12)
+        reboot = a.offline_boot()
+        switch = 30 * SECOND + second["start_time"] - first["start_time"]
+        self.assertEqual(reboot.frame(switch - SECOND), [(0, 0, 0, 80)] * 12)
+        self.assertEqual(reboot.frame(switch + SECOND), [(40, 80, 32, 16)] * 12)
         self.assertEqual(b.core.frame(b.local()), [(50, 100, 40, 20)] * 12)
         self.adjust(0)
         a.poll()
@@ -356,7 +392,7 @@ class FleetBrightness(OperatorTest):
                        cues=[solid("c8645028"), solid("000000c8")])
         approved = self.approve().json()
         history = self.client.get("/api/releases").json()
-        stored = a.poll().json()["release"]
+        a.poll()
         b.poll()
         self.now = approved["start_time"] + SECOND
         self.assertEqual(a.core.frame(a.local()), [(25, 50, 20, 10)] * 12)
@@ -369,14 +405,14 @@ class FleetBrightness(OperatorTest):
         self.save(0)
         a.poll()
         self.assertEqual(a.core.frame(a.local()), [(0, 0, 0, 0)] * 12)
-        self.assertEqual(a.offline_boot(stored).frame(37 * SECOND), [(0, 0, 0, 0)] * 12)
+        self.assertEqual(a.offline_boot().frame(37 * SECOND), [(0, 0, 0, 0)] * 12)
         self.assertEqual(b.core.frame(b.local()), [(0, 0, 0, 50)] * 12)
         self.save(100)
         a.poll()
         self.assertEqual(a.core.frame(a.local()), [(0, 0, 0, 200)] * 12)
         self.assertEqual(self.client.get("/api/releases").json(), history)
         # Reboot without another Manager answer, using the shell's saved values.
-        reboot = a.offline_boot(stored)
+        reboot = a.offline_boot()
         self.assertEqual(reboot.frame(37 * SECOND), [(0, 0, 0, 200)] * 12)
 
     def test_only_a_signed_level_report_confirms_brightness(self):
@@ -441,6 +477,76 @@ class Releases(OperatorTest):
     def frame_at(self, manager):
         return self.shell.core.frame(manager - OFFSET)
 
+    def test_invalid_required_fields_prevent_all_changes(self):
+        reply = dict(t2=self.now, t3=self.now, stand_number=7, identify=1, level=50)
+        local = self.shell.local()
+        for key, value in (("t2", -1), ("t3", 2**53), ("stand_number", 65536),
+                           ("stand_number", 1.5), ("identify", 2**32), ("identify", -1)):
+            with self.subTest(key=key, value=value):
+                self.assertFalse(self.shell.answer(reply | {key: value}, local, local))
+        self.assertEqual(self.shell.flash.level, 100)
+        self.assertEqual(self.shell.flash.numbers, [1])
+        self.assertTrue(self.shell.answer(reply | {"level": 1.5}, local, local))
+        self.assertEqual(self.shell.flash.level, 100)
+        self.assertEqual(self.shell.flash.numbers, [1, 7])
+
+    def test_failed_level_commit_and_number_write_retry_on_the_next_answer(self):
+        flash = self.shell.flash
+        reply = dict(t2=self.now, t3=self.now, stand_number=7, identify=0, level=50)
+        local = self.shell.local()
+        flash.fail = b"commit"
+        self.shell.answer(reply, local, local)
+        self.assertFalse(flash.saved)
+        self.assertEqual(json.loads(self.shell.body())["level"], 100)
+        flash.fail = b"number"
+        self.shell.answer(reply | {"stand_number": 8}, local, local)
+        self.assertFalse(flash.saved)
+        self.assertEqual(json.loads(self.shell.body())["level"], 50)
+        flash.fail = None
+        self.shell.answer(reply | {"stand_number": None}, local, local)
+        self.assertTrue(flash.saved)
+        self.assertEqual(self.shell.offline_boot().poll_fields(0).stand_number, 8)
+
+    def test_retry_without_a_release_then_deduplicate_by_image_and_start(self):
+        self.approve_red()
+        flash = self.shell.flash
+        flash.fail = b"newest"
+        reply = self.shell.poll().json()
+        self.assertFalse(flash.saved)
+        self.assertFalse(flash.records)
+        flash.fail = None
+        self.assertNotIn("release", self.shell.poll().json())
+        release = reply["release"]
+        image = base64.b64decode(release["pp01"])
+        start = release["start_time"]
+        original = start.to_bytes(8, "little") + image
+        self.assertEqual(flash.records, {b"newest": original})
+        local = self.shell.local()
+        flash.writes.clear()
+        for at in (start, -1, 2**53):
+            release["start_time"] = at
+            self.shell.answer(reply, local, local)
+        self.assertFalse(flash.writes)
+        release["start_time"] = start + SECOND
+        flash.fail = b"previous"
+        self.shell.answer(reply, local, local)
+        self.assertEqual(flash.records, {b"newest": original})
+        flash.fail = None
+        self.shell.answer(reply, local, local)
+        self.assertEqual(flash.records[b"previous"], original)
+        self.assertEqual(flash.records[b"newest"], (start + SECOND).to_bytes(8, "little") + image)
+
+    def test_corrupt_newest_falls_back_to_legacy_image(self):
+        approved = self.approve_red()
+        reply = self.shell.poll().json()
+        self.shell.flash.records = {
+            b"newest": b"\0" * 8 + b"bad",
+            b"released": base64.b64decode(reply["release"]["pp01"]),
+        }
+        reboot = self.shell.offline_boot()
+        self.assertEqual(reboot.poll_fields(0).stored, approved["revision"])
+        self.assertEqual(reboot.frame(37 * SECOND), [(0, 255, 0, 64)] * 12)
+
     def test_an_approved_release_plays_on_the_stand_from_its_start_time(self):
         approved = self.approve_red()
         self.shell.poll()
@@ -470,7 +576,7 @@ class Releases(OperatorTest):
 
         other.poll()
 
-        self.assertEqual(other.stored_numbers, [2])
+        self.assertEqual(other.flash.numbers, [2])
         self.assertEqual(json.loads(other.body())["stand_number"], 2)
 
 

@@ -9,6 +9,24 @@ PIXELS = 12
 _lib = None
 _build = None
 
+Read = c.CFUNCTYPE(c.c_size_t, c.c_char_p, c.c_void_p, c.c_size_t)
+Write = c.CFUNCTYPE(c.c_bool, c.c_char_p, c.c_void_p, c.c_size_t)
+SaveLevel = c.CFUNCTYPE(c.c_bool, c.c_uint8)
+SaveNumber = c.CFUNCTYPE(c.c_bool, c.c_uint16)
+Commit = c.CFUNCTYPE(c.c_bool)
+
+
+class Reply(c.Structure):
+    _fields_ = [
+        ("t1", c.c_int64), ("t4", c.c_int64),
+        ("t2", c.c_double), ("t3", c.c_double), ("number", c.c_double),
+        ("identify", c.c_double), ("level", c.c_double), ("start", c.c_double),
+        ("test_id", c.c_double), ("test_ttl", c.c_double),
+        ("image", c.c_char_p), ("size", c.c_size_t),
+        ("boot", c.c_char_p), ("test_boot", c.c_char_p),
+        ("test", c.c_char_p), ("test_size", c.c_size_t), ("new_connection", c.c_bool),
+    ]
+
 
 def library():
     global _lib, _build
@@ -27,6 +45,15 @@ def library():
         )
         lib = c.CDLL(str(path))
         lib.stand_size.restype = c.c_size_t
+        lib.stand_storage_size.restype = c.c_size_t
+        lib.stand_restore.argtypes = [c.c_void_p, c.c_void_p, Read, c.c_int64]
+        lib.stand_restore.restype = None
+        lib.stand_prepare_reply.argtypes = [c.c_void_p, c.POINTER(Reply), SaveLevel]
+        lib.stand_prepare_reply.restype = c.c_bool
+        lib.stand_apply_reply.argtypes = [c.c_void_p, c.c_void_p, c.POINTER(Reply), c.c_int64]
+        lib.stand_apply_reply.restype = None
+        lib.stand_save_reply.argtypes = [c.c_void_p, Write, SaveNumber, Commit]
+        lib.stand_save_reply.restype = c.c_bool
         lib.stand_init.argtypes = [c.c_void_p, c.c_char_p]
         lib.stand_release.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_int64, c.c_int64]
         lib.stand_release.restype = c.c_bool
@@ -127,6 +154,26 @@ class Stand:
         self.lib = library()
         self.state = c.create_string_buffer(self.lib.stand_size())
         self.lib.stand_init(self.state, bytes.fromhex(mac))
+
+    def restore(self, records):
+        def read(key, dest, capacity):
+            data = records.get(key, b"")
+            if len(data) > capacity:
+                return 0
+            c.memmove(dest, data, len(data))
+            return len(data)
+
+        self.storage = c.create_string_buffer(self.lib.stand_storage_size())
+        self.lib.stand_restore(self.state, self.storage, Read(read), 0)
+
+    def answer(self, reply, flash):
+        if not self.lib.stand_prepare_reply(self.storage, reply, SaveLevel(flash.save_level)):
+            return False
+        self.lib.stand_apply_reply(self.state, self.storage, reply, reply.t4)
+        flash.saved = self.lib.stand_save_reply(
+            self.storage, Write(flash.write), SaveNumber(flash.save_number), Commit(flash.commit)
+        )
+        return True
 
     def release(self, pp01, start_time, local):
         return self.lib.stand_release(self.state, pp01, len(pp01), start_time, local)

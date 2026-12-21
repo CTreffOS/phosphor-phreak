@@ -62,7 +62,7 @@ impl Release {
     }
 }
 
-struct Playback {
+pub(super) struct Playback {
     clock: Clock,
     mac: [u8; 6],
     releases: [Release; 2],
@@ -131,7 +131,7 @@ impl Playback {
         }
     }
 
-    fn release(&mut self, image: &[u8], start: i64, local: i64) -> bool {
+    pub fn release(&mut self, image: &[u8], start: i64, local: i64) -> bool {
         let Some(cues) = validated_cues(image) else {
             return false;
         };
@@ -277,8 +277,7 @@ extern "C" fn pp_stop(player: &mut Playback) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pp_device_test(
+pub(super) unsafe fn device_test(
     player: &mut Playback,
     image: *const u8,
     size: usize,
@@ -308,7 +307,7 @@ unsafe extern "C" fn pp_device_test(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pp_time_sample(player: &mut Playback, t1: i64, t2: i64, t3: i64, t4: i64) {
+pub(super) extern "C" fn pp_time_sample(player: &mut Playback, t1: i64, t2: i64, t3: i64, t4: i64) {
     if player.clock.sample(t1, t2, t3, t4) {
         player.sync(t4);
     }

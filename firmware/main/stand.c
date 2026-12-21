@@ -93,13 +93,18 @@ void stand_stop(Stand *s) { pp_stop(&s->playback); }
 void stand_device_test(Stand *s, const char *boot, const char *offered_boot,
                        uint32_t id, const uint8_t *pp01, size_t n,
                        int64_t ttl, int64_t t1, int64_t local) {
-  if (strcmp(boot, offered_boot) || id < s->test_seen)
-    return;
-  if (pp01 && (id == s->test_seen || ttl <= 0 || ttl > 15000000 ||
-               local < t1 || local - t1 >= ttl))
-    return;
-  if (pp_device_test(&s->playback, pp01, n, local))
-    s->test_seen = id;
+  pp_offer_test(&s->playback, &s->test_seen, boot, offered_boot, id, pp01, n, ttl, t1, local);
+}
+
+size_t stand_storage_size(void) { return sizeof(StandStorage); }
+
+void stand_restore(Stand *s, StandStorage *storage, StandRead read, int64_t local) {
+  storage->level = s->display.level;
+  pp_restore(&s->playback, storage, read, local);
+}
+
+void stand_apply_reply(Stand *s, StandStorage *storage, const StandReply *reply, int64_t local) {
+  pp_apply_reply(&s->playback, &s->display, &s->connection, &s->test_seen, storage, reply, local);
 }
 
 void stand_time_sample(Stand *s, int64_t t1, int64_t t2, int64_t t3,
