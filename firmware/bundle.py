@@ -56,6 +56,7 @@ def _bootloader(data):
         raise ValueError("Invalid ESP32-C3 bootloader chip, length, checksum or digest.")
     # The ROM loads the second-stage bootloader into RAM before flash mapping.
     descriptor = entry = False
+    ranges = []
     for segment in image.segments:
         # esptool pads segment.data on read, so check the declared length.
         size, = struct.unpack_from("<I", data, segment.file_offs + 4)
@@ -64,6 +65,9 @@ def _bootloader(data):
                        if name in ("DRAM", "IRAM") and low <= start < end <= high), None)
         if not region or start % 4 or end % 4:
             raise ValueError("Invalid bootloader RAM segment.")
+        if any(start < high and low < end for low, high in ranges):
+            raise ValueError("Bootloader RAM segments overlap.")
+        ranges.append((start, end))
         if region == "DRAM" and len(segment.data) >= 80 and segment.data[0] == 0x50:
             descriptor = True  # esp_bootloader_desc_t
         if region == "IRAM" and start <= image.entrypoint < end:

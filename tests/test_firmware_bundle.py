@@ -28,12 +28,14 @@ def partition_table():
     return (data + b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(data).digest()).ljust(0xc00, b"\xff")
 
 
-def boot_image(version=1, entry=0x403cbf10, address=0x403cbf10):
+def boot_image(version=1, entry=0x403cbf10, address=0x403cbf10, extra_data=None):
     image = ESP32C3FirmwareImage()
     image.entrypoint = entry
     descriptor = struct.pack("<B3xI32s24s16x", 0x50, version, b"v5.5.6", b"")
     image.segments = [ELFSection(b".data", 0x3fcd5820, descriptor, 0),
                       ELFSection(b".text", address, b"\x6f\0\0\0", 0)]
+    if extra_data is not None:
+        image.segments.append(ELFSection(b".rodata", extra_data, bytes(8), 0))
     return image.save(None)
 
 
@@ -115,6 +117,18 @@ class BundleTest(unittest.TestCase):
         }.items():
             with self.subTest(case=name), self.assertRaisesRegex(ValueError, "bootloader"):
                 verify(make_bundle(self.key, self.files | {"bootloader.bin": bad}), self.pem)
+
+    def test_signed_bootloader_ram_segments_may_touch_but_not_overlap(self):
+        from firmware.bundle import verify
+
+        # The 80-byte descriptor occupies [0x3fcd5820, 0x3fcd5870).
+        for address in (0x3fcd5818, 0x3fcd5870):
+            files = self.files | {"bootloader.bin": boot_image(extra_data=address)}
+            self.assertEqual(verify(make_bundle(self.key, files), self.pem)["files"], files)
+        for address in (0x3fcd581c, 0x3fcd5820, 0x3fcd586c):
+            files = self.files | {"bootloader.bin": boot_image(extra_data=address)}
+            with self.subTest(address=hex(address)), self.assertRaisesRegex(ValueError, "overlap"):
+                verify(make_bundle(self.key, files), self.pem)
 
     def test_cli_assembles_the_signed_build_and_verifies_its_own_output(self):
         from firmware.bundle import main, verify

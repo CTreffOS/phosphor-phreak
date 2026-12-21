@@ -1,6 +1,14 @@
 # Firmware bundles independent of Manager image builds
 
-Status: ready-for-agent
+Status: resolved
+
+Software implementation and local checks are complete. See [final verifier
+checks](issues/01-signed-bundles-end-to-end.md#independent-verification-follow-up-against-a99d786)
+and [publication checks](issues/02-automatic-tag-publication-and-delivery.md).
+Docker image and volume replacement, hosted Actions and repository/environment
+setup, live proxy and delivery verification, and real-device USB, playback and
+one-stand network acceptance remain outstanding. This status covers local
+software verification only.
 
 ## Problem Statement
 

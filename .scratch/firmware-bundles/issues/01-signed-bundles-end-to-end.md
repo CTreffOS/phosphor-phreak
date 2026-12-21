@@ -163,3 +163,20 @@ operational use. Software completion is not hardware sign-off.
   Ticket 02 must replace the old reviewer-based policy/workflow and add exact-route
   upload authentication/proxy isolation; neither publication nor upload starts a
   firmware rollout.
+
+### Independent verification follow-up against `a99d786`
+
+Three signed images with intersecting load ranges passed the old verifier.
+The verifier now rejects intersections between declared nonempty RAM ranges
+`[start, end)` in any order. Both adjacent boundaries pass. This compares
+declared addresses only; it does not model physical memory aliases or execute
+the bootloader. Existing chip, integrity, RAM region, alignment, descriptor,
+entry point and archive limits remain in force. The signing workflow pins the
+updated verifier.
+
+All 32 focused and 521 full Python tests passed with the full run using local
+Traefik. Locked Ruff, actionlint and `git diff --check` passed. Reassembled
+ticket 03's ESP-IDF 5.5.6 build (`0.0.0`) with a disposable signing key and
+verified all four files byte-for-byte, including the 20,912-byte bootloader.
+Docker, hosted repository configuration and Actions, and hardware acceptance
+remain open as recorded in ticket 03.
