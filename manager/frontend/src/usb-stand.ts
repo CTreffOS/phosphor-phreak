@@ -2,8 +2,9 @@ import type { ESPLoader } from "esptool-js";
 import type { Rollout } from "./firmwareApi";
 export type FlashFile = { address: number; data: Uint8Array };
 type Choice = { number?: number; replace?: boolean };
+export type UsbMode = "auto" | "setup" | "upgrade";
 type Plan =
-  | { refused: "secured" | "layout" | "usbRecovery" | "unsigned" | "unknown" | "number" | "network" }
+  | { refused: "secured" | "layout" | "usbRecovery" | "unsigned" | "unknown" | "number" | "network" | "needsSetup" | "needsNumber" }
   | { mode: "upgrade"; number: number; replace?: never; keeps?: never }
   | ({ mode: "setup"; keeps?: number } & Choice);
 type Inspection = {
@@ -107,6 +108,7 @@ export function usbPlan(
   choice: Choice,
   managerNumber: number | null,
   network: boolean,
+  mode: UsbMode = "auto",
 ): Plan {
   if (stand.secured) return { refused: "secured" };
   if (stand.layout === "foreign") return { refused: "layout" };
@@ -114,12 +116,14 @@ export function usbPlan(
   // Unsigned firmware would silently turn off signature checks on updates.
   if (stand.signed && !image.signed) return { refused: "unsigned" };
   if (stand.layout === "ours" && stand.number !== null && image.signed && choice.number === undefined) {
+    if (mode === "setup") return { refused: "needsNumber" };
     if (managerNumber === null) return { refused: "unknown" };
     if (managerNumber !== stand.number) return { refused: "number" };
     // The test network lives in the identity record, which an upgrade keeps.
     if (network) return { refused: "network" };
     return { mode: "upgrade", number: stand.number };
   }
+  if (mode === "upgrade") return { refused: "needsSetup" };
   if (choice.number === undefined && managerNumber !== null) return { mode: "setup", keeps: managerNumber };
   return { mode: "setup", ...choice };
 }

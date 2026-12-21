@@ -88,17 +88,17 @@ function Card({ stand: s, inventory, refresh }: Refresh & { stand: Stand; invent
     "Last seen": lastSeen(s.last_seen, inventory.now),
     Network: networkText(s),
     Signal: s.rssi == null ? null : `${s.rssi} dBm`,
-    "Free memory": s.free_heap == null ? null : `${Math.round(s.free_heap / 1024)} KiB free`,
     Clock: clockText(s.clock),
-    Firmware: s.firmware && `firmware ${s.firmware}${s.build ? ` (${s.build})` : ""}`,
   };
   const details = {
+    Firmware: s.firmware && `${s.firmware}${s.build ? ` (${s.build})` : ""}`,
+    "Free memory": s.free_heap == null ? null : `${Math.round(s.free_heap / 1024)} KiB`,
     MAC: s.mac.match(/../g)?.join(":"),
     "Boot ID": s.boot_id ?? "–",
-    "IPv4 address": addressText(s.ipv4_address, s.state),
-    "Global IPv6 address": addressText(s.ipv6_address, s.state),
+    IPv4: addressText(s.ipv4_address, s.state),
+    "Global IPv6": addressText(s.ipv6_address, s.state),
     "Setup hotspot": s.hotspot.ssid,
-    "Hotspot password": s.hotspot.password,
+    Password: s.hotspot.password,
   };
   return (
     <li className={cn("stand", s.problem && "problem")}>
@@ -135,7 +135,7 @@ function Card({ stand: s, inventory, refresh }: Refresh & { stand: Stand; invent
         <Readings values={facts} />
       </dl>
       <details>
-        <summary>Details</summary>
+        <summary>Device and hotspot</summary>
         <dl>
           <Readings values={details} />
         </dl>
@@ -152,22 +152,24 @@ export function Stands({
   const stands = inventory?.stands ?? [];
   return (
     <div className="grid items-start gap-4 min-[761px]:grid-cols-2">
-      <MapPanel id="stands-map" title="Draft room map and assignments">
+      <MapPanel id="stands-map" title="Draft room map">
         <h3 className="section">Draft room map</h3>
         {children}
       </MapPanel>
       <div className="fleet">
-        <h3 className="section">Fleet</h3>
-        <p className="summary" id="stands-summary">
-          {!inventory
-            ? "Loading…"
-            : !stands.length
-              ? "No stands yet. Connect a stand and open USB setup."
-              : `${count(stands.length, "stand")}, ${count(stands.filter((s) => s.problem).length, "problem")}`}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 className="section">Fleet</h3>
+          <p className="summary" id="stands-summary">
+            {!inventory
+              ? "Loading…"
+              : !stands.length
+                ? "No stands yet. Connect a stand and open USB setup."
+                : `${count(stands.length, "stand")}, ${count(stands.filter((s) => s.problem).length, "problem")}`}
+          </p>
+        </div>
         <Level value={inventory?.brightness} inventory={inventory} refresh={refresh} />
         <p id="brightness-help">
-          Changes save when you release the slider. At 0%, only the show goes dark.
+          Release to save. At 0%, only the show goes dark.
         </p>
         <Firmware active={active} />
         <ol className="stand-list" id="stand-list">
