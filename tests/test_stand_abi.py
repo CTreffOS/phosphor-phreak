@@ -228,6 +228,50 @@ int main(void) {
 }
 """)
 
+    def test_frame_output_waits_for_the_driver_before_reusing_pixels(self):
+        self.run_shell("""
+#include "stand.h"
+#include <assert.h>
+
+static int frames, cleared, armed, stopped, sent, waits;
+static bool complete, timer_ready, notified, accepted;
+static int64_t local;
+static int64_t prepare(void) { ++frames; return 1000; }
+static int64_t now(void) { assert(cleared == frames); return local; }
+static bool notification(uint32_t ms) {
+  if (!ms) ++cleared;
+  else assert(ms == 100 && timer_ready);
+  return notified;
+}
+static bool arm(uint64_t us) {
+  assert(us == 1000);
+  ++armed;
+  return timer_ready;
+}
+static void stop(void) { ++stopped; }
+static bool transmit(void) { ++sent; return accepted; }
+static bool done(void) { ++waits; return complete; }
+
+int main(void) {
+  StandFrameOutput output = {prepare, now, notification, arm, stop, transmit, done};
+  bool pending = false;
+  accepted = timer_ready = true;
+  stand_output_frame(&output, &pending);
+  assert(pending && frames == 1 && stopped == 1 && sent == 1);
+  stand_output_frame(&output, &pending);
+  assert(pending && waits == 1 && frames == 1 && sent == 1);
+  complete = notified = true;
+  stand_output_frame(&output, &pending);
+  assert(waits == 2 && frames == 2 && sent == 2 && stopped == 1);
+  accepted = timer_ready = false;
+  stand_output_frame(&output, &pending);
+  assert(!pending && armed == 3 && waits == 3 && stopped == 1);
+  local = 1100;
+  stand_output_frame(&output, &pending);
+  assert(waits == 3 && armed == 3 && sent == 4 && cleared == 4);
+}
+""")
+
     def test_shell_and_rust_share_state_and_reinitialization_clears_it(self):
         self.run_shell("""
 #include "stand.h"

@@ -266,6 +266,16 @@ void stand_set_level(Stand *s, uint8_t percent);
 
 /* The strip at local time `local`: 12 pixels of G, R, B, W. */
 void stand_frame(const Stand *s, int64_t local, uint8_t grbw[STAND_PIXELS * 4]);
+typedef struct {
+  int64_t (*prepare)(void);
+  int64_t (*now)(void);
+  bool (*wait_notification)(uint32_t timeout_ms);
+  bool (*arm)(uint64_t delay_us);
+  void (*stop)(void);
+  bool (*transmit)(void);
+  bool (*done)(void);
+} StandFrameOutput;
+void stand_output_frame(const StandFrameOutput *output, bool *pending);
 
 /* The poll fields at local time `local`. */
 void stand_poll_fields(const Stand *s, int64_t local, StandPollFields *out);

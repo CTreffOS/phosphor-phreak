@@ -165,30 +165,48 @@ static rmt_channel_handle_t channel;
 static rmt_encoder_handle_t encoder;
 static int64_t now_us(void) { return esp_timer_get_time(); }
 static TaskHandle_t render_task;
+static esp_timer_handle_t frame_timer;
+static uint8_t pixels[STAND_PIXELS * 4];
 static void frame_due(void *arg) { xTaskNotifyGive(render_task); }
-/* Each frame is rendered ahead for its slot on the shared clock's grid and
- * sent when the slot comes, timed in µs by esp_timer rather than by the
- * 10 ms tick, so every stand shows it at the same moment. */
+
+static int64_t prepare_frame(void) {
+  xSemaphoreTake(mutex, portMAX_DELAY);
+  int64_t at = stand_next_frame(&stand, now_us());
+  stand_frame(&stand, at, pixels);
+  xSemaphoreGive(mutex);
+  return at;
+}
+
+static bool wait_frame(uint32_t timeout_ms) {
+  return ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(timeout_ms)) != 0;
+}
+
+static bool arm_frame(uint64_t delay_us) {
+  return esp_timer_start_once(frame_timer, delay_us) == ESP_OK;
+}
+
+static void stop_frame(void) { esp_timer_stop(frame_timer); }
+
+static bool transmit_frame(void) {
+  rmt_transmit_config_t cfg = {0};
+  return rmt_transmit(channel, encoder, pixels, sizeof(pixels), &cfg) == ESP_OK;
+}
+
+static bool frame_done(void) {
+  esp_err_t result = rmt_tx_wait_all_done(channel, 20);
+  if (result != ESP_OK && result != ESP_ERR_TIMEOUT) vTaskDelay(1);
+  return result == ESP_OK;
+}
+
 static void render(void *arg) {
-  static uint8_t pixels[STAND_PIXELS * 4];
-  esp_timer_handle_t timer;
+  static const StandFrameOutput output = {
+      prepare_frame, now_us, wait_frame, arm_frame, stop_frame, transmit_frame, frame_done,
+  };
+  bool pending = false;
   render_task = xTaskGetCurrentTaskHandle();
   const esp_timer_create_args_t args = {.callback = frame_due, .name = "frame"};
-  ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
-  for (;;) {
-    xSemaphoreTake(mutex, portMAX_DELAY);
-    int64_t at = stand_next_frame(&stand, now_us());
-    stand_frame(&stand, at, pixels);
-    xSemaphoreGive(mutex);
-    int64_t wait = at - now_us();
-    ulTaskNotifyTake(pdTRUE, 0); /* drop a late one from a timed-out wait */
-    if (wait > 0 && esp_timer_start_once(timer, wait) == ESP_OK &&
-        !ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)))
-      esp_timer_stop(timer);
-    rmt_transmit_config_t cfg = {0};
-    if (rmt_transmit(channel, encoder, pixels, sizeof(pixels), &cfg) == ESP_OK)
-      rmt_tx_wait_all_done(channel, 20);
-  }
+  ESP_ERROR_CHECK(esp_timer_create(&args, &frame_timer));
+  for (;;) stand_output_frame(&output, &pending);
 }
 static void wifi_event(void *a, esp_event_base_t base, int32_t id, void *d) {
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
