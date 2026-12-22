@@ -120,6 +120,57 @@ int main(void) {
 }
 """)
 
+    def test_download_rechecks_the_offer_after_http_and_verification(self):
+        self.run_shell("""
+#include "stand.h"
+#include <assert.h>
+
+static int opens, aborts, writes;
+static int64_t local;
+static bool open_slot(void) { ++opens; return true; }
+static void abort_slot(void) { ++aborts; }
+static int64_t now(void) { return local; }
+static bool write_slot(const uint8_t *bytes, uint32_t length) {
+  assert(bytes && length == 4096);
+  ++writes;
+  return true;
+}
+
+int main(void) {
+  StandSlotOps ops = {open_slot, abort_slot, write_slot, now};
+  StandTransfer t = {0};
+  StandDownloadStatus s = {0};
+  StandDownload d = {0};
+  uint8_t bytes[4096] = {0};
+  StandResponse r = {.bytes = bytes, .capacity = 4096, .len = 4096, .first = 1};
+  assert(pp_download_offer(&d, "b", "b", 1, 8192, 0));
+  assert(stand_next_range(&d, &t, &s, 1, true, 4096, &ops));
+  assert(!stand_write_range(&d, &t, &s, true, &r, 503, &ops));
+  assert(t.retry_ms == 2000 && !writes && !d.offset);
+  assert(stand_next_range(&d, &t, &s, 1, true, 4096, &ops));
+  assert(t.counter == 2 && opens == 1);
+  assert(pp_download_offer(&d, "b", "b", 2, 8192, 0));
+  assert(!stand_write_range(&d, &t, &s, false, &r, 200, &ops));
+  assert(!stand_next_range(&d, &t, &s, 1, false, 4096, &ops));
+  assert(!writes && !s.error && d.active);
+  for (int i = 0; i < 2; ++i) {
+    assert(stand_next_range(&d, &t, &s, 2, true, 4096, &ops));
+    assert(t.counter == (uint32_t)i + 1 && t.offset == d.offset);
+    assert(stand_write_range(&d, &t, &s, true, &r, 200, &ops) == (i == 1));
+  }
+  assert(writes == 2 && opens == 2 && aborts == 1);
+  assert(pp_download_offer(&d, "b", "b", 3, 8192, 0));
+  stand_finish_range(&d, &t, &s, true);
+  assert(!s.verified && !t.held && d.active);
+  assert(stand_next_range(&d, &t, &s, 3, true, 4096, &ops));
+  local = 300000000;
+  assert(!stand_write_range(&d, &t, &s, true, &r, 200, &ops));
+  assert(!d.active && s.error && writes == 2);
+  assert(!stand_next_range(&d, &t, &s, 3, false, 4096, &ops));
+  assert(aborts == 2);
+}
+""")
+
     def test_shell_and_rust_share_state_and_reinitialization_clears_it(self):
         self.run_shell("""
 #include "stand.h"

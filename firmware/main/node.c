@@ -81,9 +81,7 @@ static bool running_verified;
 static atomic_bool download_available;
 static uint64_t download_revision;
 static char download_hash[65];
-static uint32_t range_counter;
-static bool download_verified, download_failed;
-static const char *download_error;
+static StandDownloadStatus transfer_status;
 static void firmware_offer(const cJSON *offer, const char *boot, int64_t local, bool visible);
 static bool verify_application(const esp_partition_t *part, size_t expected, char hash[65],
                                const char *target_hash);
@@ -510,8 +508,8 @@ static void poll_manager(const char *boot_id, uint32_t counter) {
   if (n) {
     StandUpdateStatus update = {
         .firmware_sha256 = running_hash,
-        .download_state = download_verified ? "verified" : download_failed ? "failed" : "downloading",
-        .download_error = download_error ? download_error : "",
+        .download_state = transfer_status.verified ? "verified" : transfer_status.error ? "failed" : "downloading",
+        .download_error = transfer_status.error ? transfer_status.error : "",
         .download_id = stand.download.seen,
         .download_offset = stand.download.offset,
         .fallback = running_verified && download_available && !pending_firmware &&
@@ -668,13 +666,9 @@ static void firmware_offer(const cJSON *offer, const char *boot, int64_t local, 
   if (result == OFFER_ACCEPTED) {
     memcpy(download_hash, message.sha256, sizeof(download_hash));
     download_revision = (uint64_t)message.revision;
-    range_counter = 0;
-    download_verified = download_failed = false;
-    download_error = NULL;
+    transfer_status = (StandDownloadStatus){0};
   } else if (result == OFFER_REFUSED) {
-    download_verified = false;
-    download_failed = true;
-    download_error = "Offer refused";
+    transfer_status = (StandDownloadStatus){.error = "Offer refused"};
   }
   xSemaphoreGive(download_mutex);
 }
@@ -743,7 +737,7 @@ static void trial_reply(const cJSON *root, int64_t request_start) {
       memcpy(held.previous_boot, boot_id, sizeof(held.previous_boot));
       memcpy(held.sha256, download_hash, sizeof(held.sha256));
       const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-      bool verified = download_verified && stand.download.offset == stand.download.size && part &&
+      bool verified = transfer_status.verified && stand.download.offset == stand.download.size && part &&
                       verify_application(part, stand.download.size, NULL, download_hash);
       xSemaphoreTake(mutex, portMAX_DELAY);
       int action = stand_switch_trial(&trial_record, &requested, &held, running_hash,
@@ -796,12 +790,24 @@ static void retry_prepared(void) {
   xSemaphoreGive(mutex);
 }
 
-/* The show and poll tasks run independently; only successful sequential writes
- * advance the volatile offset. No operation here changes boot selection. */
+static esp_ota_handle_t ota;
+static const esp_partition_t *download_slot;
+
+static bool open_slot(void) {
+  download_slot = esp_ota_get_next_update_partition(NULL);
+  return download_slot && esp_ota_begin(download_slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) == ESP_OK;
+}
+
+static void abort_slot(void) { esp_ota_abort(ota); }
+
+static bool write_slot(const uint8_t *bytes, uint32_t length) {
+  return esp_ota_write(ota, bytes, length) == ESP_OK;
+}
+
+static const StandSlotOps slot_ops = {open_slot, abort_slot, write_slot, now_us};
+
 static void download_task(void *arg) {
-  esp_ota_handle_t ota = 0;
-  const esp_partition_t *part = NULL;
-  uint32_t held = 0;
+  StandTransfer task = {0};
   esp_http_client_handle_t http = NULL;
   bool http_ipv4 = false;
   static uint8_t bytes[4096];
@@ -812,45 +818,18 @@ static void download_task(void *arg) {
     uint64_t revision = download_revision;
     bool checking_active = stand.download.active;
     xSemaphoreGive(download_mutex);
+    bool visible = false;
     if (checking_active) {
       xSemaphoreTake(mutex, portMAX_DELAY);
-      bool visible = stand_can_download(&stand, now_us(), revision);
+      visible = stand_can_download(&stand, now_us(), revision);
       xSemaphoreGive(mutex);
-      if (!visible) {
-        xSemaphoreTake(download_mutex, portMAX_DELAY);
-        if (stand.download.seen == checking) {
-          stand_download_cancel(&stand, checking);
-          download_failed = true;
-          download_error = "Show is no longer visible";
-        }
-        xSemaphoreGive(download_mutex);
-      }
     }
     xSemaphoreTake(download_mutex, portMAX_DELAY);
-    int64_t now = now_us();
-    if (stand_download_expire(&stand, now)) {
-      download_failed = true;
-      download_error = "Download timed out";
-    }
-    uint32_t id = stand.download.seen, offset = stand.download.offset, size = stand.download.size;
-    bool active = stand.download.active;
-    if (held && (!active || held != id)) {
-      esp_ota_abort(ota);
-      held = 0;
-    }
-    if (active && !held) {
-      part = esp_ota_get_next_update_partition(NULL);
-      if (!part || esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
-        stand_download_cancel(&stand, id);
-        download_failed = true;
-        download_error = "Cannot open inactive slot";
-        active = false;
-      } else held = id;
-    }
-    uint32_t length = active ? stand_range_length(offset, size, sizeof(bytes), &range_counter) : 0;
-    uint32_t counter = range_counter;
+    bool fetch = stand_next_range(&stand.download, &task, &transfer_status, checking, visible,
+                                  sizeof(bytes), &slot_ops);
+    uint32_t size = stand.download.size;
     xSemaphoreGive(download_mutex);
-    if (!length) {
+    if (!fetch) {
       if (http) { esp_http_client_cleanup(http); http = NULL; }
       vTaskDelay(pdMS_TO_TICKS(250));
       continue;
@@ -873,7 +852,7 @@ static void download_task(void *arg) {
     int n = snprintf(body, sizeof(body), "{\"mac\":\"%02x%02x%02x%02x%02x%02x\","
         "\"boot_id\":\"%s\",\"id\":%" PRIu32 ",\"counter\":%" PRIu32
         ",\"offset\":%" PRIu32 ",\"length\":%" PRIu32 "}",
-        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], boot_id, id, counter, offset, length);
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], boot_id, task.held, task.counter, task.offset, task.length);
     mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key, sizeof(key),
                     (const uint8_t *)body, n, digest);
     hex32(digest, signature);
@@ -885,44 +864,24 @@ static void download_task(void *arg) {
       err = esp_http_client_perform(http);
     }
     int code = err == ESP_OK ? esp_http_client_get_status_code(http) : 0;
-    uint32_t retry_ms = stand_range_retry_ms(&range, code, length);
     if (err != ESP_OK && http) { esp_http_client_cleanup(http); http = NULL; }
     xSemaphoreTake(mutex, portMAX_DELAY);
-    bool visible = stand_can_download(&stand, now_us(), revision);
+    visible = stand_can_download(&stand, now_us(), revision);
     xSemaphoreGive(mutex);
     xSemaphoreTake(download_mutex, portMAX_DELAY);
-    if (!visible && stand.download.active && stand.download.seen == id) {
-      stand_download_cancel(&stand, id);
-      download_failed = true;
-      download_error = "Show is no longer visible";
-    }
-    if (stand.download.active && stand.download.seen == id && stand.download.offset == offset &&
-        !retry_ms) {
-      if (esp_ota_write(ota, bytes, length) != ESP_OK ||
-          !stand_download_chunk(&stand, id, offset, length, now_us())) {
-        stand_download_cancel(&stand, id);
-        download_failed = true;
-        download_error = "Flash write failed or download timed out";
-      }
-    }
-    bool complete = stand.download.active && stand.download.seen == id && stand.download.offset == size;
+    bool complete = stand_write_range(&stand.download, &task, &transfer_status, visible,
+                                      &range, code, &slot_ops);
     char expected_hash[65];
     if (complete) memcpy(expected_hash, download_hash, sizeof(expected_hash));
     xSemaphoreGive(download_mutex);
     if (complete) {
-      bool valid = esp_ota_end(ota) == ESP_OK;
-      held = 0;
-      valid = valid && verify_application(part, size, NULL, expected_hash);
+      bool valid = esp_ota_end(ota) == ESP_OK &&
+                   verify_application(download_slot, size, NULL, expected_hash);
       xSemaphoreTake(download_mutex, portMAX_DELAY);
-      if (stand.download.active && stand.download.seen == id) {
-        download_verified = valid;
-        download_failed = !download_verified;
-        download_error = valid ? NULL : "Image verification failed";
-        stand_download_cancel(&stand, id);
-      }
+      stand_finish_range(&stand.download, &task, &transfer_status, valid);
       xSemaphoreGive(download_mutex);
     }
-    vTaskDelay(retry_ms ? pdMS_TO_TICKS(retry_ms) : 1);
+    vTaskDelay(task.retry_ms ? pdMS_TO_TICKS(task.retry_ms) : 1);
   }
 }
 #endif

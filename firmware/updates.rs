@@ -1,5 +1,5 @@
 use crate::strings::CStrRef;
-use core::ffi::{CStr, c_void};
+use core::ffi::{CStr, c_char, c_void};
 
 const SECTOR: u32 = 4096;
 const SLOT: u32 = 0x1e0000;
@@ -179,6 +179,129 @@ pub(super) extern "C" fn pp_download_cancel(download: &mut Download, id: u32) {
     if id >= download.seen {
         download.seen = id;
         download.active = false;
+    }
+}
+
+#[repr(C)]
+struct Transfer {
+    held: u32,
+    offset: u32,
+    length: u32,
+    counter: u32,
+    retry_ms: u32,
+}
+
+#[repr(C)]
+struct SlotOps {
+    open: extern "C" fn() -> bool,
+    abort: extern "C" fn(),
+    write: extern "C" fn(*const u8, u32) -> bool,
+    now: extern "C" fn() -> i64,
+}
+
+#[repr(C)]
+struct DownloadStatus {
+    error: *const c_char,
+    verified: bool,
+}
+
+impl DownloadStatus {
+    fn fail(&mut self, download: &mut Download, error: &'static CStr) {
+        download.active = false;
+        self.error = error.as_ptr();
+        self.verified = false;
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_next_range(
+    d: &mut Download,
+    task: &mut Transfer,
+    status: &mut DownloadStatus,
+    checked: u32,
+    visible: bool,
+    capacity: u32,
+    ops: &SlotOps,
+) -> bool {
+    if d.active && checked != d.seen {
+        return false;
+    }
+    if d.active && !visible {
+        status.fail(d, c"Show is no longer visible");
+    } else if pp_download_expire(d, (ops.now)()) {
+        status.fail(d, c"Download timed out");
+    }
+    if task.held != 0 && (!d.active || task.held != d.seen) {
+        (ops.abort)();
+        task.held = 0;
+    }
+    if !d.active {
+        return false;
+    }
+    if task.held == 0 {
+        if !(ops.open)() {
+            status.fail(d, c"Cannot open inactive slot");
+            return false;
+        }
+        task.held = d.seen;
+        task.counter = 0;
+    }
+    task.offset = d.offset;
+    task.length = crate::http::stand_range_length(d.offset, d.size, capacity, &mut task.counter);
+    task.length != 0
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_write_range(
+    d: &mut Download,
+    task: &mut Transfer,
+    status: &mut DownloadStatus,
+    visible: bool,
+    response: &crate::http::Response,
+    code: i32,
+    ops: &SlotOps,
+) -> bool {
+    task.retry_ms = 0;
+    if !d.active || d.seen != task.held || d.offset != task.offset {
+        return false;
+    }
+    if !visible {
+        status.fail(d, c"Show is no longer visible");
+        return false;
+    }
+    task.retry_ms = crate::http::stand_range_retry_ms(response, code, task.length as usize);
+    if task.retry_ms != 0 {
+        return false;
+    }
+    if pp_download_expire(d, (ops.now)()) {
+        status.fail(d, c"Download timed out");
+        return false;
+    }
+    if !(ops.write)(response.bytes, task.length)
+        || !pp_download_chunk(d, task.held, task.offset, task.length, (ops.now)())
+    {
+        status.fail(d, c"Flash write failed or download timed out");
+        return false;
+    }
+    d.offset == d.size
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_finish_range(
+    d: &mut Download,
+    task: &mut Transfer,
+    status: &mut DownloadStatus,
+    valid: bool,
+) {
+    let id = core::mem::take(&mut task.held);
+    if d.active && d.seen == id && d.offset == d.size {
+        d.active = false;
+        status.verified = valid;
+        status.error = if valid {
+            core::ptr::null()
+        } else {
+            c"Image verification failed".as_ptr()
+        };
     }
 }
 
