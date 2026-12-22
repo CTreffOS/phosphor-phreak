@@ -97,6 +97,28 @@ void pp_apply_reply(Playback *player, StandDisplay *display, StandConnection *co
                     uint32_t *seen, StandStorage *storage, const StandReply *reply, int64_t local);
 void stand_restore(Stand *s, StandStorage *storage, StandRead read, int64_t local);
 bool stand_prepare_reply(StandStorage *storage, const StandReply *reply, bool (*save_level)(uint8_t));
+typedef struct {
+  const void *object;
+  const char *text;
+  double number;
+  bool present, null_value, numeric;
+} StandJsonField;
+
+typedef struct {
+  StandJsonField (*field)(const void *, const char *);
+  bool (*decode)(const char *, uint8_t *, size_t, size_t *);
+  bool (*matches)(const uint8_t *, size_t, const char *);
+  bool (*save_level)(uint8_t);
+} StandReplyOps;
+
+typedef struct {
+  uint8_t release[STAND_MAX_SHOW], test[STAND_MAX_TEST];
+  size_t release_size, test_size;
+  const char *test_boot;
+} StandPayloads;
+
+bool stand_decode_reply(const void *root, const StandReplyOps *ops, StandStorage *storage,
+                        StandReply *answer, StandPayloads *payloads);
 void stand_apply_reply(Stand *s, StandStorage *storage, const StandReply *reply, int64_t local);
 bool stand_save_reply(StandStorage *storage, StandWrite write, bool (*save_number)(uint16_t),
                       bool (*commit)(void));

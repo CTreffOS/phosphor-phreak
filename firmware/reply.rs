@@ -32,6 +32,105 @@ fn integer(value: f64, max: i64) -> bool {
 }
 
 #[repr(C)]
+struct JsonField {
+    object: *const core::ffi::c_void,
+    text: *const c_char,
+    number: f64,
+    present: bool,
+    null_value: bool,
+    numeric: bool,
+}
+
+#[repr(C)]
+struct ReplyOps {
+    field: extern "C" fn(*const core::ffi::c_void, *const c_char) -> JsonField,
+    decode: extern "C" fn(*const c_char, *mut u8, usize, &mut usize) -> bool,
+    matches: extern "C" fn(*const u8, usize, *const c_char) -> bool,
+    save_level: extern "C" fn(u8) -> bool,
+}
+
+#[repr(C)]
+struct Payloads {
+    release: [u8; pp_max_image()],
+    test: [u8; crate::playback::MAX_TEST],
+    release_size: usize,
+    test_size: usize,
+    test_boot: *const c_char,
+}
+
+impl ReplyOps {
+    fn payload(&self, image: JsonField, out: &mut [u8]) -> Option<usize> {
+        let mut size = 0;
+        (!image.text.is_null()
+            && (self.decode)(image.text, out.as_mut_ptr(), out.len(), &mut size)
+            && (1..=out.len()).contains(&size))
+        .then_some(size)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_decode_reply(
+    root: *const core::ffi::c_void,
+    ops: &ReplyOps,
+    storage: &mut Storage,
+    answer: &mut Reply,
+    payloads: &mut Payloads,
+) -> bool {
+    let field = |key: &CStr| (ops.field)(root, key.as_ptr());
+    answer.t2 = field(c"t2").number;
+    answer.t3 = field(c"t3").number;
+    let number = field(c"stand_number");
+    answer.number = if number.null_value {
+        0.0
+    } else {
+        number.number
+    };
+    answer.identify = field(c"identify").number;
+    answer.level = field(c"level").number;
+    if !stand_prepare_reply(storage, answer, ops.save_level) {
+        return false;
+    }
+    payloads.release_size = 0;
+    payloads.test_size = 0;
+    payloads.test_boot = core::ptr::null();
+    answer.test_id = 0.0;
+    let release = field(c"release").object;
+    if !release.is_null() {
+        let at = (ops.field)(release, c"start_time".as_ptr());
+        let hash = (ops.field)(release, c"sha256".as_ptr()).text;
+        if at.numeric
+            && !hash.is_null()
+            && let Some(n) = ops.payload(
+                (ops.field)(release, c"pp01".as_ptr()),
+                &mut payloads.release,
+            )
+            && (ops.matches)(payloads.release.as_ptr(), n, hash)
+        {
+            answer.start = at.number;
+            payloads.release_size = n;
+        }
+    }
+    let test = field(c"device_test").object;
+    if !test.is_null() {
+        let boot = (ops.field)(test, c"boot_id".as_ptr()).text;
+        if boot.is_null() {
+            return true;
+        }
+        let image = (ops.field)(test, c"pp01".as_ptr());
+        if image.present {
+            let Some(n) = ops.payload(image, &mut payloads.test) else {
+                return true;
+            };
+            payloads.test_size = n;
+            answer.test_ttl = (ops.field)(test, c"ttl".as_ptr()).number;
+        }
+        payloads.test_boot = boot;
+        answer.test_id = (ops.field)(test, c"id".as_ptr()).number;
+    }
+    true
+}
+
+#[repr(C)]
 struct Record {
     bytes: [u8; 8 + pp_max_image()],
     len: usize,

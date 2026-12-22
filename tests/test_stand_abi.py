@@ -71,6 +71,55 @@ int main(void) {
 }
 """)
 
+    def test_reply_distinguishes_invalid_payloads_from_cancellation(self):
+        self.run_shell("""
+#include "stand.h"
+#include <assert.h>
+#include <string.h>
+
+static bool numbered, valid_hash, present, valid_image;
+static StandJsonField field(const void *root, const char *name) {
+  if (!strcmp(name, "stand_number"))
+    return (StandJsonField){.number = -1, .null_value = numbered, .present = numbered};
+  if (!strcmp(name, "pp01"))
+    return (StandJsonField){.present = present, .text = present ? "data" : NULL};
+  return (StandJsonField){.object = root, .number = 7, .numeric = true, .text = "value"};
+}
+static bool decode(const char *text, uint8_t *out, size_t capacity, size_t *size) {
+  assert(capacity >= 1 && !strcmp(text, "data"));
+  out[0] = 42;
+  *size = valid_image ? 1 : capacity + 1;
+  return valid_image;
+}
+static bool matches(const uint8_t *bytes, size_t size, const char *expected) {
+  assert(size == 1 && bytes[0] == 42 && !strcmp(expected, "value"));
+  return valid_hash;
+}
+static bool save(uint8_t level) { return level == 7; }
+
+int main(void) {
+  StandReplyOps ops = {field, decode, matches, save};
+  StandReply reply = {0};
+  StandStorage storage = {0};
+  StandPayloads out = {0};
+  int root = 0;
+  assert(!stand_decode_reply(&root, &ops, &storage, &reply, &out));
+  numbered = valid_hash = present = valid_image = true;
+  assert(stand_decode_reply(&root, &ops, &storage, &reply, &out));
+  assert(reply.number == 0 && reply.start == 7 && storage.level == 7);
+  assert(out.release_size == 1 && out.test_size == 1 && reply.test_ttl == 7);
+  valid_hash = false;
+  assert(stand_decode_reply(&root, &ops, &storage, &reply, &out));
+  assert(!out.release_size && out.test_size == 1);
+  valid_image = false;
+  assert(stand_decode_reply(&root, &ops, &storage, &reply, &out));
+  assert(!out.release_size && !out.test_size && !out.test_boot && !reply.test_id);
+  present = false;
+  assert(stand_decode_reply(&root, &ops, &storage, &reply, &out));
+  assert(out.test_boot && reply.test_id == 7 && !out.test_size);
+}
+""")
+
     def test_shell_and_rust_share_state_and_reinitialization_clears_it(self):
         self.run_shell("""
 #include "stand.h"
