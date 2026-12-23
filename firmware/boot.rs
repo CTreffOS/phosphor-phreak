@@ -88,6 +88,44 @@ struct Fallback {
 
 type Action = extern "C" fn() -> bool;
 
+pub(super) type ReadBlob = extern "C" fn(*const c_char, *mut u8, usize) -> i32;
+
+#[repr(C)]
+struct UsbBoot {
+    valid: bool,
+    unregistered: bool,
+    selected: bool,
+    ota0: bool,
+    read: ReadBlob,
+    selectors_initial: Action,
+    keys_absent: Action,
+    bootstrap: extern "C" fn(*const u8, bool, bool, bool, bool) -> bool,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_boot_usb(marker: &[u8; 84], boot: &UsbBoot) -> bool {
+    if marker[0] == 0 || marker.iter().all(|&b| b == 0xff) {
+        return true;
+    }
+    if marker[0] == 0xff {
+        return false;
+    }
+    let mut receipt = [0; 80];
+    let matches = match (boot.read)(c"usb_done".as_ptr(), receipt.as_mut_ptr(), receipt.len()) {
+        -1 => false,
+        n if n >= 0 => n as usize == receipt.len() && marker[4..] == receipt,
+        _ => return false,
+    };
+    let initial = (boot.valid || boot.unregistered) && boot.selected && (boot.selectors_initial)();
+    (boot.bootstrap)(
+        marker.as_ptr(),
+        initial,
+        boot.ota0,
+        matches,
+        matches && (boot.keys_absent)(),
+    )
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn stand_boot_fallback(
     slot: &mut Fallback,

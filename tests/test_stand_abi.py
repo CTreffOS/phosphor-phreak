@@ -171,6 +171,63 @@ int main(void) {
 }
 """)
 
+    def test_boot_distinguishes_missing_markers_from_storage_faults(self):
+        self.run_shell("""
+#include "stand.h"
+#include <assert.h>
+#include <string.h>
+
+static bool keyed, clean;
+static int result, reads, imports, checks;
+static bool identity(void *ctx, uint16_t *number) {
+  assert(!ctx);
+  *number = 4;
+  return keyed;
+}
+static int read_blob(const char *name, uint8_t *out, size_t size) {
+  ++reads;
+  assert(!strcmp(name, size == 7 ? "wifi_usb" : "usb_done"));
+  memset(out, 0, size);
+  return result;
+}
+static bool import_wifi(void *ctx, uint8_t *tag) {
+  assert(!ctx && !*tag);
+  ++imports;
+  return false;
+}
+static uint16_t number(void) { return 12; }
+static int64_t now(void) { return 10; }
+static bool initial(void) { return true; }
+static bool absent(void) { ++checks; return clean; }
+static bool bootstrap(const uint8_t *marker, bool valid, bool ota0, bool matches, bool ok) {
+  assert(*marker == 'P' && valid && ota0);
+  return !matches || ok;
+}
+int main(void) {
+  Stand s;
+  stand_init(&s, (uint8_t[6]){0});
+  StandStartup ops = {NULL, identity, read_blob, import_wifi, number, now};
+  const char *error = NULL;
+  assert(!stand_startup(&s, 50, &ops, &error) && !reads);
+  keyed = true;
+  result = 3;
+  assert(stand_startup(&s, 50, &ops, &error) && error && !imports);
+  result = STAND_BLOB_MISSING;
+  assert(stand_startup(&s, 50, &ops, &error) && error && imports == 1);
+  StandUsbBoot boot = {true, false, true, true, read_blob, initial, absent, bootstrap};
+  uint8_t marker[USB_TRIAL_MARKER_SIZE] = {0};
+  assert(stand_boot_usb(marker, &boot) && reads == 2);
+  marker[0] = 'P';
+  assert(stand_boot_usb(marker, &boot) && !checks);
+  result = STAND_BLOB_ERROR;
+  assert(!stand_boot_usb(marker, &boot) && !checks);
+  result = USB_TRIAL_RECEIPT_SIZE;
+  assert(!stand_boot_usb(marker, &boot) && checks == 1);
+  clean = true;
+  assert(stand_boot_usb(marker, &boot) && checks == 2);
+}
+""")
+
     def test_shell_and_rust_share_state_and_reinitialization_clears_it(self):
         self.run_shell("""
 #include "stand.h"

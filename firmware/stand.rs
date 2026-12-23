@@ -4,7 +4,7 @@ use crate::poll::{self, Status};
 use crate::reply::{self, Read, Reply, Storage};
 use crate::strings::CStrRef;
 use crate::updates::{self, Download, Record, Save, Trial};
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 
 const RESERVED: usize = 8960 - size_of::<Playback>();
@@ -258,6 +258,42 @@ extern "C" fn stand_identify(s: &mut Core, local: i64) {
 extern "C" fn stand_hotspot(s: &mut Core) {
     stand_stop(s);
     s.display.hotspot = true;
+}
+
+#[repr(C)]
+struct Startup {
+    context: *mut c_void,
+    identity: extern "C" fn(*mut c_void, &mut u16) -> bool,
+    read: crate::boot::ReadBlob,
+    import: extern "C" fn(*mut c_void, &mut [u8; 7]) -> bool,
+    number: extern "C" fn() -> u16,
+    now: extern "C" fn() -> i64,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_startup(
+    s: &mut Core,
+    level: u8,
+    ops: &Startup,
+    error: &mut *const c_char,
+) -> bool {
+    stand_set_level(s, level);
+    let mut provisioned = 0;
+    let has_key = (ops.identity)(ops.context, &mut provisioned);
+    *error = core::ptr::null();
+    if has_key {
+        let mut tag = [0; 7];
+        match (ops.read)(c"wifi_usb".as_ptr(), tag.as_mut_ptr(), tag.len()) {
+            -1 | 7 => {
+                if !(ops.import)(ops.context, &mut tag) {
+                    *error = c"USB network import incomplete".as_ptr();
+                }
+            }
+            _ => *error = c"reading USB import marker failed".as_ptr(),
+        }
+    }
+    stand_boot_identity(s, provisioned, has_key, (ops.number)(), (ops.now)());
+    has_key
 }
 
 #[unsafe(no_mangle)]

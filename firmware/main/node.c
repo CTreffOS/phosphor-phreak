@@ -113,6 +113,12 @@ static bool consume_usb_trial(void *unused) {
   uint8_t consumed = 0;
   return esp_flash_write(NULL, &consumed, USB_TRIAL_MARKER_OFFSET, 1) == ESP_OK;
 }
+static bool bootstrap_usb(const uint8_t *marker, bool initial, bool ota0, bool matches, bool clean) {
+  return stand_usb_trial_bootstrap_v4(marker, USB_TRIAL_MARKER_SIZE, running_verified, running_hash,
+                                      initial, ota0, matches, clean, clear_usb_trial_key,
+                                      save_usb_receipt, commit_usb_trial, consume_usb_trial, NULL)
+         != USB_TRIAL_BLOCKED;
+}
 static bool usb_selectors_initial(void) {
   const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
                                                          ESP_PARTITION_SUBTYPE_DATA_OTA, NULL);
@@ -583,24 +589,46 @@ static bool remember_usb_profile(const uint8_t *tag) {
          nvs_commit(store) == ESP_OK;
 }
 
-static bool load_provisioning(uint16_t *number) {
-  uint8_t rec[STAND_USB_WIFI_OFFSET + STAND_USB_WIFI_SIZE];
-  const esp_partition_t *part = esp_partition_find_first(
-      ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "identity");
-  if (!part || esp_partition_read(part, 0, rec, sizeof(rec)) != ESP_OK ||
-      !stand_identity(rec, sizeof(rec), number, key)) return false;
+typedef struct {
+  uint8_t bytes[STAND_USB_WIFI_OFFSET + STAND_USB_WIFI_SIZE];
+  const esp_partition_t *part;
+} Identity;
 
-  uint8_t tag[STAND_USB_WIFI_TAG] = {0};
-  size_t size = sizeof(tag);
-  esp_err_t err = nvs_get_blob(store, "wifi_usb", tag, &size);
-  if (err != ESP_ERR_NVS_NOT_FOUND && (err != ESP_OK || size != sizeof(tag))) {
-    ESP_LOGE("network", "reading USB import marker failed");
-    return true;
-  }
-  if (!stand_import_wifi(&network, rec, sizeof(rec), tag, part, save_usb_profile,
-                         erase_usb_profile, remember_usb_profile))
-    ESP_LOGE("network", "USB network import incomplete");
-  return true;
+static bool read_identity(void *context, uint16_t *number) {
+  Identity *id = context;
+  id->part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "identity");
+  return id->part && esp_partition_read(id->part, 0, id->bytes, sizeof(id->bytes)) == ESP_OK &&
+         stand_identity(id->bytes, sizeof(id->bytes), number, key);
+}
+
+static int read_blob(const char *name, uint8_t *bytes, size_t capacity) {
+  size_t size = capacity;
+  esp_err_t err = nvs_get_blob(store, name, bytes, &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND) return STAND_BLOB_MISSING;
+  return err == ESP_OK ? (int)size : STAND_BLOB_ERROR;
+}
+
+static bool import_wifi(void *context, uint8_t *tag) {
+  const Identity *id = context;
+  return stand_import_wifi(&network, id->bytes, sizeof(id->bytes), tag, id->part,
+                           save_usb_profile, erase_usb_profile, remember_usb_profile);
+}
+
+static uint16_t read_number(void) {
+  uint16_t number = 0;
+  nvs_get_u16(store, "number", &number);
+  return number;
+}
+
+static bool load_provisioning(void) {
+  Identity id;
+  StandStartup ops = {&id, read_identity, read_blob, import_wifi, read_number, now_us};
+  uint8_t level = UINT8_MAX;
+  nvs_get_u8(store, "level", &level);
+  const char *error = NULL;
+  bool loaded = stand_startup(&stand, level, &ops, &error);
+  if (error) ESP_LOGE("network", "%s", error);
+  return loaded;
 }
 
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
@@ -910,15 +938,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
   ESP_ERROR_CHECK(esp_wifi_get_mac(WIFI_IF_STA, mac));
   stand_init(&stand, mac);
-  uint8_t level;
-  if (nvs_get_u8(store, "level", &level) == ESP_OK)
-    stand_set_level(&stand, level);
-  /* A stand number the Manager sent wins over the identity record's. Without
-   * a valid record the stand has no key, so the offline animation shows red. */
-  uint16_t provisioned = 0, number = 0;
-  has_key = load_provisioning(&provisioned);
-  nvs_get_u16(store, "number", &number);
-  stand_boot_identity(&stand, provisioned, has_key, number, now_us());
+  has_key = load_provisioning();
   char device_name[32];
   wifi_device_name(mac, device_name);
   /* The bootloader marks a new trial image pending until it is confirmed. */
@@ -930,25 +950,17 @@ void app_main(void) {
   uint8_t usb_trial[USB_TRIAL_MARKER_SIZE];
   const esp_partition_t *usb_running = esp_ota_get_running_partition();
   const esp_partition_t *usb_selected = esp_ota_get_boot_partition();
-  if (esp_flash_read(NULL, usb_trial, USB_TRIAL_MARKER_OFFSET, sizeof(usb_trial)) != ESP_OK) {
+  StandUsbBoot usb = {
+      .valid = slot_state == ESP_OK && state == ESP_OTA_IMG_VALID,
+      .unregistered = slot_state == ESP_ERR_NOT_FOUND,
+      .selected = usb_selected && usb_running && usb_selected->address == usb_running->address,
+      .ota0 = usb_running && usb_running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0,
+      .read = read_blob, .selectors_initial = usb_selectors_initial,
+      .keys_absent = usb_trial_keys_absent, .bootstrap = bootstrap_usb,
+  };
+  if (esp_flash_read(NULL, usb_trial, USB_TRIAL_MARKER_OFFSET, sizeof(usb_trial)) != ESP_OK ||
+      !stand_boot_usb(usb_trial, &usb))
     trial_storage_fault = true;
-  } else {
-    uint8_t receipt[USB_TRIAL_RECEIPT_SIZE];
-    size_t receipt_size = sizeof(receipt);
-    esp_err_t receipt_status = (usb_trial[0] == 0 || usb_trial[0] == 0xff) ? ESP_ERR_NVS_NOT_FOUND :
-                               nvs_get_blob(store, "usb_done", receipt, &receipt_size);
-    bool receipt_match = receipt_status == ESP_OK &&
-                         stand_usb_receipt_matches(usb_trial, sizeof(usb_trial), receipt, receipt_size);
-    if ((receipt_status != ESP_OK && receipt_status != ESP_ERR_NVS_NOT_FOUND) ||
-        stand_usb_trial_bootstrap_v4(usb_trial, sizeof(usb_trial), running_verified, running_hash,
-                                    (slot_state == ESP_ERR_NOT_FOUND || (slot_state == ESP_OK && state == ESP_OTA_IMG_VALID)) &&
-                                        usb_selectors_initial() && usb_selected && usb_running &&
-                                        usb_selected->address == usb_running->address,
-                                    usb_running && usb_running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0,
-                                    receipt_match, receipt_match && usb_trial_keys_absent(),
-                                    clear_usb_trial_key, save_usb_receipt, commit_usb_trial, consume_usb_trial, NULL) == USB_TRIAL_BLOCKED)
-      trial_storage_fault = true;
-  }
   size_t trial_size = sizeof(trial_record);
   esp_err_t trial_status = nvs_get_blob(store, "fw_trial", &trial_record, &trial_size);
   if (!stand_boot_record(&trial_record, mac, trial_status == ESP_ERR_NVS_NOT_FOUND,
@@ -961,8 +973,7 @@ void app_main(void) {
     const esp_partition_t *running = esp_ota_get_running_partition();
     StandFallback slot = {
         .verified = running_verified, .trial = trial_record.phase != 0, .pending = pending_firmware,
-        .valid = slot_state == ESP_OK && state == ESP_OTA_IMG_VALID,
-        .unregistered = slot_state == ESP_ERR_NOT_FOUND,
+        .valid = usb.valid, .unregistered = usb.unregistered,
         .selected = selected && running && selected->address == running->address,
     };
     size_t size = sizeof(slot.seed);
