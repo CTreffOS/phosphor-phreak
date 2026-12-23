@@ -309,6 +309,31 @@ extern "C" fn stand_frame(s: &Core, local: i64, out: &mut MaybeUninit<Frame>) {
 }
 
 #[repr(C)]
+struct FrameOutput {
+    prepare: extern "C" fn() -> i64,
+    now: extern "C" fn() -> i64,
+    wait_notification: extern "C" fn(u32) -> bool,
+    arm: extern "C" fn(u64) -> bool,
+    stop: extern "C" fn(),
+    transmit: extern "C" fn() -> bool,
+    done: extern "C" fn() -> bool,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn stand_output_frame(output: &FrameOutput, pending: &mut bool) {
+    if *pending && !(output.done)() {
+        return;
+    }
+    let at = (output.prepare)();
+    (output.wait_notification)(0);
+    let wait = at.saturating_sub((output.now)());
+    if wait > 0 && (output.arm)(wait as u64) && !(output.wait_notification)(100) {
+        (output.stop)();
+    }
+    *pending = (output.transmit)();
+}
+
+#[repr(C)]
 struct PollFields {
     playing: u64,
     stored: u64,
