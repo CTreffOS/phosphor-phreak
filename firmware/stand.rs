@@ -2,15 +2,14 @@ use crate::connectivity::{self, Connection, Wifi};
 use crate::playback::{self, Display, Frame, Playback};
 use crate::poll::{self, Status};
 use crate::reply::{self, Read, Reply, Storage};
-use crate::strings::CStrRef;
-use crate::updates::{self, Download, Record, Save, Trial};
-use core::ffi::{c_char, c_void};
+use crate::updates::{self, Download, Record, Trial};
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 
 const RESERVED: usize = 8960 - size_of::<Playback>();
 
 #[repr(C)]
-struct Core {
+pub struct Core {
     playback: Playback,
     reserved: [u8; RESERVED],
     display: Display,
@@ -20,9 +19,9 @@ struct Core {
 }
 
 #[repr(C)]
-struct Stand {
+pub struct Stand {
     core: Core,
-    download: Download,
+    pub download: Download,
 }
 
 const _: () = {
@@ -32,23 +31,19 @@ const _: () = {
     assert!(size_of::<Stand>() == 9048);
 };
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_size() -> usize {
+pub fn stand_size() -> usize {
     size_of::<Stand>()
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_wifi_size() -> usize {
+pub fn stand_wifi_size() -> usize {
     size_of::<Wifi>()
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_storage_size() -> usize {
+pub fn stand_storage_size() -> usize {
     size_of::<Storage>()
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_init(out: &mut MaybeUninit<Stand>, mac: &[u8; 6]) {
+pub fn stand_init(out: &mut MaybeUninit<Stand>, mac: &[u8; 6]) {
     out.write(Stand {
         core: Core {
             playback: Playback::new(*mac),
@@ -67,113 +62,29 @@ extern "C" fn stand_init(out: &mut MaybeUninit<Stand>, mac: &[u8; 6]) {
     });
 }
 
-mod download {
-    use super::{Download, Stand};
-    use core::marker::PhantomData;
-    use core::ptr::NonNull;
-
-    // The download mutex grants exclusive access only to Stand.download.
-    // The render task can still borrow Stand.core under its own mutex.
-    #[repr(transparent)]
-    pub(super) struct Locked<'a>(NonNull<Stand>, PhantomData<&'a mut Download>);
-
-    impl Locked<'_> {
-        pub(super) fn get(&mut self) -> &mut Download {
-            unsafe { &mut (*self.0.as_ptr()).download }
-        }
-    }
+pub fn stand_release(s: &mut Core, image: &[u8], start: i64, local: i64) -> bool {
+    playback::pp_release(&mut s.playback, image, start, local)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_download_offer(
-    mut stand: download::Locked<'_>,
-    boot: Option<CStrRef<'_>>,
-    target: Option<CStrRef<'_>>,
-    id: u32,
-    size: u32,
-    local: i64,
-) -> bool {
-    updates::pp_download_offer(stand.get(), boot, target, id, size, local)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn stand_download_expire(mut stand: download::Locked<'_>, local: i64) -> bool {
-    updates::pp_download_expire(stand.get(), local)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn stand_download_chunk(
-    mut stand: download::Locked<'_>,
-    id: u32,
-    offset: u32,
-    size: u32,
-    local: i64,
-) -> bool {
-    updates::pp_download_chunk(stand.get(), id, offset, size, local)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn stand_download_cancel(mut stand: download::Locked<'_>, id: u32) {
-    updates::pp_download_cancel(stand.get(), id)
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_release(
-    s: &mut Core,
-    image: *const u8,
-    size: usize,
-    start: i64,
-    local: i64,
-) -> bool {
-    unsafe { playback::pp_release(&mut s.playback, image, size, start, local) }
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn stand_stop(s: &mut Core) {
+pub fn stand_stop(s: &mut Core) {
     playback::pp_stop(&mut s.playback);
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_device_test(
+pub fn stand_device_test(
     s: &mut Core,
-    boot: Option<CStrRef<'_>>,
-    target: Option<CStrRef<'_>>,
-    id: u32,
-    image: *const u8,
-    size: usize,
-    ttl: i64,
-    t1: i64,
+    boot: Option<&CStr>,
+    offer: reply::TestOffer<'_>,
     local: i64,
 ) {
-    unsafe {
-        reply::pp_offer_test(
-            &mut s.playback,
-            &mut s.test_seen,
-            boot,
-            target,
-            id,
-            image,
-            size,
-            ttl,
-            t1,
-            local,
-        )
-    }
+    offer.apply(&mut s.playback, &mut s.test_seen, boot, local);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_restore(s: &mut Core, storage: &mut Storage, read: Read, local: i64) {
+pub fn stand_restore(s: &mut Core, storage: &mut Storage, read: Read, local: i64) {
     storage.level = s.display.level;
     reply::pp_restore(&mut s.playback, storage, read, local);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_apply_reply(
-    s: &mut Core,
-    storage: &mut Storage,
-    message: &Reply<'_>,
-    local: i64,
-) {
+pub fn stand_apply_reply(s: &mut Core, storage: &mut Storage, message: &Reply<'_>, local: i64) {
     reply::pp_apply_reply(
         &mut s.playback,
         &mut s.display,
@@ -185,38 +96,21 @@ extern "C" fn stand_apply_reply(
     );
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_time_sample(
-    s: &mut Core,
-    t1: i64,
-    t2: i64,
-    t3: i64,
-    t4: i64,
-    new_connection: bool,
-) {
+pub fn stand_time_sample(s: &mut Core, t1: i64, t2: i64, t3: i64, t4: i64, new_connection: bool) {
     if !new_connection {
         playback::pp_time_sample(&mut s.playback, t1, t2, t3, t4);
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_manager_time(s: &Core, local: i64) -> i64 {
+pub fn stand_manager_time(s: &Core, local: i64) -> i64 {
     playback::pp_manager_time(&s.playback, local)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_next_frame(s: &Core, local: i64) -> i64 {
+pub fn stand_next_frame(s: &Core, local: i64) -> i64 {
     playback::pp_next_frame(&s.playback, local)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_boot_identity(
-    s: &mut Core,
-    provisioned: u16,
-    has_key: bool,
-    stored: u16,
-    local: i64,
-) {
+pub fn stand_boot_identity(s: &mut Core, provisioned: u16, has_key: bool, stored: u16, local: i64) {
     connectivity::pp_boot_identity(
         &mut s.connection,
         &mut s.display,
@@ -227,41 +121,35 @@ extern "C" fn stand_boot_identity(
     );
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_network(s: &mut Core, network: u32) {
+pub fn stand_network(s: &mut Core, network: u32) {
     connectivity::pp_network(&mut s.connection, network);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_addresses(s: &mut Core, ipv4: bool, ipv6_global: bool, dns: u32) {
+pub fn stand_addresses(s: &mut Core, ipv4: bool, ipv6_global: bool, dns: u32) {
     s.connection.ipv4 = ipv4;
     s.connection.ipv6_global = ipv6_global;
     s.connection.dns = dns;
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_poll_failed(s: &mut Core, refused: bool) {
+pub fn stand_poll_failed(s: &mut Core, refused: bool) {
     connectivity::pp_poll_failed(&mut s.connection, refused);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_poll_answer(s: &mut Core, number: u16, identify: u32, local: i64) -> bool {
+pub fn stand_poll_answer(s: &mut Core, number: u16, identify: u32, local: i64) -> bool {
     connectivity::pp_poll_answer(&mut s.connection, &mut s.display, number, identify, local)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_identify(s: &mut Core, local: i64) {
+pub fn stand_identify(s: &mut Core, local: i64) {
     s.display.identify_from = local;
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_hotspot(s: &mut Core) {
+pub fn stand_hotspot(s: &mut Core) {
     stand_stop(s);
     s.display.hotspot = true;
 }
 
 #[repr(C)]
-struct Startup {
+pub struct Startup {
     context: *mut c_void,
     identity: extern "C" fn(*mut c_void, &mut u16) -> bool,
     read: crate::boot::ReadBlob,
@@ -270,13 +158,7 @@ struct Startup {
     now: extern "C" fn() -> i64,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_startup(
-    s: &mut Core,
-    level: u8,
-    ops: &Startup,
-    error: &mut *const c_char,
-) -> bool {
+pub fn stand_startup(s: &mut Core, level: u8, ops: &Startup, error: &mut *const c_char) -> bool {
     stand_set_level(s, level);
     let mut provisioned = 0;
     let has_key = (ops.identity)(ops.context, &mut provisioned);
@@ -296,20 +178,18 @@ extern "C" fn stand_startup(
     has_key
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_set_level(s: &mut Core, percent: u8) {
+pub fn stand_set_level(s: &mut Core, percent: u8) {
     if percent <= 100 {
         s.display.level = percent;
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_frame(s: &Core, local: i64, out: &mut MaybeUninit<Frame>) {
+pub fn stand_frame(s: &Core, local: i64, out: &mut MaybeUninit<Frame>) {
     playback::pp_frame(&s.playback, &s.display, local, &s.connection, out);
 }
 
 #[repr(C)]
-struct FrameOutput {
+pub struct FrameOutput {
     prepare: extern "C" fn() -> i64,
     now: extern "C" fn() -> i64,
     wait_notification: extern "C" fn(u32) -> bool,
@@ -319,8 +199,7 @@ struct FrameOutput {
     done: extern "C" fn() -> bool,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_output_frame(output: &FrameOutput, pending: &mut bool) {
+pub fn stand_output_frame(output: &FrameOutput, pending: &mut bool) {
     if *pending && !(output.done)() {
         return;
     }
@@ -334,7 +213,7 @@ extern "C" fn stand_output_frame(output: &FrameOutput, pending: &mut bool) {
 }
 
 #[repr(C)]
-struct PollFields {
+pub struct PollFields {
     playing: u64,
     stored: u64,
     offset: i64,
@@ -347,8 +226,7 @@ struct PollFields {
     dns: u32,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_poll_fields(s: &Core, local: i64, out: &mut MaybeUninit<PollFields>) {
+pub fn stand_poll_fields(s: &Core, local: i64, out: &mut MaybeUninit<PollFields>) {
     let report = s.playback.report(&s.display, local);
     out.write(PollFields {
         playing: report.playing,
@@ -364,13 +242,11 @@ extern "C" fn stand_poll_fields(s: &Core, local: i64, out: &mut MaybeUninit<Poll
     });
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_can_download(s: &Core, local: i64, revision: u64) -> bool {
+pub fn stand_can_download(s: &Core, local: i64, revision: u64) -> bool {
     playback::pp_can_download(&s.playback, &s.display, local, revision)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_switchable(
+pub fn stand_trial_switchable(
     s: Option<&Core>,
     offer: Option<&Trial>,
     held: Option<&Trial>,
@@ -385,8 +261,7 @@ extern "C" fn stand_trial_switchable(
         && stand_can_download(s, local, offer.revision)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_confirmable(
+pub fn stand_trial_confirmable(
     s: Option<&Core>,
     trial: Option<&Trial>,
     ack: Option<&Trial>,
@@ -399,46 +274,46 @@ extern "C" fn stand_trial_confirmable(
         && stand_can_download(s, local, trial.revision)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_begin_confirmation(
+pub fn stand_trial_begin_confirmation(
     record: Option<&mut Record>,
     s: Option<&Core>,
     ack: Option<&Trial>,
     pending: bool,
     rollback: bool,
     local: i64,
-    save: Option<Save>,
-    context: *mut c_void,
+    store: updates::TrialStore,
 ) -> bool {
     let Some(record) = record else { return false };
     stand_trial_confirmable(s, Some(&record.trial), ack, local)
-        && updates::pp_trial_begin_confirmation(record, pending, rollback, save, context)
+        && updates::pp_trial_begin_confirmation(
+            record,
+            pending,
+            rollback,
+            store.save,
+            store.context,
+        )
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_poll_body(
+pub fn stand_poll_body(
     s: &Core,
     local: i64,
     status: &Status<'_>,
-    out: *mut MaybeUninit<u8>,
-    cap: usize,
+    out: &mut [MaybeUninit<u8>],
 ) -> usize {
-    unsafe {
-        poll::pp_poll_body(
-            &s.mac,
-            &s.display,
-            &s.connection,
-            &s.playback.report(&s.display, local),
-            s.test_seen,
+    poll::pp_poll_body(
+        poll::Snapshot {
+            mac: &s.mac,
+            display: &s.display,
+            connection: &s.connection,
+            report: &s.playback.report(&s.display, local),
+            test_seen: s.test_seen,
             local,
-            status,
-            out,
-            cap,
-        )
-    }
+        },
+        status,
+        out,
+    )
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_poll_wait(s: &Core, random: u32) -> i64 {
+pub fn stand_poll_wait(s: &Core, random: u32) -> i64 {
     connectivity::pp_poll_wait(&s.connection, random)
 }

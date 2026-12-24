@@ -1,43 +1,32 @@
-use crate::strings::CStrRef;
 use core::ffi::{CStr, c_char, c_void};
 
 const SECTOR: u32 = 4096;
-const SLOT: u32 = 0x1e0000;
+pub const SLOT: u32 = 0x1e0000;
 const DOWNLOAD_TIMEOUT_US: i64 = 300_000_000;
 const TRIAL_TIMEOUT_US: i64 = 120_000_000;
 const AUTHORIZATION_US: i64 = 5_000_000;
 
-type Verify = extern "C" fn(*const u8, usize) -> bool;
-type Hash = extern "C" fn(*const u8, usize, &mut [u8; 32]) -> bool;
+pub type Verify = extern "C" fn(*const u8, usize) -> bool;
+pub type Hash = extern "C" fn(*const u8, usize, &mut [u8; 32]) -> bool;
 
 enum Verification {
     Signed,
     SignedWithRecovery,
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_verify_firmware(
-    image: *const u8,
-    size: usize,
-    verify: Option<Verify>,
-) -> bool {
-    unsafe { verify_image(image, size, verify, Verification::Signed) }
+pub fn stand_verify_firmware(image: &[u8], verify: Option<Verify>) -> bool {
+    verify_image(image, verify, Verification::Signed)
 }
 
-unsafe fn verify_image(
-    image: *const u8,
-    size: usize,
-    verify: Option<Verify>,
-    policy: Verification,
-) -> bool {
+fn verify_image(image: &[u8], verify: Option<Verify>, policy: Verification) -> bool {
     let Some(verify) = verify else { return false };
-    if image.is_null()
-        || !(2 * SECTOR as usize..=SLOT as usize).contains(&size)
+    let size = image.len();
+    if !(2 * SECTOR as usize..=SLOT as usize).contains(&size)
         || !size.is_multiple_of(SECTOR as usize)
     {
         return false;
     }
-    let bytes = unsafe { core::slice::from_raw_parts(image, size) };
+    let bytes = image;
     let signature = &bytes[size - SECTOR as usize..];
     bytes[0] == 0xe9
         && bytes[12..14] == [5, 0]
@@ -47,7 +36,7 @@ unsafe fn verify_image(
         && signature.starts_with(b"\xe7\x02\0\0")
         && signature[1200..1216].iter().all(|&b| b == 0)
         && signature[1216..].iter().all(|&b| b == 0xff)
-        && verify(image, size)
+        && verify(image.as_ptr(), size)
         && match policy {
             Verification::Signed => true,
             Verification::SignedWithRecovery => supports_recovery(bytes),
@@ -78,22 +67,20 @@ fn supports_recovery(image: &[u8]) -> bool {
     found
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_verify_download(
-    image: *const u8,
-    size: usize,
-    expected: Option<CStrRef<'_>>,
+pub fn stand_verify_download(
+    image: &[u8],
+    expected: Option<&CStr>,
     sha256: Option<Hash>,
     verify: Option<Verify>,
 ) -> bool {
     let Some(hash) = sha256 else { return false };
-    let Some(expected) = expected.map(CStrRef::bytes) else {
+    let Some(expected) = expected.map(CStr::to_bytes) else {
         return false;
     };
     let mut digest = [0; 32];
     expected.len() == 64
-        && unsafe { verify_image(image, size, verify, Verification::SignedWithRecovery) }
-        && hash(image, size, &mut digest)
+        && verify_image(image, verify, Verification::SignedWithRecovery)
+        && hash(image.as_ptr(), image.len(), &mut digest)
         && matches_hex(&digest, expected)
 }
 
@@ -108,7 +95,7 @@ fn matches_hex(bytes: &[u8], encoded: &[u8]) -> bool {
 
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct Download {
+pub struct Download {
     seen: u32,
     size: u32,
     offset: u32,
@@ -116,11 +103,10 @@ pub(super) struct Download {
     active: bool,
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_download_offer(
+pub fn pp_download_offer(
     download: &mut Download,
-    boot: Option<CStrRef<'_>>,
-    offered_boot: Option<CStrRef<'_>>,
+    boot: Option<&CStr>,
+    offered_boot: Option<&CStr>,
     id: u32,
     size: u32,
     local: i64,
@@ -142,8 +128,7 @@ pub(super) extern "C" fn pp_download_offer(
     true
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_download_expire(download: &mut Download, local: i64) -> bool {
+pub fn pp_download_expire(download: &mut Download, local: i64) -> bool {
     if !download.active || local.saturating_sub(download.progress_at) < DOWNLOAD_TIMEOUT_US {
         return false;
     }
@@ -151,8 +136,7 @@ pub(super) extern "C" fn pp_download_expire(download: &mut Download, local: i64)
     true
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_download_chunk(
+pub fn pp_download_chunk(
     download: &mut Download,
     id: u32,
     offset: u32,
@@ -174,8 +158,7 @@ pub(super) extern "C" fn pp_download_chunk(
     true
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_download_cancel(download: &mut Download, id: u32) {
+pub fn pp_download_cancel(download: &mut Download, id: u32) {
     if id >= download.seen {
         download.seen = id;
         download.active = false;
@@ -183,7 +166,7 @@ pub(super) extern "C" fn pp_download_cancel(download: &mut Download, id: u32) {
 }
 
 #[repr(C)]
-struct Transfer {
+pub struct Transfer {
     held: u32,
     offset: u32,
     length: u32,
@@ -192,7 +175,7 @@ struct Transfer {
 }
 
 #[repr(C)]
-struct SlotOps {
+pub struct SlotOps {
     open: extern "C" fn() -> bool,
     abort: extern "C" fn(),
     write: extern "C" fn(*const u8, u32) -> bool,
@@ -200,7 +183,7 @@ struct SlotOps {
 }
 
 #[repr(C)]
-struct DownloadStatus {
+pub struct DownloadStatus {
     error: *const c_char,
     verified: bool,
 }
@@ -213,8 +196,7 @@ impl DownloadStatus {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_next_range(
+pub fn stand_next_range(
     d: &mut Download,
     task: &mut Transfer,
     status: &mut DownloadStatus,
@@ -251,8 +233,7 @@ extern "C" fn stand_next_range(
     task.length != 0
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_write_range(
+pub fn stand_write_range(
     d: &mut Download,
     task: &mut Transfer,
     status: &mut DownloadStatus,
@@ -286,8 +267,7 @@ extern "C" fn stand_write_range(
     d.offset == d.size
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_finish_range(
+pub fn stand_finish_range(
     d: &mut Download,
     task: &mut Transfer,
     status: &mut DownloadStatus,
@@ -305,21 +285,18 @@ extern "C" fn stand_finish_range(
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_expired(local: i64) -> bool {
+pub fn stand_trial_expired(local: i64) -> bool {
     local >= TRIAL_TIMEOUT_US
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_authorization_valid(ttl: i64, request_start: i64, local: i64) -> bool {
+pub fn stand_trial_authorization_valid(ttl: i64, request_start: i64, local: i64) -> bool {
     (1..=AUTHORIZATION_US).contains(&ttl)
         && request_start >= 0
         && local >= request_start
         && local - request_start < ttl
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_restart_authorized(
+pub fn stand_trial_restart_authorized(
     switched: bool,
     target_selected: bool,
     ttl: i64,
@@ -339,7 +316,7 @@ const RESTORING: u32 = 7;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(super) struct Trial {
+pub struct Trial {
     pub id: u32,
     pub revision: u64,
     pub mac: [u8; 6],
@@ -350,7 +327,7 @@ pub(super) struct Trial {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(super) struct Record {
+pub struct Record {
     version: u32,
     phase: u32,
     pub trial: Trial,
@@ -364,29 +341,27 @@ const _: () = {
     assert!(core::mem::offset_of!(Record, previous_hash) == 136);
 };
 
-pub(super) type Save = extern "C" fn(*mut c_void, &Record) -> bool;
+pub type Save = extern "C" fn(*mut c_void, &Record) -> bool;
 
-#[repr(C)]
-struct Message<'a> {
-    id: f64,
-    revision: f64,
-    size: f64,
-    ttl: f64,
-    sha256: Option<CStrRef<'a>>,
-    boot: Option<CStrRef<'a>>,
-    previous_boot: Option<CStrRef<'a>>,
-    url: Option<CStrRef<'a>>,
-    mac: Option<CStrRef<'a>>,
-    state: Option<CStrRef<'a>>,
-    withdrawal: bool,
+pub struct Message<'a> {
+    pub id: f64,
+    pub revision: f64,
+    pub size: f64,
+    pub ttl: f64,
+    pub sha256: Option<&'a CStr>,
+    pub boot: Option<&'a CStr>,
+    pub previous_boot: Option<&'a CStr>,
+    pub url: Option<&'a CStr>,
+    pub mac: Option<&'a CStr>,
+    pub state: Option<&'a CStr>,
+    pub withdrawal: bool,
 }
 
 fn positive(value: f64, max: u64) -> Option<u64> {
     (value >= 1.0 && value <= max as f64 && value as u64 as f64 == value).then_some(value as u64)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_offer_revision(revision: f64) -> u64 {
+pub fn stand_offer_revision(revision: f64) -> u64 {
     positive(revision, (1 << 53) - 1).unwrap_or(0)
 }
 
@@ -398,11 +373,11 @@ impl Message<'_> {
     fn trial(&self, mac: [u8; 6], switch: bool) -> Option<Trial> {
         let id = positive(self.id, u32::MAX.into())? as u32;
         let revision = stand_offer_revision(self.revision);
-        let hash = self.sha256?.bytes();
+        let hash = self.sha256?.to_bytes();
         let (previous, boot) = if switch {
-            (self.boot?.bytes(), &[][..])
+            (self.boot?.to_bytes(), &[][..])
         } else {
-            (self.previous_boot?.bytes(), self.boot?.bytes())
+            (self.previous_boot?.to_bytes(), self.boot?.to_bytes())
         };
         if revision == 0
             || !digest(hash)
@@ -428,17 +403,16 @@ impl Message<'_> {
 
 #[repr(i32)]
 #[derive(Debug, PartialEq)]
-enum Offer {
+pub enum Offer {
     Ignored,
     Accepted,
     Refused,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_firmware_offer(
+pub fn stand_firmware_offer(
     download: &mut Download,
     message: &Message<'_>,
-    boot: Option<CStrRef<'_>>,
+    boot: Option<&CStr>,
     local: i64,
     available: bool,
     visible: bool,
@@ -459,8 +433,8 @@ extern "C" fn stand_firmware_offer(
     }
     if available
         && visible
-        && message.sha256.is_some_and(|hash| digest(hash.bytes()))
-        && message.url.map(CStrRef::bytes) == Some(b"/stand/v1/firmware/range")
+        && message.sha256.is_some_and(|hash| digest(hash.to_bytes()))
+        && message.url.map(CStr::to_bytes) == Some(b"/stand/v1/firmware/range")
         && stand_offer_revision(message.revision) != 0
         && let Some(size) = positive(message.size, SLOT.into())
         && pp_download_offer(download, boot, message.boot, id, size as u32, local)
@@ -471,13 +445,8 @@ extern "C" fn stand_firmware_offer(
     Offer::Refused
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_outcome_ack(
-    record: &Record,
-    message: &Message<'_>,
-    boot: Option<CStrRef<'_>>,
-) -> bool {
-    let confirmed = match message.state.map(CStrRef::bytes) {
+pub fn stand_outcome_ack(record: &Record, message: &Message<'_>, boot: Option<&CStr>) -> bool {
+    let confirmed = match message.state.map(CStr::to_bytes) {
         Some(b"confirmed") => true,
         Some(b"rollback") => false,
         _ => return false,
@@ -494,8 +463,7 @@ extern "C" fn stand_outcome_ack(
     )
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_switch_offer(
+pub fn stand_switch_offer(
     message: &Message<'_>,
     mac: &[u8; 6],
     start: i64,
@@ -513,7 +481,7 @@ extern "C" fn stand_switch_offer(
 }
 
 #[repr(C)]
-struct TrialOps {
+pub struct TrialOps {
     now: extern "C" fn() -> i64,
     visible: extern "C" fn(i64, u64) -> bool,
     fallback: extern "C" fn() -> bool,
@@ -524,23 +492,27 @@ struct TrialOps {
 
 #[repr(i32)]
 #[derive(Debug, PartialEq)]
-enum Switch {
+pub enum Switch {
     Skip,
     Restore,
     Restart,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_switch_trial(
+pub struct Authorization {
+    pub start: i64,
+    pub ttl: i64,
+}
+
+pub fn stand_switch_trial(
     record: &mut Record,
     offer: &Trial,
     held: &Trial,
-    running_hash: Option<CStrRef<'_>>,
+    running_hash: Option<&CStr>,
     verified_slot: *const c_void,
-    ttl: i64,
-    start: i64,
+    authorization: Authorization,
     ops: &TrialOps,
 ) -> Switch {
+    let Authorization { start, ttl } = authorization;
     let eligible = || {
         let fallback = (ops.fallback)();
         let local = (ops.now)();
@@ -576,8 +548,7 @@ extern "C" fn stand_switch_trial(
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_confirm_trial(
+pub fn stand_confirm_trial(
     record: &mut Record,
     message: &Message<'_>,
     mac: &[u8; 6],
@@ -590,7 +561,7 @@ extern "C" fn stand_confirm_trial(
     };
     if !message
         .mac
-        .is_some_and(|value| matches_hex(mac, value.bytes()))
+        .is_some_and(|value| matches_hex(mac, value.to_bytes()))
     {
         return Mark::Failed;
     }
@@ -625,8 +596,7 @@ impl Trial {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_trial_switchable(
+pub fn pp_trial_switchable(
     mac: &[u8; 6],
     offer: &Trial,
     held: &Trial,
@@ -643,13 +613,7 @@ pub(super) extern "C" fn pp_trial_switchable(
         && offer.matches(held)
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_trial_confirmable(
-    mac: &[u8; 6],
-    trial: &Trial,
-    ack: &Trial,
-    local: i64,
-) -> bool {
+pub fn pp_trial_confirmable(mac: &[u8; 6], trial: &Trial, ack: &Trial, local: i64) -> bool {
     (0..TRIAL_TIMEOUT_US).contains(&local)
         && trial.id != 0
         && trial.revision != 0
@@ -662,8 +626,7 @@ pub(super) extern "C" fn pp_trial_confirmable(
         })
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn stand_trial_record_valid(record: &Record, mac: &[u8; 6]) -> bool {
+pub fn stand_trial_record_valid(record: &Record, mac: &[u8; 6]) -> bool {
     let trial = &record.trial;
     record.version == 1
         && (PREPARED..=RESTORING).contains(&record.phase)
@@ -703,17 +666,26 @@ impl Record {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_recover(
+pub struct RunningSlot {
+    pub verified: bool,
+    pub pending: bool,
+    pub valid: bool,
+    pub rollback_possible: bool,
+}
+
+pub fn stand_trial_recover(
     phase: u32,
-    verified: bool,
+    slot: &RunningSlot,
     previous: bool,
     target: bool,
-    pending: bool,
-    valid: bool,
-    rollback_possible: bool,
     new_boot: bool,
 ) -> u32 {
+    let RunningSlot {
+        verified,
+        pending,
+        valid,
+        rollback_possible,
+    } = *slot;
     if !verified {
         return phase;
     }
@@ -727,22 +699,23 @@ extern "C" fn stand_trial_recover(
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_reconcile(
+pub struct TrialStore {
+    pub save: Option<Save>,
+    pub context: *mut c_void,
+}
+
+pub fn stand_trial_reconcile(
     record: Option<&mut Record>,
-    verified: bool,
-    running_hash: Option<CStrRef<'_>>,
-    pending: bool,
-    valid: bool,
-    rollback_possible: bool,
-    boot: Option<CStrRef<'_>>,
-    save: Option<Save>,
-    context: *mut c_void,
+    slot: &RunningSlot,
+    running_hash: Option<&CStr>,
+    boot: Option<&CStr>,
+    store: TrialStore,
 ) -> bool {
+    let TrialStore { save, context } = store;
     let (Some(record), Some(save)) = (record, save) else {
         return false;
     };
-    let (Some(hash), Some(boot)) = (running_hash.map(CStrRef::bytes), boot.map(CStrRef::bytes))
+    let (Some(hash), Some(boot)) = (running_hash.map(CStr::to_bytes), boot.map(CStr::to_bytes))
     else {
         return false;
     };
@@ -754,33 +727,24 @@ extern "C" fn stand_trial_reconcile(
     let Some(previous_boot) = text(&record.trial.previous_boot) else {
         return false;
     };
-    let phase = if record.phase == MARKING && verified && target && !pending && valid {
+    let phase = if record.phase == MARKING && slot.verified && target && !slot.pending && slot.valid
+    {
         if text(&record.trial.boot) == Some(boot) {
             CONFIRMED
         } else {
             ROLLBACK
         }
     } else {
-        stand_trial_recover(
-            record.phase,
-            verified,
-            previous,
-            target,
-            pending,
-            valid,
-            rollback_possible,
-            previous_boot != boot,
-        )
+        stand_trial_recover(record.phase, slot, previous, target, previous_boot != boot)
     };
     phase == record.phase
         || record.transition(phase, (phase == PROOF).then_some(boot), save, context)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_rollback_needed(
+pub fn stand_trial_rollback_needed(
     record: Option<&Record>,
     verified: bool,
-    running_hash: Option<CStrRef<'_>>,
+    running_hash: Option<&CStr>,
     rollback_possible: bool,
     fallback_verified: bool,
 ) -> bool {
@@ -789,32 +753,30 @@ extern "C" fn stand_trial_rollback_needed(
         && verified
         && rollback_possible
         && fallback_verified
-        && running_hash.is_some_and(|hash| text(&record.trial.sha256) == Some(hash.bytes()))
+        && running_hash.is_some_and(|hash| text(&record.trial.sha256) == Some(hash.to_bytes()))
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_rollback_reportable(
+pub fn stand_trial_rollback_reportable(
     record: Option<&Record>,
     verified: bool,
-    running_hash: Option<CStrRef<'_>>,
+    running_hash: Option<&CStr>,
     pending: bool,
     valid: bool,
-    boot: Option<CStrRef<'_>>,
+    boot: Option<&CStr>,
 ) -> bool {
     let Some(record) = record else { return false };
     if record.phase != ROLLBACK || !verified || pending || !valid {
         return false;
     }
-    let Some(boot) = boot.map(CStrRef::bytes) else {
+    let Some(boot) = boot.map(CStr::to_bytes) else {
         return false;
     };
     !boot.is_empty()
         && text(&record.trial.previous_boot).is_some_and(|previous| previous != boot)
-        && running_hash.is_some_and(|hash| text(&record.previous_hash) == Some(hash.bytes()))
+        && running_hash.is_some_and(|hash| text(&record.previous_hash) == Some(hash.to_bytes()))
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_timeout(
+pub fn stand_trial_timeout(
     record: Option<&mut Record>,
     pending: bool,
     local: i64,
@@ -832,8 +794,7 @@ extern "C" fn stand_trial_timeout(
     true
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_trial_begin_confirmation(
+pub fn pp_trial_begin_confirmation(
     record: &mut Record,
     pending: bool,
     rollback_possible: bool,
@@ -848,14 +809,13 @@ pub(super) extern "C" fn pp_trial_begin_confirmation(
 }
 
 #[repr(i32)]
-enum Mark {
+pub enum Mark {
     Failed,
     Confirmed,
     Rollback,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_finish_confirmation(
+pub fn stand_trial_finish_confirmation(
     record: Option<&mut Record>,
     marked: bool,
     local: i64,
@@ -878,17 +838,16 @@ extern "C" fn stand_trial_finish_confirmation(
 }
 
 #[repr(i32)]
-enum Preparation {
+pub enum Preparation {
     NotPrepared,
     Unsaved,
     Saved,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_prepare(
+pub fn stand_trial_prepare(
     record: Option<&mut Record>,
     offer: Option<&Trial>,
-    previous_hash: Option<CStrRef<'_>>,
+    previous_hash: Option<&CStr>,
     eligible: bool,
     save: Option<Save>,
     context: *mut c_void,
@@ -902,7 +861,7 @@ extern "C" fn stand_trial_prepare(
     let Some(hash) = previous_hash else {
         return Preparation::NotPrepared;
     };
-    let hash = hash.get().to_bytes_with_nul();
+    let hash = hash.to_bytes_with_nul();
     let Ok(hash) = hash.try_into() else {
         return Preparation::NotPrepared;
     };
@@ -920,7 +879,7 @@ extern "C" fn stand_trial_prepare(
 }
 
 #[repr(i32)]
-enum Restore {
+pub enum Restore {
     Wait,
     Select,
     Mark,
@@ -928,23 +887,33 @@ enum Restore {
     RescuePrevious,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_restore_step(
+pub struct RestoreState {
+    pub running_previous_verified: bool,
+    pub running_target_verified: bool,
+    pub previous_slot_verified: bool,
+    pub selected_running: bool,
+    pub marked_this_boot: bool,
+    pub selected_valid: bool,
+}
+pub fn stand_trial_restore_step(
     record: Option<&mut Record>,
-    boot: Option<CStrRef<'_>>,
-    running_previous_verified: bool,
-    running_target_verified: bool,
-    previous_slot_verified: bool,
-    selected_running: bool,
-    marked_this_boot: bool,
-    save: Option<Save>,
-    context: *mut c_void,
-    selected_valid: bool,
+    boot: Option<&CStr>,
+    state: RestoreState,
+    store: TrialStore,
 ) -> Restore {
+    let TrialStore { save, context } = store;
+    let RestoreState {
+        running_previous_verified,
+        running_target_verified,
+        previous_slot_verified,
+        selected_running,
+        marked_this_boot,
+        selected_valid,
+    } = state;
     let (Some(record), Some(save)) = (record, save) else {
         return Restore::Wait;
     };
-    let Some(boot) = boot.map(CStrRef::bytes) else {
+    let Some(boot) = boot.map(CStr::to_bytes) else {
         return Restore::Wait;
     };
     if boot.is_empty() {
@@ -975,13 +944,12 @@ extern "C" fn stand_trial_restore_step(
     Restore::Wait
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_trial_outcome_matches(
+pub fn stand_trial_outcome_matches(
     trial: Option<&Trial>,
     ack: Option<&Trial>,
     phase: u32,
     confirmed: bool,
-    boot: Option<CStrRef<'_>>,
+    boot: Option<&CStr>,
 ) -> bool {
     let (Some(trial), Some(ack)) = (trial, ack) else {
         return false;
@@ -990,7 +958,7 @@ extern "C" fn stand_trial_outcome_matches(
     if phase != expected {
         return false;
     }
-    let Some(boot) = boot.map(CStrRef::bytes) else {
+    let Some(boot) = boot.map(CStr::to_bytes) else {
         return false;
     };
     !boot.is_empty()

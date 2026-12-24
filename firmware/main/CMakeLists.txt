@@ -6,10 +6,12 @@ idf_component_register(SRCS "node.c" "wifi_setup.c" EMBED_TXTFILES "setup.html" 
     PRIV_REQUIRES spi_flash)
 set(crate "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(engine "${CMAKE_CURRENT_BINARY_DIR}/cargo/riscv32imc-unknown-none-elf/release/libphosphor.a")
-add_custom_command(OUTPUT "${engine}" COMMAND cargo rustc --locked --release
+add_custom_command(OUTPUT "${engine}" COMMAND cargo rustc -p phosphor-ffi --locked --release
     --manifest-path "${crate}/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo"
     --lib --crate-type staticlib --target riscv32imc-unknown-none-elf
     DEPENDS "${crate}/Cargo.toml" "${crate}/Cargo.lock" "${crate}/engine.rs"
+            "${crate}/ffi/Cargo.toml" "${crate}/ffi/lib.rs" "${crate}/ffi/boot.rs"
+            "${crate}/ffi/poll.rs" "${crate}/ffi/stand.rs" "${crate}/ffi/updates.rs"
             "${crate}/boot.rs" "${crate}/clock.rs" "${crate}/connectivity.rs" "${crate}/http.rs" "${crate}/playback.rs"
             "${crate}/poll.rs" "${crate}/provisioning.rs" "${crate}/reply.rs"
             "${crate}/stand.rs" "${crate}/updates.rs" "${crate}/usb_trial.rs" VERBATIM)

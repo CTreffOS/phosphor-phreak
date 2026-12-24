@@ -272,6 +272,32 @@ int main(void) {
 }
 """)
 
+    def test_poll_writes_only_within_the_callers_buffer(self):
+        self.run_shell("""
+#include "stand.h"
+#include <assert.h>
+#include <string.h>
+
+int main(void) {
+  Stand s;
+  stand_init(&s, (uint8_t[6]){0});
+  StandPollStatus status = {.firmware = "v1", .boot_id = "boot"};
+  char body[1024];
+  assert(!stand_poll_body(&s, 1, &status, NULL, sizeof(body)));
+  assert(!stand_poll_body(&s, 1, &status, body, SIZE_MAX));
+  size_t len = stand_poll_body(&s, 1, &status, body, sizeof(body));
+  assert(len > 0 && len + 1 < sizeof(body) && strlen(body) == len);
+  memset(body, '!', sizeof(body));
+  assert(!stand_poll_body(&s, 1, &status, body, len));
+  assert(body[len] == '!');
+  assert(stand_poll_body(&s, 1, &status, body, len + 1) == len);
+  assert(!body[len] && body[len + 1] == '!');
+  StandUpdateStatus update = {0};
+  assert(!stand_poll_update(body, len + 1, SIZE_MAX, &update, NULL, NULL));
+  assert(!body[len] && body[len + 1] == '!');
+}
+""")
+
     def test_shell_and_rust_share_state_and_reinitialization_clears_it(self):
         self.run_shell("""
 #include "stand.h"

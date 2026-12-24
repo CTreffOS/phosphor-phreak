@@ -1,33 +1,30 @@
 use crate::connectivity::Connection;
 use crate::playback::{Display, Report};
-use crate::strings::CStrRef;
 use crate::updates::Trial;
 use core::ffi::CStr;
 use core::fmt::{self, Write};
 use core::mem::MaybeUninit;
 
-#[repr(C)]
-pub(super) struct Status<'a> {
-    firmware: Option<CStrRef<'a>>,
-    build: Option<CStrRef<'a>>,
-    boot_id: Option<CStrRef<'a>>,
-    counter: u32,
-    rssi: i8,
-    bssid: [u8; 6],
-    channel: u8,
-    free_heap: u32,
-    ipv4_address: [u8; 16],
-    ipv6_address: [u8; 40],
+pub struct Status<'a> {
+    pub firmware: Option<&'a CStr>,
+    pub build: Option<&'a CStr>,
+    pub boot_id: Option<&'a CStr>,
+    pub counter: u32,
+    pub rssi: i8,
+    pub bssid: [u8; 6],
+    pub channel: u8,
+    pub free_heap: u32,
+    pub ipv4_address: [u8; 16],
+    pub ipv6_address: [u8; 40],
 }
 
-#[repr(C)]
-struct Update<'a> {
-    firmware_sha256: Option<CStrRef<'a>>,
-    download_state: Option<CStrRef<'a>>,
-    download_error: Option<CStrRef<'a>>,
-    download_id: u32,
-    download_offset: u32,
-    fallback: bool,
+pub struct Update<'a> {
+    pub firmware_sha256: Option<&'a CStr>,
+    pub download_state: Option<&'a CStr>,
+    pub download_error: Option<&'a CStr>,
+    pub download_id: u32,
+    pub download_offset: u32,
+    pub fallback: bool,
 }
 
 struct Json<'a> {
@@ -68,9 +65,9 @@ impl Json<'_> {
         self.string(text.to_bytes())
     }
 
-    fn c_string(&mut self, value: Option<CStrRef<'_>>) -> fmt::Result {
+    fn c_string(&mut self, value: Option<&CStr>) -> fmt::Result {
         match value {
-            Some(text) => self.string(text.bytes()),
+            Some(text) => self.string(text.to_bytes()),
             None => self.write_str("null"),
         }
     }
@@ -99,34 +96,40 @@ impl Json<'_> {
     }
 }
 
-unsafe fn write_body(
-    out: *mut MaybeUninit<u8>,
-    cap: usize,
+fn write_body(
+    out: &mut [MaybeUninit<u8>],
     start: usize,
     fields: impl FnOnce(&mut Json<'_>) -> fmt::Result,
 ) -> usize {
-    if out.is_null() || start >= cap || cap > isize::MAX as usize {
+    if start >= out.len() {
         return 0;
     }
-    let mut json = Json {
-        out: unsafe { core::slice::from_raw_parts_mut(out, cap) },
-        len: start,
-    };
+    let mut json = Json { out, len: start };
     fields(&mut json).and_then(|_| json.finish()).unwrap_or(0)
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn pp_poll_body(
-    mac: &[u8; 6],
-    display: &Display,
-    connection: &Connection,
-    report: &Report,
-    test_seen: u32,
-    local: i64,
+pub struct Snapshot<'a> {
+    pub mac: &'a [u8; 6],
+    pub display: &'a Display,
+    pub connection: &'a Connection,
+    pub report: &'a Report,
+    pub test_seen: u32,
+    pub local: i64,
+}
+
+pub fn pp_poll_body(
+    snapshot: Snapshot<'_>,
     status: &Status<'_>,
-    out: *mut MaybeUninit<u8>,
-    cap: usize,
+    out: &mut [MaybeUninit<u8>],
 ) -> usize {
+    let Snapshot {
+        mac,
+        display,
+        connection,
+        report,
+        test_seen,
+        local,
+    } = snapshot;
     let fields = |j: &mut Json<'_>| {
         j.write_str("{\"mac\":\"")?;
         j.mac(mac, "")?;
@@ -219,19 +222,17 @@ pub(super) unsafe extern "C" fn pp_poll_body(
         }
         Ok(())
     };
-    unsafe { write_body(out, cap, 0, fields) }
+    write_body(out, 0, fields)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_poll_update(
-    out: *mut MaybeUninit<u8>,
-    cap: usize,
+pub fn stand_poll_update(
+    out: &mut [MaybeUninit<u8>],
     len: usize,
     update: &Update<'_>,
     trial: Option<&Trial>,
-    trial_state: Option<CStrRef<'_>>,
+    trial_state: Option<&CStr>,
 ) -> usize {
-    if len == 0 || len >= cap {
+    if len == 0 || len >= out.len() {
         return 0;
     }
     let fields = |j: &mut Json<'_>| {
@@ -258,5 +259,5 @@ unsafe extern "C" fn stand_poll_update(
         }
         Ok(())
     };
-    unsafe { write_body(out, cap, len - 1, fields) }
+    write_body(out, len - 1, fields)
 }

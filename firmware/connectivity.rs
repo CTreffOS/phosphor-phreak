@@ -26,7 +26,7 @@ enum Poll {
 
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct Connection {
+pub struct Connection {
     pub network: u32,
     pub dns: u32,
     pub identify_seen: u32,
@@ -51,8 +51,7 @@ impl Connection {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_boot_identity(
+pub fn pp_boot_identity(
     connection: &mut Connection,
     display: &mut Display,
     provisioned: u16,
@@ -67,8 +66,7 @@ pub(super) extern "C" fn pp_boot_identity(
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_network(connection: &mut Connection, network: u32) {
+pub fn pp_network(connection: &mut Connection, network: u32) {
     if connection.network != network {
         connection.unreachable = 0;
         if connection.poll != Poll::Refused {
@@ -83,8 +81,7 @@ pub(super) extern "C" fn pp_network(connection: &mut Connection, network: u32) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_poll_failed(connection: &mut Connection, refused: bool) {
+pub fn pp_poll_failed(connection: &mut Connection, refused: bool) {
     if refused {
         connection.poll = Poll::Refused;
     } else {
@@ -93,8 +90,7 @@ pub(super) extern "C" fn pp_poll_failed(connection: &mut Connection, refused: bo
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_poll_answer(
+pub fn pp_poll_answer(
     connection: &mut Connection,
     display: &mut Display,
     number: u16,
@@ -116,8 +112,7 @@ pub(super) extern "C" fn pp_poll_answer(
     true
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_poll_wait(connection: &Connection, random: u32) -> i64 {
+pub fn pp_poll_wait(connection: &Connection, random: u32) -> i64 {
     let limit = match (connection.has_key, &connection.poll) {
         (false, _) | (_, Poll::Refused) => MAX_BACKOFF_US,
         (_, Poll::None) => return 0,
@@ -132,7 +127,7 @@ pub(super) extern "C" fn pp_poll_wait(connection: &Connection, random: u32) -> i
 }
 
 #[repr(C)]
-pub(super) struct Wifi {
+pub struct Wifi {
     target: u32,
     has_test: bool,
     addressed: bool,
@@ -155,8 +150,7 @@ impl Wifi {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_wifi_init(out: &mut MaybeUninit<Wifi>, has_test: bool, local: i64) {
+pub fn stand_wifi_init(out: &mut MaybeUninit<Wifi>, has_test: bool, local: i64) {
     out.write(Wifi {
         target: NONE,
         has_test,
@@ -168,13 +162,11 @@ extern "C" fn stand_wifi_init(out: &mut MaybeUninit<Wifi>, has_test: bool, local
     });
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_wifi_scan_due(wifi: &Wifi, local: i64) -> bool {
+pub fn stand_wifi_scan_due(wifi: &Wifi, local: i64) -> bool {
     wifi.target != VENUE && local >= wifi.scan_at
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_wifi_scanned(wifi: &mut Wifi, sees_venue: bool, local: i64) -> u32 {
+pub fn stand_wifi_scanned(wifi: &mut Wifi, sees_venue: bool, local: i64) -> u32 {
     if sees_venue {
         return wifi.join(VENUE, local);
     }
@@ -190,16 +182,14 @@ extern "C" fn stand_wifi_scanned(wifi: &mut Wifi, sees_venue: bool, local: i64) 
     NONE
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_wifi_address(wifi: &mut Wifi, addressed: bool, local: i64) {
+pub fn stand_wifi_address(wifi: &mut Wifi, addressed: bool, local: i64) {
     if wifi.addressed && !addressed {
         wifi.since = local;
     }
     wifi.addressed = addressed;
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_wifi_check(wifi: &mut Wifi, local: i64) -> u32 {
+pub fn stand_wifi_check(wifi: &mut Wifi, local: i64) -> u32 {
     if wifi.target == VENUE
         && !wifi.addressed
         && wifi.has_test
@@ -210,13 +200,11 @@ extern "C" fn stand_wifi_check(wifi: &mut Wifi, local: i64) -> u32 {
     NONE
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_wifi_dropped(wifi: &mut Wifi, local: i64) {
+pub fn stand_wifi_dropped(wifi: &mut Wifi, local: i64) {
     wifi.join_at = local + REJOIN_US;
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_wifi_connect_due(
+pub fn stand_wifi_connect_due(
     wifi: &mut Wifi,
     associated: bool,
     scanning: bool,
@@ -230,7 +218,7 @@ extern "C" fn stand_wifi_connect_due(
 }
 
 #[repr(C)]
-struct WifiEvents {
+pub struct WifiEvents {
     dropped: bool,
     associated: bool,
     addressed: bool,
@@ -239,14 +227,13 @@ struct WifiEvents {
 }
 
 #[repr(C)]
-struct WifiAction {
+pub struct WifiAction {
     join: u32,
     online: u32,
     connect: bool,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_wifi_step(
+pub fn stand_wifi_step(
     wifi: &mut Wifi,
     events: WifiEvents,
     scan_venue: Option<extern "C" fn() -> bool>,
@@ -279,13 +266,12 @@ extern "C" fn stand_wifi_step(
 }
 
 #[repr(C)]
-struct Button {
+pub struct Button {
     pressed_at: i64,
     pressed: bool,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_button(button: &mut Button, pressed: bool, local: i64) -> bool {
+pub fn stand_button(button: &mut Button, pressed: bool, local: i64) -> bool {
     let released = button.pressed && !pressed;
     if pressed && !button.pressed {
         button.pressed_at = local;
@@ -294,12 +280,7 @@ extern "C" fn stand_button(button: &mut Button, pressed: bool, local: i64) -> bo
     released && local - button.pressed_at >= HOTSPOT_HOLD_US
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_hotspot_channel(heard: *const u8, n: usize) -> u8 {
-    if heard.is_null() || n == 0 || n > isize::MAX as usize {
-        return 1;
-    }
-    let heard = unsafe { core::slice::from_raw_parts(heard, n) };
+pub fn stand_hotspot_channel(heard: &[u8]) -> u8 {
     [1, 5, 9]
         .into_iter()
         .min_by_key(|&channel| heard.iter().filter(|ap| ap.abs_diff(channel) < 4).count())

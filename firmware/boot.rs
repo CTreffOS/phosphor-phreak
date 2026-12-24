@@ -1,14 +1,12 @@
 use crate::provisioning::{Profile, stand_wifi_valid, usb_profile};
-use crate::strings::CStrRef;
 use crate::updates::{Record, stand_trial_record_valid};
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
 
-pub(super) fn same_boot(boot: Option<CStrRef<'_>>, target: Option<CStrRef<'_>>) -> bool {
-    matches!((boot, target), (Some(a), Some(b)) if a.bytes() == b.bytes())
+pub(super) fn same_boot(boot: Option<&CStr>, target: Option<&CStr>) -> bool {
+    matches!((boot, target), (Some(a), Some(b)) if a.to_bytes() == b.to_bytes())
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_boot_wifi(
+pub fn stand_boot_wifi(
     network: &mut Profile,
     read: extern "C" fn(*const c_char, &mut Profile) -> bool,
     consume: extern "C" fn() -> bool,
@@ -33,18 +31,16 @@ extern "C" fn stand_boot_wifi(
     true
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_import_wifi(
+pub fn stand_import_wifi(
     network: &mut Profile,
-    record: *const u8,
-    len: usize,
+    record: &[u8],
     tag: &mut [u8; 7],
     partition: *const c_void,
     save: extern "C" fn(&Profile) -> bool,
     erase: extern "C" fn(*const c_void) -> bool,
     remember: extern "C" fn(&[u8; 7]) -> bool,
 ) -> bool {
-    let Some(usb) = (unsafe { usb_profile(record, len, tag) }) else {
+    let Some(usb) = usb_profile(record, tag) else {
         return true;
     };
     if !save(&usb) {
@@ -54,27 +50,16 @@ unsafe extern "C" fn stand_import_wifi(
     erase(partition) || remember(tag)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_setup_allowed(has_key: bool, pending: bool) -> bool {
+pub fn stand_setup_allowed(has_key: bool, pending: bool) -> bool {
     has_key && !pending
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_boot_record(
-    record: &mut Record,
-    mac: &[u8; 6],
-    missing: bool,
-    complete: bool,
-) -> bool {
-    if !missing && complete && stand_trial_record_valid(record, mac) {
-        return true;
-    }
-    unsafe { core::ptr::write_bytes(record, 0, 1) };
-    missing
+pub fn keep_record(record: &Record, mac: &[u8; 6], missing: bool, complete: bool) -> bool {
+    !missing && complete && stand_trial_record_valid(record, mac)
 }
 
 #[repr(C)]
-struct Fallback {
+pub struct Fallback {
     seed: [u8; 65],
     missing: bool,
     complete: bool,
@@ -86,12 +71,12 @@ struct Fallback {
     selected: bool,
 }
 
-type Action = extern "C" fn() -> bool;
+pub type Action = extern "C" fn() -> bool;
 
-pub(super) type ReadBlob = extern "C" fn(*const c_char, *mut u8, usize) -> i32;
+pub type ReadBlob = extern "C" fn(*const c_char, *mut u8, usize) -> i32;
 
 #[repr(C)]
-struct UsbBoot {
+pub struct UsbBoot {
     valid: bool,
     unregistered: bool,
     selected: bool,
@@ -102,8 +87,7 @@ struct UsbBoot {
     bootstrap: extern "C" fn(*const u8, bool, bool, bool, bool) -> bool,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_boot_usb(marker: &[u8; 84], boot: &UsbBoot) -> bool {
+pub fn stand_boot_usb(marker: &[u8; 84], boot: &UsbBoot) -> bool {
     if marker[0] == 0 || marker.iter().all(|&b| b == 0xff) {
         return true;
     }
@@ -126,8 +110,7 @@ extern "C" fn stand_boot_usb(marker: &[u8; 84], boot: &UsbBoot) -> bool {
     )
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_boot_fallback(
+pub fn stand_boot_fallback(
     slot: &mut Fallback,
     running_hash: &[u8; 65],
     save: Action,
