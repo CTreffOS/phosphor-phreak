@@ -86,9 +86,12 @@ Forks oder Git-Tags. Der Aufruf filtert auf das Image
 Einmalig im Upstream-Repository unter **Settings → Secrets and variables →
 Actions → New repository secret** `WATCHTOWER_TOKEN` hinterlegen. Der Wert
 ist der Bearer-Token der Watchtower-HTTP-API, nicht der GHCR-Pull-Token und
-nicht der Firmware-Signaturschlüssel. Der Endpoint
-`https://watchtower-wasp.sxda.io/v1/update` muss für GitHub-gehostete Runner
-erreichbar sein und den Image-Filter unterstützen.
+nicht der Firmware-Signaturschlüssel. Unter **Variables → New repository
+variable** außerdem `WATCHTOWER_UPDATE_URI` mit der vollständigen Update-URL
+samt Image-Filter anlegen, etwa
+`https://watchtower-wasp.sxda.io/v1/update?image=ghcr.io/ctreffos/phosphor-phreak`.
+Der Endpoint muss für GitHub-gehostete Runner erreichbar sein und den
+Image-Filter unterstützen.
 
 Auf dem VPS muss der Manager `ghcr.io/ctreffos/phosphor-phreak:latest`
 verwenden und von Watchtower zur Aktualisierung ausgewählt sein (bei
@@ -97,8 +100,8 @@ Bei privaten Images braucht Watchtower außerdem eigene Registry-
 Zugangsdaten. Änderungen an Compose-Konfiguration oder Labels einmalig
 mit `docker compose up -d` anwenden; der API-Aufruf ersetzt das nicht.
 
-Fehlt der API-Token oder schlägt der HTTP-Aufruf fehl, wird der CI-Job rot;
-das veröffentlichte Image bleibt verfügbar. Ein erfolgreicher Aufruf
+Fehlen API-Token oder Update-URL oder schlägt der HTTP-Aufruf fehl, wird der
+CI-Job rot; das veröffentlichte Image bleibt verfügbar. Ein erfolgreicher Aufruf
 bestätigt die HTTP-Anfrage, nicht die Betriebsbereitschaft des Managers.
 Den Erfolg in Watchtower und am Manager prüfen. Ein Firmware-Rollout wird
 dadurch nicht gestartet. Für die Veranstaltung weiter einen geprüften

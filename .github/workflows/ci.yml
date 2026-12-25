@@ -163,8 +163,10 @@ jobs:
       - name: Trigger Manager update on wasp
         env:
           WATCHTOWER_TOKEN: ${{ secrets.WATCHTOWER_TOKEN }}
+          WATCHTOWER_UPDATE_URI: ${{ vars.WATCHTOWER_UPDATE_URI }}
         run: |
           : "${WATCHTOWER_TOKEN:?Set the WATCHTOWER_TOKEN Actions secret.}"
+          : "${WATCHTOWER_UPDATE_URI:?Set the WATCHTOWER_UPDATE_URI Actions variable.}"
           curl --fail-with-body -sS --connect-timeout 10 --max-time 60 -X POST \
             -H "Authorization: Bearer $WATCHTOWER_TOKEN" \
             "${WATCHTOWER_UPDATE_URI}"
