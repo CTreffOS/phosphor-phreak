@@ -167,4 +167,4 @@ jobs:
           : "${WATCHTOWER_TOKEN:?Set the WATCHTOWER_TOKEN Actions secret.}"
           curl --fail-with-body -sS --connect-timeout 10 --max-time 60 -X POST \
             -H "Authorization: Bearer $WATCHTOWER_TOKEN" \
-            "https://watchtower-wasp.sxda.io/v1/update?image=ghcr.io/ctreffos/phosphor-phreak"
+            "${WATCHTOWER_UPDATE_URI}"
