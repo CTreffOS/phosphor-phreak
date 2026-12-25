@@ -148,7 +148,10 @@ class CI(unittest.TestCase):
         self.assertEqual(len(job["steps"]), 1)
         self.assertEqual(
             job["steps"][0]["env"],
-            {"WATCHTOWER_TOKEN": "${{ secrets.WATCHTOWER_TOKEN }}"},
+            {
+                "WATCHTOWER_TOKEN": "${{ secrets.WATCHTOWER_TOKEN }}",
+                "WATCHTOWER_UPDATE_URI": "${{ vars.WATCHTOWER_UPDATE_URI }}",
+            },
         )
 
     def test_watchtower_request_authenticates_and_reports_failures(self):
@@ -175,21 +178,25 @@ class CI(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
         script = self.ci["jobs"]["watchtower-update"]["steps"][0]["run"]
-        host = "https://watchtower-wasp.sxda.io"
-        self.assertIn(host, script)
-        script = script.replace(host, f"http://127.0.0.1:{server.server_port}")
-        for token, status, success in [
-            ("test-token", 200, True),
-            ("test-token", 503, False),
-            ("", 200, False),
+        self.assertIn('"${WATCHTOWER_UPDATE_URI}"', script)
+        self.assertNotIn("https://", script)
+        uri = (f"http://127.0.0.1:{server.server_port}"
+               "/v1/update?image=ghcr.io/ctreffos/phosphor-phreak")
+        for token, uri_set, status, success in [
+            ("test-token", True, 200, True),
+            ("test-token", True, 503, False),
+            ("", True, 200, False),
+            ("test-token", False, 200, False),
         ]:
-            with self.subTest(token_set=bool(token), status=status):
+            sent = bool(token) and uri_set
+            with self.subTest(token_set=bool(token), uri_set=uri_set, status=status):
                 requests.clear()
                 Watchtower.status = status
                 result = subprocess.run(
                     ["bash", "-e", "-c", script], capture_output=True, text=True,
                     env=os.environ | {
                         "WATCHTOWER_TOKEN": token,
+                        "WATCHTOWER_UPDATE_URI": uri if uri_set else "",
                         "NO_PROXY": "127.0.0.1",
                         "no_proxy": "127.0.0.1",
                     },
@@ -199,9 +206,9 @@ class CI(unittest.TestCase):
                 self.assertEqual(
                     requests,
                     [("/v1/update?image=ghcr.io/ctreffos/phosphor-phreak",
-                      f"Bearer {token}")] if token else [],
+                      f"Bearer {token}")] if sent else [],
                 )
-                if token:
+                if sent:
                     self.assertIn("watchtower response", result.stdout)
                     self.assertNotIn(token, result.stdout + result.stderr)
 
