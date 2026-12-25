@@ -2,9 +2,12 @@
 
 Der **Manager** läuft als Container hinter dem vorhandenen Traefik im
 externen Netz `proxy-net`, ohne eigene Host-Ports. Die Datenbank liegt im
-benannten Volume `manager-data`. Basicauth schützt jeden Pfad außer
-`/stand/` und exakt `POST /api/ci/firmware-bundles`. Die Stände signieren ihre
-Abfragen selbst; der Upload prüft einen eigenen Bearer-Token im Manager.
+benannten Volume `manager-data`. Traefik schützt `/admin` und die Operator-API
+mit Basic Auth. Öffentlich sind `GET` und `HEAD` auf `/`, `/api/public/live`,
+`/favicon.svg`, `/static/engine.wasm`, die beiden Schriftdateien und die Dateien
+unter `/static/ui/assets/`. Die Stände signieren ihre Abfragen unter `/stand/`
+selbst. Für `POST /api/ci/firmware-bundles` prüft der Manager einen eigenen
+Bearer-Token.
 
 ## VPS einrichten
 
@@ -194,7 +197,9 @@ VPS mit leerem Datenvolume voraus. Starte den Manager erst nach dem Import.
       die Firmware sie eingebettet hat (Root YR).
 - [ ] chrony läuft auf dem VPS und ist synchron (`chronyc tracking`,
       `Leap status : Normal`). Die Uhr des Managers ist die Uhr der Show.
-- [ ] Basicauth überall außer `/stand/` und dem exakten CI-Upload-POST:
+- [ ] Die Live-Ansicht unter `/` lädt ohne Anmeldung. Sie zeigt die laufende
+      Show mit den Positionen der eingeplanten Ständer. `/admin` und die
+      Operator-API verlangen Basic Auth:
       `curl -s -o /dev/null -w '%{http_code}\n' https://manager.phosphor-phreak.de/api/draft`
       ergibt `401`, und
       `curl -s -X POST -d '{}' https://manager.phosphor-phreak.de/stand/v1/poll`

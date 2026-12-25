@@ -19,13 +19,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(os.environ.get("TRAEFIK_BIN"), "Set TRAEFIK_BIN to exercise the real proxy.")
 class UploadProxy(unittest.TestCase):
-    def test_only_exact_upload_post_and_stand_routes_reach_the_application_without_basic_auth(self):
+    def test_routes_without_basic_auth(self):
         class Upstream(BaseHTTPRequestHandler):
             def do_POST(self):
                 self.send_response(209)
                 self.end_headers()
 
             do_GET = do_POST
+            do_HEAD = do_POST
             do_DELETE = do_POST
 
             def log_message(self, *_):
@@ -88,6 +89,22 @@ class UploadProxy(unittest.TestCase):
                         log.seek(0)
                         self.fail(log.read())
                     for method, path, expected in [
+                        ("GET", "/", 209),
+                        ("GET", "/api/public/live", 209),
+                        ("GET", "/static/ui/assets/live.js", 209),
+                        ("HEAD", "/api/public/live", 209),
+                        ("GET", "/favicon.svg", 209),
+                        ("GET", "/fonts/Hack-Regular.ttf", 209),
+                        ("GET", "/fonts/Jersey10-Regular.ttf", 209),
+                        ("GET", "/static/engine.wasm", 209),
+                        ("GET", "/static/ui/index.html", 401),
+                        ("GET", "/static/usb/esptool.js", 401),
+                        ("GET", "/api/draft", 401),
+                        ("GET", "/admin", 401),
+                        ("GET", "/api/live", 401),
+                        ("GET", "/api/stands", 401),
+                        ("POST", "/api/public/live", 401),
+                        ("GET", "/api/public/live/extra", 401),
                         ("POST", "/api/ci/firmware-bundles", 209),
                         ("POST", "/stand/v1/poll", 209),
                         ("GET", "/api/ci/firmware-bundles", 401),

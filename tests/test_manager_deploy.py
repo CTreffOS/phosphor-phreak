@@ -53,7 +53,6 @@ class Backup(ManagerTest):
 
 
 class Compose(unittest.TestCase):
-    """Only signed stand requests and the exact bearer upload bypass Basic Auth."""
 
     def setUp(self):
         self.compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
@@ -72,8 +71,20 @@ class Compose(unittest.TestCase):
         prefix = f"traefik.http.middlewares.{name}."
         return {k[len(prefix) :]: v for k, v in self.labels.items() if k.startswith(prefix)}
 
-    def test_only_the_stand_path_and_exact_ci_upload_skip_basicauth(self):
+    def test_basicauth_exceptions(self):
         routers = self.routers()
+        public = routers.pop("phosphor-manager-public")
+        self.assertNotIn("middlewares", public)
+        self.assertIn("tls.certresolver", public)
+        host, methods, paths = public["rule"].split(" && ")
+        self.assertEqual(host, "Host(`manager.phosphor-phreak.de`)")
+        self.assertEqual(methods, "(Method(`GET`) || Method(`HEAD`))")
+        self.assertTrue(paths.startswith("(") and paths.endswith(")"))
+        self.assertCountEqual(paths[1:-1].split(" || "), [
+            "Path(`/`)", "Path(`/api/public/live`)", "Path(`/favicon.svg`)",
+            "Path(`/static/engine.wasm`)", "PathPrefix(`/static/ui/assets/`)",
+            "Path(`/fonts/Hack-Regular.ttf`)", "Path(`/fonts/Jersey10-Regular.ttf`)",
+        ])
         stand = [n for n, r in routers.items() if "PathPrefix(`/stand/`)" in r["rule"]]
         self.assertEqual(len(stand), 1)
         self.assertNotIn("middlewares", routers[stand[0]])

@@ -115,6 +115,35 @@ class Live(OperatorTest):
     def test_before_any_release_nothing_plays(self):
         self.assertEqual(self.live(), {"now": self.now, "playing": None, "next": None})
 
+    def test_public_view_only_shares_playing_colors_and_active_positions(self):
+        mac = "a0b1c2d3e4f5"
+        self.polled(2, mac)
+        self.put_draft([place(1, stand=2, name="Private"), place(2, active=False)],
+                       [{**SOLID, "base": "11223344"}])
+        self.assertEqual(self.approve().status_code, 200)
+        waiting = self.client.get("/api/public/live").json()
+        self.assertNotEqual(base64.b64decode(waiting.pop("preview")), base64.b64decode(self.live()["next"]["pp01"]))
+        self.assertEqual(waiting, {"now": self.now, "playing": None, "next_start": self.now + 30 * SECOND})
+        self.now += 30 * SECOND
+        self.release("aabbccdd")
+        feed = self.client.get("/api/public/live").json()
+        image = base64.b64decode(feed["playing"].pop("pp01"))
+        self.assertNotIn(bytes.fromhex(mac), image)
+        self.assertEqual(color(image, 128, 128, 0), "11223344")
+        self.assertEqual(feed, {"now": self.now, "next_start": self.live()["next"]["start_time"], "playing": {
+            "revision": 1, "start_time": self.now, "positions": [[128, 128]], "confirmed": 0,
+        }})
+
+    def test_only_recent_reports_from_assigned_stands_confirm_public_playback(self):
+        self.release("11223344")
+        self.now += 30 * SECOND
+        self.polled(2, playing=1, stored_revision=1)
+        self.assertEqual(self.client.get("/api/public/live").json()["playing"]["confirmed"], 0)
+        self.polled(1, playing=1, stored_revision=1)
+        self.assertEqual(self.client.get("/api/public/live").json()["playing"]["confirmed"], 1)
+        self.now += 31 * SECOND
+        self.assertEqual(self.client.get("/api/public/live").json()["playing"]["confirmed"], 0)
+
     def test_an_approved_release_is_next_until_its_start_time_then_plays(self):
         approved = self.now
         self.release("11223344")

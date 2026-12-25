@@ -19,13 +19,21 @@ services:
       traefik.http.services.phosphor-manager.loadbalancer.server.port: "8000"
       # Copy the TLS entrypoint and cert resolver names from a working neighbour
       # service's labels into .env. The resolver must issue RSA certificates.
-      # The operator: every path, behind the shared password.
       traefik.http.routers.phosphor-manager.rule: Host(`manager.phosphor-phreak.de`)
       traefik.http.routers.phosphor-manager.entrypoints: ${TRAEFIK_ENTRYPOINT:?copy the TLS entrypoint name from a neighbour service into .env}
       traefik.http.routers.phosphor-manager.tls.certresolver: ${TRAEFIK_CERTRESOLVER:?copy the cert resolver name from a neighbour service into .env}
       traefik.http.routers.phosphor-manager.service: phosphor-manager
       traefik.http.routers.phosphor-manager.middlewares: phosphor-manager-auth
       traefik.http.middlewares.phosphor-manager-auth.basicauth.users: ${MANAGER_HTPASSWD:?put the bcrypt htpasswd line into .env}
+      traefik.http.routers.phosphor-manager-public.rule: >-
+        Host(`manager.phosphor-phreak.de`) && (Method(`GET`) || Method(`HEAD`)) &&
+        (Path(`/`) || Path(`/api/public/live`) || Path(`/favicon.svg`) ||
+        Path(`/static/engine.wasm`) || PathPrefix(`/static/ui/assets/`) ||
+        Path(`/fonts/Hack-Regular.ttf`) || Path(`/fonts/Jersey10-Regular.ttf`))
+      traefik.http.routers.phosphor-manager-public.priority: "100"
+      traefik.http.routers.phosphor-manager-public.entrypoints: ${TRAEFIK_ENTRYPOINT}
+      traefik.http.routers.phosphor-manager-public.tls.certresolver: ${TRAEFIK_CERTRESOLVER}
+      traefik.http.routers.phosphor-manager-public.service: phosphor-manager
       # The stands: /stand/ only, without basicauth; each poll is signed instead.
       traefik.http.routers.phosphor-manager-stand.rule: Host(`manager.phosphor-phreak.de`) && PathPrefix(`/stand/`)
       traefik.http.routers.phosphor-manager-stand.priority: "100"

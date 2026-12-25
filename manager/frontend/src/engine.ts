@@ -1,9 +1,9 @@
 // The stands' engine (firmware/engine.rs) compiled to WebAssembly. It renders the
 // PP01 images the Manager builds; the page never encodes a show itself.
 
-import type { Point } from "./plan";
 import { cueMs, type Cue } from "./model.ts";
 
+export type EnginePosition = [x: number, y: number];
 type RGBW = [number, number, number, number];
 
 const PAGE = 65536;
@@ -55,7 +55,7 @@ export class Show {
   length: number;
   durations: number[] = [];
   source?: Cue[];
-  spots = new Map<string, Point | null>();
+  spots = new Map<string, EnginePosition | null>();
   constructor(pp01: Uint8Array, source?: Cue[]) {
     const { exports } = engine;
     if (pp01.length > exports.pp_max_image()) throw new Error("The show image is too large.");

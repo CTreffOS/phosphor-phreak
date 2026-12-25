@@ -408,6 +408,9 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
     async def get_live(request):
         return JSONResponse(shows.live(db, manager_now()))
 
+    async def public_live(request):
+        return JSONResponse(shows.public_live(db, manager_now()), headers={"Cache-Control": "no-store"})
+
     async def get_status(request):
         return JSONResponse(shows.status(db, manager_now()))
 
@@ -552,7 +555,7 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
         return JSONResponse({"deleted": digest})
 
     async def page(request):
-        page = STATIC / "ui" / "index.html"
+        page = STATIC / "ui" / ("live.html" if request.url.path == "/" else "index.html")
         if not page.exists():
             return Response("Manager UI unavailable. Build manager/frontend first.", status_code=503)
         return FileResponse(page, headers={"Cache-Control": "no-cache"})
@@ -563,6 +566,8 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
     app = Starlette(
         routes=[
             Route("/", page, methods=["GET"]),
+            Route("/admin", page, methods=["GET"]),
+            Route("/api/public/live", public_live, methods=["GET"]),
             Route("/favicon.svg", favicon, methods=["GET"]),
             Mount("/static", StaticFiles(directory=STATIC), name="static"),
             Mount("/fonts", StaticFiles(directory=FONTS), name="fonts"),

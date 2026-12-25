@@ -40,13 +40,15 @@
   --outline: var(--rule);
   color-scheme: light;
 }
-:root[data-theme="dark"],:root[data-system-dark] {
+:root[data-theme="dark"],:root[data-theme="system"][data-system-dark] {
     color-scheme: dark;
     --workspace: #10240E;
     --control: #1B3418;
     --foreground: var(--paper);
     --readout: #B1CD9E;
     --outline: #719467;
+    .switch button[aria-pressed="true"] { box-shadow: inset 0 -3px var(--leaf); }
+    button[data-variant="default"]:focus-visible, .notice :focus-visible { outline-color: var(--paper); }
 }
 
 * { box-sizing: border-box; min-width: 0; }
@@ -461,8 +463,3 @@ input[aria-invalid="true"] { border: 2px solid var(--lilac); }
 #restore select { font: inherit; min-height: 36px; }
 #restore-changes { border-inline-start: 6px solid var(--lilac); padding-inline-start: 26px; }
 #restore-problem { font-weight: bold; }
-
-:root[data-theme="dark"] {
-  .switch button[aria-pressed="true"] { box-shadow: inset 0 -3px var(--leaf); }
-  button[data-variant="default"]:focus-visible, .notice :focus-visible { outline-color: var(--paper); }
-}

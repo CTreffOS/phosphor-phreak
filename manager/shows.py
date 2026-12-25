@@ -6,7 +6,7 @@ import json
 
 from .checks import is_count, is_int
 from .plan import validate_plan
-from .show import DEFAULT, checked_reference, image, loop_ms, preview_image
+from .show import DEFAULT, checked_reference, engine_coordinates, image, loop_ms, preview_image
 from .stands import seen
 
 SCHEMA = """
@@ -352,20 +352,46 @@ def reset_draft(db):
     return read_draft(db)
 
 
+def playback(row, encoded):
+    return {
+        "revision": row["revision"],
+        "start_time": row["start_time"],
+        "pp01": base64.b64encode(encoded).decode("ascii"),
+    }
+
+
+def pending_release(db, now):
+    newest = current_release(db)
+    return newest if newest and newest["start_time"] > now else None
+
+
 def live(db, now):
     """What the room plays at `now`, and the release that starts next, if any."""
 
     def view(row):
-        return row and {
-            "revision": row["revision"],
-            "start_time": row["start_time"],
-            "pp01": base64.b64encode(row["pp01"]).decode("ascii"),
-            "places": json.loads(row["places"]),
-        }
+        return row and playback(row, row["pp01"]) | {"places": json.loads(row["places"])}
 
-    newest = current_release(db)
-    pending = newest if newest and newest["start_time"] > now else None
+    pending = pending_release(db, now)
     return {"now": now, "playing": view(playing_release(db, now)), "next": view(pending)}
+
+
+def public_live(db, now):
+    pending = pending_release(db, now)
+    feed = {"now": now, "next_start": pending and pending["start_time"]}
+    row = playing_release(db, now)
+    if row is None:
+        return feed | {"playing": None, "preview": base64.b64encode(preview_image([DEFAULT])).decode("ascii")}
+    places = [p for p in json.loads(row["places"]) if p["active"]]
+    confirmed = {
+        stand["mac"] for stand in db.execute(
+            "SELECT mac, last_seen FROM stands WHERE playing_revision = ?", (row["revision"],)
+        ) if seen(stand["last_seen"], now)
+    }
+    preview = preview_image(json.loads(row["cues"]))
+    return feed | {"playing": playback(row, preview) | {
+        "positions": [engine_coordinates(p) for p in places],
+        "confirmed": sum(p["mac"] in confirmed for p in places),
+    }}
 
 
 def delivery(db, stored_revision):
