@@ -11,9 +11,9 @@ const TEST_US: i64 = 120_000_000;
 const NUMBER_US: i64 = 5_500_000;
 const BLINK_US: i64 = 1_500_000;
 const IDENTIFY_US: i64 = 2 * (BLINK_US + NUMBER_US);
-pub(super) const MAX_TEST: usize = HEADER + PLACE + CUE * MAX_CUES as usize;
+pub const MAX_TEST: usize = HEADER + PLACE + CUE * MAX_CUES as usize;
 const PIXELS: usize = 12;
-pub(super) type Frame = [[u8; 4]; PIXELS];
+pub type Frame = [[u8; 4]; PIXELS];
 
 struct Show<const N: usize> {
     image: [u8; N],
@@ -75,7 +75,7 @@ impl Release {
     }
 }
 
-pub(super) struct Playback {
+pub struct Playback {
     clock: Clock,
     mac: [u8; 6],
     releases: [Release; 2],
@@ -222,7 +222,7 @@ impl Playback {
 
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct Display {
+pub struct Display {
     pub identify_from: i64,
     pub number_from: i64,
     pub number: u16,
@@ -254,19 +254,6 @@ fn grbw([r, g, b, w]: [u8; 4], level: u8) -> [u8; 4] {
     [g, r, b, w].map(|value| (u16::from(value) * u16::from(level) / 100) as u8)
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn pp_playback_init(
-    storage: *mut Playback,
-    size: usize,
-    mac: &[u8; 6],
-) -> bool {
-    if storage.is_null() || size < size_of::<Playback>() || !storage.is_aligned() {
-        return false;
-    }
-    unsafe { storage.write(Playback::new(*mac)) };
-    true
-}
-
 impl Playback {
     pub fn new(mac: [u8; 6]) -> Self {
         Self {
@@ -295,22 +282,11 @@ impl Playback {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn pp_release(
-    player: &mut Playback,
-    image: *const u8,
-    size: usize,
-    start: i64,
-    local: i64,
-) -> bool {
-    let image = unsafe { crate::ShowImage::from_raw(image, size) };
-    image
-        .bytes()
-        .is_some_and(|bytes| player.release(bytes, start, local))
+pub fn pp_release(player: &mut Playback, image: &[u8], start: i64, local: i64) -> bool {
+    player.release(image, start, local)
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_stop(player: &mut Playback) {
+pub fn pp_stop(player: &mut Playback) {
     for r in &mut player.releases {
         r.show.size = 0;
     }
@@ -336,25 +312,22 @@ pub(super) fn device_test(player: &mut Playback, image: Option<&[u8]>, local: i6
     true
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_time_sample(player: &mut Playback, t1: i64, t2: i64, t3: i64, t4: i64) {
+pub fn pp_time_sample(player: &mut Playback, t1: i64, t2: i64, t3: i64, t4: i64) {
     if player.clock.sample(t1, t2, t3, t4) {
         player.sync(t4);
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_manager_time(player: &Playback, local: i64) -> i64 {
+pub fn pp_manager_time(player: &Playback, local: i64) -> i64 {
     player.clock.at(local)
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_next_frame(player: &Playback, local: i64) -> i64 {
+pub fn pp_next_frame(player: &Playback, local: i64) -> i64 {
     player.clock.next_frame(local)
 }
 
 #[repr(C)]
-pub(super) struct Report {
+pub struct Report {
     pub playing: u64,
     pub stored: u64,
     pub offset: i64,
@@ -365,13 +338,7 @@ pub(super) struct Report {
     pub identifying: bool,
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_can_download(
-    player: &Playback,
-    display: &Display,
-    local: i64,
-    revision: u64,
-) -> bool {
+pub fn pp_can_download(player: &Playback, display: &Display, local: i64, revision: u64) -> bool {
     revision != 0
         && !display.hotspot
         && !display.identifying(local)
@@ -381,18 +348,11 @@ pub(super) extern "C" fn pp_can_download(
             .is_some_and(|release| release.revision() == revision)
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_report(
-    player: &Playback,
-    display: &Display,
-    local: i64,
-    out: &mut MaybeUninit<Report>,
-) {
+pub fn pp_report(player: &Playback, display: &Display, local: i64, out: &mut MaybeUninit<Report>) {
     out.write(player.report(display, local));
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_frame(
+pub fn pp_frame(
     player: &Playback,
     display: &Display,
     local: i64,
@@ -429,35 +389,5 @@ pub(super) extern "C" fn pp_frame(
                 frame[PIXELS - 1] = grbw(rgbw, 35);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn init_rejects_short_or_misaligned_storage_before_writing() {
-        let mut storage = [u64::MAX; size_of::<Playback>().div_ceil(8) + 1];
-        let ptr = storage.as_mut_ptr().cast::<Playback>();
-        let size = size_of::<Playback>();
-        let mac = [1; 6];
-        unsafe {
-            assert!(!pp_playback_init(ptr, size - 1, &mac));
-            assert!(!pp_playback_init(ptr.byte_add(1), size, &mac));
-        }
-        assert!(storage.iter().all(|word| *word == u64::MAX));
-    }
-
-    #[test]
-    fn reinitializing_a_stand_discards_the_previous_clock() {
-        let mut player = Playback::new([1; 6]);
-        let size = size_of::<Playback>();
-        pp_time_sample(&mut player, 0, 100_010, 100_010, 20);
-        assert_eq!(pp_manager_time(&player, 20), 100_020);
-        assert!(unsafe { pp_playback_init(&mut player, size, &[2; 6]) });
-        assert_eq!(player.mac, [2; 6]);
-        assert!(!player.clock.synced);
-        assert_eq!(pp_next_frame(&player, 20), 25_000);
     }
 }

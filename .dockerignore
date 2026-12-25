@@ -7,6 +7,8 @@
 !firmware/bundle.py
 !firmware/Cargo.toml
 !firmware/Cargo.lock
+!firmware/ffi/Cargo.toml
+!firmware/ffi/*.rs
 !firmware/engine.rs
 !firmware/clock.rs
 !firmware/boot.rs

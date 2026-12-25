@@ -165,8 +165,8 @@ class Image(unittest.TestCase):
     def test_a_locally_built_engine_stays_out_of_the_build_context_and_git(self):
         ignored = (ROOT / ".dockerignore").read_text().splitlines()
         self.assertIn("manager/static/engine.wasm", ignored)
-        for needed in ("!firmware/engine.rs", "!firmware/build-engine.sh",
-                       "!firmware/Cargo.toml", "!firmware/Cargo.lock"):
+        for needed in ("!firmware/engine.rs", "!firmware/ffi/*.rs", "!firmware/build-engine.sh",
+                       "!firmware/Cargo.toml", "!firmware/ffi/Cargo.toml", "!firmware/Cargo.lock"):
             self.assertIn(needed, ignored)
         self.assertIn("manager/static/engine.wasm", (ROOT / ".gitignore").read_text().splitlines())
 

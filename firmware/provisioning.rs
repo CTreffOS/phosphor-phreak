@@ -1,12 +1,12 @@
 use core::mem::MaybeUninit;
 
-const IDENTITY_SIZE: usize = 42;
+pub const IDENTITY_SIZE: usize = 42;
 const WIFI_OFFSET: usize = 64;
-const WIFI_SIZE: usize = 112;
-const FORM_LIMIT: usize = 512;
+pub const WIFI_RECORD_SIZE: usize = WIFI_OFFSET + 112;
+pub const FORM_LIMIT: usize = 512;
 
 #[repr(C)]
-pub(super) struct Profile {
+pub struct Profile {
     pub ssid: [u8; 33],
     pub password: [u8; 64],
     pub channel: u8,
@@ -15,14 +15,13 @@ pub(super) struct Profile {
 const _: () = assert!(size_of::<Profile>() == 98);
 
 #[repr(u32)]
-enum Form {
+pub enum Form {
     Accepted,
     Forbidden,
     Invalid,
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn stand_wifi_valid(ssid: &[u8; 33], password: &[u8; 64]) -> bool {
+pub fn stand_wifi_valid(ssid: &[u8; 33], password: &[u8; 64]) -> bool {
     ssid[0] != 0 && ssid.contains(&0) && !password[..8].contains(&0) && password.contains(&0)
 }
 
@@ -59,18 +58,15 @@ fn field<const N: usize>(body: &[u8], name: &[u8]) -> Option<[u8; N]> {
     Some(value)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_wifi_form(
-    body: *const u8,
-    len: usize,
+pub fn stand_wifi_form(
+    body: &[u8],
     nonce: &[u8; 33],
     ssid: &mut MaybeUninit<[u8; 33]>,
     password: &mut MaybeUninit<[u8; 64]>,
 ) -> Form {
-    if body.is_null() || len >= FORM_LIMIT {
+    if body.len() >= FORM_LIMIT {
         return Form::Invalid;
     }
-    let body = unsafe { core::slice::from_raw_parts(body, len) };
     if nonce[..32].contains(&0) || field(body, b"token").as_ref() != Some(nonce) {
         return Form::Forbidden;
     }
@@ -99,17 +95,14 @@ fn valid_crc(record: &[u8]) -> bool {
     !crc == u32::from_le_bytes(*checksum)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_identity(
-    record: *const u8,
-    n: usize,
+pub fn stand_identity(
+    record: &[u8],
     number: &mut MaybeUninit<u16>,
     key: &mut MaybeUninit<[u8; 32]>,
 ) -> bool {
-    if record.is_null() || n < IDENTITY_SIZE {
+    let Some(identity) = record.get(..IDENTITY_SIZE) else {
         return false;
-    }
-    let identity = unsafe { core::slice::from_raw_parts(record, IDENTITY_SIZE) };
+    };
     if !identity.starts_with(b"PPID\x01") || !valid_crc(identity) {
         return false;
     }
@@ -118,15 +111,13 @@ unsafe extern "C" fn stand_identity(
     true
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_usb_wifi(
-    record: *const u8,
-    n: usize,
+pub fn stand_usb_wifi(
+    record: &[u8],
     tag: &mut [u8; 7],
     ssid: &mut MaybeUninit<[u8; 33]>,
     password: &mut MaybeUninit<[u8; 64]>,
 ) -> bool {
-    let Some(profile) = (unsafe { usb_profile(record, n, tag) }) else {
+    let Some(profile) = usb_profile(record, tag) else {
         return false;
     };
     ssid.write(profile.ssid);
@@ -134,19 +125,8 @@ unsafe extern "C" fn stand_usb_wifi(
     true
 }
 
-pub(super) unsafe fn usb_profile(
-    record: *const u8,
-    n: usize,
-    tag: &mut [u8; 7],
-) -> Option<Profile> {
-    if record.is_null() || n < WIFI_OFFSET + WIFI_SIZE {
-        return None;
-    }
-    let wifi = unsafe { core::slice::from_raw_parts(record.add(WIFI_OFFSET), WIFI_SIZE) };
-    decode_wifi(wifi, tag)
-}
-
-fn decode_wifi(wifi: &[u8], tag: &mut [u8; 7]) -> Option<Profile> {
+pub(super) fn usb_profile(record: &[u8], tag: &mut [u8; 7]) -> Option<Profile> {
+    let wifi = record.get(WIFI_OFFSET..WIFI_RECORD_SIZE)?;
     if !wifi.starts_with(b"PPW1") || !valid_crc(wifi) {
         return None;
     }

@@ -1,7 +1,5 @@
 use crate::connectivity::{Connection, pp_poll_answer};
-use crate::image::Image;
-use crate::playback::{Display, MAX_TEST, Playback, device_test, pp_time_sample};
-use crate::strings::CStrRef;
+use crate::playback::{Display, Playback, device_test, pp_time_sample};
 use crate::{pp_max_image, validated_cues};
 use core::ffi::{CStr, c_char};
 
@@ -9,7 +7,7 @@ const MAX_TIME: i64 = (1 << 53) - 1;
 const MAX_TEST_TTL: i64 = 15_000_000;
 
 #[repr(C)]
-pub(super) struct Reply<'a> {
+pub struct ReplyFields {
     t1: i64,
     t4: i64,
     t2: f64,
@@ -20,11 +18,14 @@ pub(super) struct Reply<'a> {
     start: f64,
     test_id: f64,
     test_ttl: f64,
-    image: crate::ShowImage<'a>,
-    boot: Option<CStrRef<'a>>,
-    test_boot: Option<CStrRef<'a>>,
-    test: Image<'a, MAX_TEST>,
-    new_connection: bool,
+}
+pub struct Reply<'a> {
+    pub fields: &'a ReplyFields,
+    pub image: Option<&'a [u8]>,
+    pub boot: Option<&'a CStr>,
+    pub test_boot: Option<&'a CStr>,
+    pub test: Option<&'a [u8]>,
+    pub new_connection: bool,
 }
 
 fn integer(value: f64, max: i64) -> bool {
@@ -42,7 +43,7 @@ struct JsonField {
 }
 
 #[repr(C)]
-struct ReplyOps {
+pub struct ReplyOps {
     field: extern "C" fn(*const core::ffi::c_void, *const c_char) -> JsonField,
     decode: extern "C" fn(*const c_char, *mut u8, usize, &mut usize) -> bool,
     matches: extern "C" fn(*const u8, usize, *const c_char) -> bool,
@@ -50,7 +51,7 @@ struct ReplyOps {
 }
 
 #[repr(C)]
-struct Payloads {
+pub struct Payloads {
     release: [u8; pp_max_image()],
     test: [u8; crate::playback::MAX_TEST],
     release_size: usize,
@@ -68,12 +69,11 @@ impl ReplyOps {
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_decode_reply(
+pub fn stand_decode_reply(
     root: *const core::ffi::c_void,
     ops: &ReplyOps,
     storage: &mut Storage,
-    answer: &mut Reply,
+    answer: &mut ReplyFields,
     payloads: &mut Payloads,
 ) -> bool {
     let field = |key: &CStr| (ops.field)(root, key.as_ptr());
@@ -136,8 +136,8 @@ struct Record {
     len: usize,
 }
 
-pub(super) type Read = extern "C" fn(*const c_char, *mut u8, usize) -> usize;
-type Write = extern "C" fn(*const c_char, *const u8, usize) -> bool;
+pub type Read = extern "C" fn(*const c_char, *mut u8, usize) -> usize;
+pub type Write = extern "C" fn(*const c_char, *const u8, usize) -> bool;
 
 impl Record {
     fn start(&self) -> i64 {
@@ -163,7 +163,7 @@ impl Record {
 }
 
 #[repr(C)]
-pub(super) struct Storage {
+pub struct Storage {
     newest: Record,
     previous: Record,
     pending_number: u16,
@@ -171,13 +171,7 @@ pub(super) struct Storage {
     pub level: u8,
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_restore(
-    player: &mut Playback,
-    storage: &mut Storage,
-    read: Read,
-    local: i64,
-) {
+pub fn pp_restore(player: &mut Playback, storage: &mut Storage, read: Read, local: i64) {
     let newest = &mut storage.newest;
     if !newest.load(read, c"newest") {
         let image = &mut newest.bytes[8..];
@@ -195,10 +189,9 @@ pub(super) extern "C" fn pp_restore(
     player.release(&newest.bytes[8..newest.len], newest.start(), local);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_prepare_reply(
+pub fn stand_prepare_reply(
     storage: &mut Storage,
-    reply: &Reply<'_>,
+    reply: &ReplyFields,
     save_level: extern "C" fn(u8) -> bool,
 ) -> bool {
     if !integer(reply.t2, MAX_TIME)
@@ -217,58 +210,27 @@ extern "C" fn stand_prepare_reply(
     true
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn pp_offer_test(
-    player: &mut Playback,
-    seen: &mut u32,
-    boot: Option<CStrRef<'_>>,
-    target: Option<CStrRef<'_>>,
-    id: u32,
-    image: *const u8,
-    size: usize,
-    ttl: i64,
-    t1: i64,
-    local: i64,
-) {
-    let image = unsafe { Image::from_raw(image, size) };
-    TestOffer {
-        target,
-        id,
-        image: &image,
-        ttl,
-        t1,
-    }
-    .apply(player, seen, boot, local);
-}
-
-struct TestOffer<'a> {
-    target: Option<CStrRef<'a>>,
-    id: u32,
-    image: &'a Image<'a, MAX_TEST>,
-    ttl: i64,
-    t1: i64,
+pub struct TestOffer<'a> {
+    pub target: Option<&'a CStr>,
+    pub id: u32,
+    pub image: Option<&'a [u8]>,
+    pub ttl: i64,
+    pub t1: i64,
 }
 
 impl TestOffer<'_> {
-    fn apply(self, player: &mut Playback, seen: &mut u32, boot: Option<CStrRef<'_>>, local: i64) {
+    pub fn apply(self, player: &mut Playback, seen: &mut u32, boot: Option<&CStr>, local: i64) {
         if self.id < *seen || !crate::boot::same_boot(boot, self.target) {
             return;
         }
-        let bytes = if self.image.is_null() {
-            None
-        } else {
-            if self.id == *seen
+        if self.image.is_some()
+            && (self.id == *seen
                 || !(1..=MAX_TEST_TTL).contains(&self.ttl)
-                || !(0..self.ttl).contains(&local.saturating_sub(self.t1))
-            {
-                return;
-            }
-            let Some(bytes) = self.image.bytes() else {
-                return;
-            };
-            Some(bytes)
-        };
-        if device_test(player, bytes, local) {
+                || !(0..self.ttl).contains(&local.saturating_sub(self.t1)))
+        {
+            return;
+        }
+        if device_test(player, self.image, local) {
             *seen = self.id;
         }
     }
@@ -295,8 +257,7 @@ impl Storage {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn pp_apply_reply(
+pub fn pp_apply_reply(
     player: &mut Playback,
     display: &mut Display,
     connection: &mut Connection,
@@ -307,39 +268,44 @@ pub(super) extern "C" fn pp_apply_reply(
 ) {
     display.level = storage.level;
     if !reply.new_connection {
-        pp_time_sample(player, reply.t1, reply.t2 as i64, reply.t3 as i64, reply.t4);
+        pp_time_sample(
+            player,
+            reply.fields.t1,
+            reply.fields.t2 as i64,
+            reply.fields.t3 as i64,
+            reply.fields.t4,
+        );
     }
     if pp_poll_answer(
         connection,
         display,
-        reply.number as u16,
-        reply.identify as u32,
-        reply.t4,
+        reply.fields.number as u16,
+        reply.fields.identify as u32,
+        reply.fields.t4,
     ) {
         storage.pending_number = display.number;
     }
-    if integer(reply.start, MAX_TIME)
-        && let Some(image) = reply.image.bytes()
+    if integer(reply.fields.start, MAX_TIME)
+        && let Some(image) = reply.image
     {
-        storage.accept_release(player, image, reply.start as i64, local);
+        storage.accept_release(player, image, reply.fields.start as i64, local);
     }
-    if reply.test_id >= 1.0
-        && integer(reply.test_id, u32::MAX.into())
-        && (reply.test.is_null() || integer(reply.test_ttl, MAX_TEST_TTL))
+    if reply.fields.test_id >= 1.0
+        && integer(reply.fields.test_id, u32::MAX.into())
+        && (reply.test.is_none() || integer(reply.fields.test_ttl, MAX_TEST_TTL))
     {
         TestOffer {
             target: reply.test_boot,
-            id: reply.test_id as u32,
-            image: &reply.test,
-            ttl: reply.test_ttl as i64,
-            t1: reply.t1,
+            id: reply.fields.test_id as u32,
+            image: reply.test,
+            ttl: reply.fields.test_ttl as i64,
+            t1: reply.fields.t1,
         }
         .apply(player, seen, reply.boot, local);
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_save_reply(
+pub fn stand_save_reply(
     storage: &mut Storage,
     write: Write,
     save_number: extern "C" fn(u16) -> bool,

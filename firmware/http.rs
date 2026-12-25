@@ -1,52 +1,46 @@
 use crate::connectivity::{Connection, pp_poll_wait};
 
 #[repr(C)]
-pub(super) struct Response {
-    pub(super) bytes: *mut u8,
-    capacity: usize,
-    len: usize,
-    first: i64,
-    overflow: bool,
+pub struct Response {
+    pub bytes: *mut u8,
+    pub capacity: usize,
+    pub len: usize,
+    pub first: i64,
+    pub overflow: bool,
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn stand_http_receive(
-    response: &mut Response,
-    local: i64,
-    data: *const u8,
-    len: i32,
-) {
-    if response.first == 0 {
-        response.first = local;
+impl Response {
+    pub fn receive(
+        &mut self,
+        local: i64,
+        has_data: bool,
+        len: i32,
+    ) -> Option<core::ops::Range<usize>> {
+        if self.first == 0 {
+            self.first = local;
+        }
+        if self.overflow || len == 0 {
+            return None;
+        }
+        if len < 0
+            || !has_data
+            || self.bytes.is_null()
+            || len as usize > self.capacity.saturating_sub(self.len)
+        {
+            self.overflow = true;
+            return None;
+        }
+        let start = self.len;
+        self.len += len as usize;
+        Some(start..self.len)
     }
-    if response.overflow || len == 0 {
-        return;
-    }
-    if len < 0
-        || data.is_null()
-        || response.bytes.is_null()
-        || len as usize > response.capacity.saturating_sub(response.len)
-    {
-        response.overflow = true;
-        return;
-    }
-    unsafe {
-        core::ptr::copy_nonoverlapping(data, response.bytes.add(response.len), len as usize);
-    }
-    response.len += len as usize;
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_http_ok(response: &Response, status: i32) -> bool {
+pub fn stand_http_ok(response: &Response, status: i32) -> bool {
     status == 200 && !response.overflow && response.first != 0 && response.len != 0
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn stand_range_retry_ms(
-    response: &Response,
-    status: i32,
-    expected: usize,
-) -> u32 {
+pub fn stand_range_retry_ms(response: &Response, status: i32, expected: usize) -> u32 {
     if stand_http_ok(response, status) && response.len == expected {
         0
     } else {
@@ -56,15 +50,14 @@ pub(super) extern "C" fn stand_range_retry_ms(
 
 #[repr(C)]
 #[derive(Default)]
-struct Schedule {
+pub struct Schedule {
     last: i64,
     network: u32,
     counter: u32,
     reset_client: bool,
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn stand_poll_due(
+pub fn stand_poll_due(
     schedule: &mut Schedule,
     connection: &Connection,
     local: i64,
@@ -86,13 +79,7 @@ impl Schedule {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn stand_range_length(
-    offset: u32,
-    size: u32,
-    capacity: u32,
-    counter: &mut u32,
-) -> u32 {
+pub fn stand_range_length(offset: u32, size: u32, capacity: u32, counter: &mut u32) -> u32 {
     let length = size.saturating_sub(offset).min(capacity);
     if length != 0 {
         *counter = counter.wrapping_add(1);
@@ -103,47 +90,6 @@ pub(super) extern "C" fn stand_range_length(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn buffer(bytes: &mut [u8]) -> Response {
-        Response {
-            bytes: bytes.as_mut_ptr(),
-            capacity: bytes.len(),
-            len: 0,
-            first: 0,
-            overflow: false,
-        }
-    }
-
-    #[test]
-    fn first_header_times_the_reply_and_fragments_fill_the_buffer() {
-        let mut bytes = [0; 4];
-        let mut response = buffer(&mut bytes);
-        unsafe {
-            stand_http_receive(&mut response, 10, core::ptr::null(), 0);
-            stand_http_receive(&mut response, 20, b"ab".as_ptr(), 2);
-        }
-        assert!(stand_http_ok(&response, 200));
-        assert_eq!(stand_range_retry_ms(&response, 200, 4), 2000);
-        unsafe { stand_http_receive(&mut response, 30, b"\0d".as_ptr(), 2) };
-        assert_eq!(response.first, 10);
-        assert_eq!(&bytes, b"ab\0d");
-        assert_eq!(stand_range_retry_ms(&response, 200, 4), 0);
-        assert_eq!(stand_range_retry_ms(&response, 403, 4), 2000);
-    }
-
-    #[test]
-    fn invalid_fragments_reject_the_whole_response() {
-        for len in [-1, 3, i32::MAX] {
-            let mut bytes = [0; 2];
-            let mut response = buffer(&mut bytes);
-            unsafe {
-                stand_http_receive(&mut response, 1, b"abc".as_ptr(), len);
-                stand_http_receive(&mut response, 2, b"ok".as_ptr(), 2);
-            }
-            assert!(!stand_http_ok(&response, 200));
-            assert_eq!(bytes, [0; 2]);
-        }
-    }
 
     #[test]
     fn network_changes_reset_the_client_without_resetting_the_poll_deadline() {

@@ -20,6 +20,6 @@ for arg in "$@"; do
         *) set -- "$@" "$arg" ;;
     esac
 done
-cargo rustc --manifest-path "$src/Cargo.toml" --locked --release --target-dir "$target" \
+cargo rustc -p phosphor-ffi --manifest-path "$src/Cargo.toml" --locked --release --target-dir "$target" \
     --lib --crate-type cdylib ${triple:+--target="$triple"} -- -C strip=symbols "$@"
 install -m 644 "$target/${triple:+$triple/}release/$artifact" "$out"
