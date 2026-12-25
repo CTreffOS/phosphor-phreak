@@ -1,7 +1,7 @@
 # Phosphor Phreak
 
 Phosphor Phreak spielt eine Lichtshow auf bis zu 255 Aufstellern mit ESP32-C3.
-Im [Manager](https://manager.phosphor-phreak.de) legst du fest, wo die
+Im [Manager](https://manager.phosphor-phreak.de/admin) legst du fest, wo die
 Aufsteller stehen und wie sich das Licht durch den Raum bewegt. Jeder
 Aufsteller speichert die Show und spielt sie auch bei einem Netzausfall weiter.
 

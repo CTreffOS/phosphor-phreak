@@ -5,5 +5,9 @@ export default defineConfig({
   base: "/static/ui/",
   resolve: { tsconfigPaths: true },
   plugins: [tailwindcss()],
-  build: { outDir: "../static/ui", emptyOutDir: true },
+  build: {
+    outDir: "../static/ui",
+    emptyOutDir: true,
+    rolldownOptions: { input: ["index.html", "live.html"] },
+  },
 });

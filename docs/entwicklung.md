@@ -87,7 +87,9 @@ MANAGER_DATABASE=.manager-local/manager.sqlite3 MANAGER_FLEET_KEY=.manager-local
   uv run --locked uvicorn --factory manager.app:create_app --workers 1
 ```
 
-Öffne <http://127.0.0.1:8000/>. Eine neue Datenbank enthält einen Entwurf
+Die Live-Ansicht läuft unter <http://127.0.0.1:8000/>. Öffne zum Bearbeiten
+<http://127.0.0.1:8000/admin>. Lokal ohne Traefik gibt es keine Passwortabfrage.
+Eine neue Datenbank enthält einen Entwurf
 ohne Plätze. Lege unter **Room** Plätze an und wähle in **Timeline** die
 Vorschau **Draft** und **Play**. Dafür brauchst du weder Stände noch
 Zugangsdaten zum VPS. Die Vorschau lädt
@@ -112,6 +114,7 @@ localhost mit synthetischen Ständen; für die Laufzeit ist Playwright nicht nö
 sh firmware/build-engine.sh
 sh manager/build-wasm.sh
 uv run --locked --group browser playwright install chromium --only-shell
+uv run --locked --group browser python tests/browser_public.py
 uv run --locked --group browser python tests/browser_device_test_retry.py
 uv run --locked --group browser python tests/browser_firmware_download.py
 uv run --locked --group browser python tests/browser_usb_bundles.py

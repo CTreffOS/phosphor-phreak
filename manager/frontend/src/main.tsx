@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -23,19 +23,8 @@ function subscribe(change: () => void) {
   window.addEventListener("hashchange", change);
   return () => window.removeEventListener("hashchange", change);
 }
-const dark = matchMedia("(prefers-color-scheme: dark)");
 function Theme() {
   const [choice, choose] = useState(() => document.documentElement.dataset.theme ?? "system");
-  useLayoutEffect(() => {
-    function apply() {
-      delete document.documentElement.dataset.systemDark;
-      document.documentElement.dataset.theme =
-        choice === "system" ? (dark.matches ? "dark" : "light") : choice;
-    }
-    apply();
-    dark.addEventListener("change", apply);
-    return () => dark.removeEventListener("change", apply);
-  }, [choice]);
   return (
     <label className="flex items-center gap-2">
       <span className="max-sm:sr-only">Theme</span>
@@ -43,6 +32,7 @@ function Theme() {
         value={choice}
         onChange={(e) => {
           const next = e.target.value;
+          document.documentElement.dataset.theme = next;
           choose(next);
           try {
             if (next === "system") localStorage.removeItem("manager.theme");

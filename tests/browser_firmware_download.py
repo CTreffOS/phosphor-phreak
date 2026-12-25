@@ -16,6 +16,8 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from browser_manager import admin_url
+
 ROOT = Path(__file__).resolve().parents[1]
 MAC, KEY = "a0b1c2d3e4f5", bytes(range(32))
 
@@ -131,7 +133,7 @@ def main():
                         json={"version": "fixture", "files": []}))
                     page.route("**/static/usb/esptool.js", lambda route: route.fulfill(
                         content_type="text/javascript", body="export class ESPLoader {} export class Transport {}"))
-                    page.goto(base + "/#stands")
+                    page.goto(admin_url(base, "stands"))
                     page.locator("#usb-setup > summary").click()
                     page.locator("#firmware-updates > summary").click()
                     page.locator("#firmware-library > summary").click()

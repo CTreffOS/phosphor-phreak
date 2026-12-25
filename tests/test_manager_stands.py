@@ -282,7 +282,7 @@ class Identify(OperatorTest):
 class WebShell(ManagerTest):
     @unittest.skipUnless((STATIC / "ui/index.html").exists(), "build manager/frontend first")
     def test_the_page_serves_the_production_entry_point(self):
-        response = self.client.get("/")
+        response = self.client.get("/admin")
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.headers["content-type"].startswith("text/html"))
@@ -293,12 +293,14 @@ class WebShell(ManagerTest):
 
     @unittest.skipUnless((STATIC / "ui/index.html").exists(), "build manager/frontend first")
     def test_every_file_the_page_links_is_served(self):
-        page = self.client.get("/").text
-        linked = re.findall(r'(?:href|src)="(/[^"]*)"', page)
-        self.assertTrue(linked)
-        for path in linked:
-            with self.subTest(path=path):
-                self.assertEqual(self.client.get(path).status_code, 200)
+        for route, title in [("/", "Phosphor Phreak Live"), ("/admin", "Phosphor Phreak Manager")]:
+            page = self.client.get(route).text
+            self.assertIn(f"<title>{title}</title>", page)
+            linked = re.findall(r'(?:href|src)="(/[^"]*)"', page)
+            self.assertTrue(linked)
+            for path in linked:
+                with self.subTest(route=route, path=path):
+                    self.assertEqual(self.client.get(path).status_code, 200)
 
     def test_the_bundled_fonts_are_served(self):
         for name in ("Hack-Regular.ttf", "Jersey10-Regular.ttf"):
@@ -310,7 +312,8 @@ class WebShell(ManagerTest):
     def test_the_page_makes_no_third_party_requests(self):
         # Check authored sources. React's bundle also contains documentation URLs.
         frontend = ROOT / "manager" / "frontend"
-        files = [frontend / "index.html", *frontend.joinpath("src").glob("*.*")]
+        files = [*frontend.glob("*.html"), *(path for path in frontend.joinpath("src").rglob("*")
+                                            if path.suffix in {".ts", ".tsx", ".css"})]
         self.assertTrue(files)
         for path in files:
             with self.subTest(file=path.name):

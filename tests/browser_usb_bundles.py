@@ -15,6 +15,8 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from browser_manager import admin_url
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -129,7 +131,7 @@ def main():
                           }
                         }
                         """))
-                    page.goto(base + "/#stands")
+                    page.goto(admin_url(base, "stands"))
                     page.locator("#usb-setup > summary").click()
                     expect(page.locator("#usb-setup")).to_contain_text("No complete signed bundles stored.")
                     expect(page.locator("#usb-setup .image-upload input")).to_be_enabled()

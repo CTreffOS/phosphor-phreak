@@ -56,6 +56,10 @@ engine.pp_length.argtypes = [c.c_char_p, c.c_size_t]
 engine.pp_length.restype = c.c_uint32
 
 
+def engine_coordinates(place):
+    return [round(place[k] * 255) for k in ("x", "y")]
+
+
 def image(nodes, cues, revision, preview=False):
     if not 1 <= len(cues) <= 32:
         raise ValueError("Use 1 to 32 cues.")
@@ -69,7 +73,7 @@ def image(nodes, cues, revision, preview=False):
             raise ValueError(f"Assign a unique device to place {n['id']}.")
         assigned.add(device)
         mac = (c.c_uint8 * 6).from_buffer_copy(bytes.fromhex(device))
-        x, y = bytes(round(n[k] * 255) for k in ("x", "y"))
+        x, y = bytes(engine_coordinates(n))
         places.append(Assignment(mac, x, y))
     if not places:
         raise ValueError("Include at least one place in the show.")
