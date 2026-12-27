@@ -388,9 +388,11 @@ def public_live(db, now):
         ) if seen(stand["last_seen"], now)
     }
     preview = preview_image(json.loads(row["cues"]))
+    positions = [(*engine_coordinates(p), p["mac"] in confirmed) for p in places]
     return feed | {"playing": playback(row, preview) | {
-        "positions": [engine_coordinates(p) for p in places],
-        "confirmed": sum(p["mac"] in confirmed for p in places),
+        "top_edge": db.execute("SELECT top_edge FROM draft").fetchone()["top_edge"],
+        "positions": positions,
+        "confirmed": sum(reported for _, _, reported in positions),
     }}
 
 

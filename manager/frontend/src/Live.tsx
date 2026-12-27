@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "@/components/ui/button";
-import { css, type EnginePosition, type Show } from "./engine";
-import { drawRoom, loadStand } from "./liveRoom";
+import { css, type Show } from "./engine";
+import { drawRoom, loadStand, type LivePosition } from "./liveRoom";
 import { decodeShow, playback, type Playback } from "./playback";
 import { usePoll } from "./usePoll";
 import "./manager.css";
 
-type Release = Playback & { positions: EnginePosition[]; confirmed: number };
+type Release = Playback & { positions: LivePosition[]; confirmed: number; top_edge: string };
 type PublicFeed = { now: number; next_start: number | null } & (
   | { playing: Release }
   | { playing: null; preview: string }
@@ -155,13 +155,28 @@ function Live() {
             {playing ? <>
               <span>Show {playing.revision}</span>
               <span title="Assigned stands that reported playing this show in the last 30 seconds">
+                <span className="me-2 inline-block size-[9px] rounded-full bg-primary" />
                 {playing.positions.length === 1
                   ? playing.confirmed ? "1 stand confirmed" : "1 stand unconfirmed"
                   : `${playing.confirmed} of ${playing.positions.length} stands confirmed`}
               </span>
+              {playing.confirmed < playing.positions.length && (
+                <span className="inline-flex items-center gap-2 text-(--lilac)">
+                  <span className="size-3 rounded-full border-2 border-solid border-current" />
+                  Unconfirmed
+                </span>
+              )}
+              {full && playing.top_edge && <span className="text-primary">↑ {playing.top_edge}</span>}
             </> : <span>{status === "Preview" ? "Waiting for the show to start" : "Stand preview"}</span>}
           </div>
-          <canvas className="size-full [contain:size]" ref={canvas} aria-label={playing ? `Show ${playing.revision} in the room` : "Chaos West stand preview"} />
+          <div className="flex min-h-0 flex-col">
+            {playing?.top_edge && (
+              <div className={`px-3 text-center text-primary wrap-anywhere ${full && !hidden ? "invisible" : ""}`}>
+                <span aria-hidden="true">↑ </span><span className="sr-only">Top edge faces </span>{playing.top_edge}
+              </div>
+            )}
+            <canvas className="min-h-0 w-full flex-1 [contain:size]" ref={canvas} aria-label={playing ? `Show ${playing.revision} in the room` : "Chaos West stand preview"} />
+          </div>
         </> : <p className="row-span-full place-self-center" role="status">{offline ? "Couldn't load the visualization. Retrying…" : "Loading show…"}</p>}
       </section>
       {feed && <footer className={`${bar} ${full ? `${overlay} bottom-0` : "py-4 max-[761px]:py-3"} ${fade} bg-background text-foreground has-focus-visible:pointer-events-auto has-focus-visible:opacity-100`}>

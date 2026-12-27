@@ -131,7 +131,8 @@ class Live(OperatorTest):
         self.assertNotIn(bytes.fromhex(mac), image)
         self.assertEqual(color(image, 128, 128, 0), "11223344")
         self.assertEqual(feed, {"now": self.now, "next_start": self.live()["next"]["start_time"], "playing": {
-            "revision": 1, "start_time": self.now, "positions": [[128, 128]], "confirmed": 0,
+            "revision": 1, "start_time": self.now, "top_edge": "",
+            "positions": [[128, 128, False]], "confirmed": 0,
         }})
 
     def test_only_recent_reports_from_assigned_stands_confirm_public_playback(self):
@@ -140,9 +141,13 @@ class Live(OperatorTest):
         self.polled(2, playing=1, stored_revision=1)
         self.assertEqual(self.client.get("/api/public/live").json()["playing"]["confirmed"], 0)
         self.polled(1, playing=1, stored_revision=1)
-        self.assertEqual(self.client.get("/api/public/live").json()["playing"]["confirmed"], 1)
+        playing = self.client.get("/api/public/live").json()["playing"]
+        self.assertEqual(playing["confirmed"], 1)
+        self.assertIs(playing["positions"][0][2], True)
         self.now += 31 * SECOND
-        self.assertEqual(self.client.get("/api/public/live").json()["playing"]["confirmed"], 0)
+        playing = self.client.get("/api/public/live").json()["playing"]
+        self.assertEqual(playing["confirmed"], 0)
+        self.assertIs(playing["positions"][0][2], False)
 
     def test_an_approved_release_is_next_until_its_start_time_then_plays(self):
         approved = self.now

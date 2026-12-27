@@ -1,6 +1,8 @@
 import { css, type EnginePosition, type Show } from "./engine";
 import { color, fit, type Point } from "./plan";
 
+export type LivePosition = [...EnginePosition, confirmed: boolean];
+
 const stand = new Image();
 export async function loadStand() {
   if (stand.naturalWidth) return;
@@ -52,7 +54,7 @@ function drawMapPoint(ctx: CanvasRenderingContext2D, light: string, radius: numb
   ctx.fill();
 }
 
-export function drawRoom(canvas: HTMLCanvasElement, show: Show, positions: EnginePosition[] | undefined, ms: number, overhead: boolean) {
+export function drawRoom(canvas: HTMLCanvasElement, show: Show, positions: LivePosition[] | undefined, ms: number, overhead: boolean) {
   const bounds = fit(canvas);
   if (!bounds) return;
   const { ctx, width, height } = bounds;
@@ -86,7 +88,8 @@ export function drawRoom(canvas: HTMLCanvasElement, show: Show, positions: Engin
   }
   ctx.stroke();
   ctx.restore();
-  for (const [x, y] of positions) {
+  for (const [x, y, confirmed] of positions) {
+    if (overhead && !confirmed) continue;
     const [px, py] = project(x / 255, y / 255);
     const light = css(show.rgbw(x, y, ms));
     ctx.save();
@@ -95,9 +98,24 @@ export function drawRoom(canvas: HTMLCanvasElement, show: Show, positions: Engin
       drawMapPoint(ctx, light, size * 0.65);
     } else {
       const standWidth = size * (1.2 + 0.8 * y / 255);
-      glow(ctx, light, standWidth * 1.35, 0.24);
+      if (confirmed) glow(ctx, light, standWidth * 1.35, 0.24);
+      else ctx.globalAlpha = 0.55;
       drawStand(ctx, light, standWidth);
     }
     ctx.restore();
   }
+  ctx.save();
+  ctx.fillStyle = color("--leaf");
+  ctx.strokeStyle = color("--lilac");
+  ctx.lineWidth = 2;
+  const radius = Math.max(4, size * 0.16);
+  for (const [x, y, confirmed] of positions) {
+    const [px, py] = project(x / 255, y / 255);
+    ctx.beginPath();
+    const ringRadius = overhead ? size * 0.46 : radius;
+    ctx.arc(px, overhead ? py : py + size * 0.43, confirmed ? radius * 0.85 : ringRadius, 0, Math.PI * 2);
+    if (confirmed) ctx.fill();
+    else ctx.stroke();
+  }
+  ctx.restore();
 }

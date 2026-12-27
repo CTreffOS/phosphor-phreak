@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_manager_releases import OPERATOR, OperatorTest, place
+from test_manager_releases import OPERATOR, SECOND, OperatorTest, place
 
 
 class RoomEdits(OperatorTest):
@@ -40,6 +40,18 @@ class RoomEdits(OperatorTest):
         self.assertEqual(self.put_reference("Stage").status_code, 200)
 
         self.assertEqual(self.draft()["top_edge"], "Stage")
+
+    def test_public_room_follows_the_landmark_without_a_new_release(self):
+        self.put_draft([place(1, stand=1, x=0), place(2, stand=2, x=1)])
+        self.polled(1)
+        self.polled(2)
+        self.assertEqual(self.approve().status_code, 200)
+        self.now += 30 * SECOND
+        self.polled(2, playing=1, stored_revision=1)
+        self.put_reference("Stage")
+        playing = self.client.get("/api/public/live").json()["playing"]
+        self.assertEqual(playing["top_edge"], "Stage")
+        self.assertEqual(playing["positions"], [[0, 128, False], [255, 128, True]])
 
     def test_a_draft_sent_without_the_room_reference_keeps_it(self):
         self.put_reference("Main entrance")
