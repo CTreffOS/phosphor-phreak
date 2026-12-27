@@ -31,7 +31,7 @@ def check_public(page, base, cue):
     expect(page.get_by_role("status")).to_contain_text("Preview")
     waiting = page.request.get(base + "/api/public/live").json()
     start = waiting["now"] + 500_000
-    playing = {"revision": 1, "start_time": start, "positions": [[128, 128]],
+    playing = {"revision": 1, "start_time": start, "positions": [[128, 128, True]], "top_edge": "",
                "pp01": image(dict(cue, seconds=0.5)), "confirmed": 1}
     replies = iter([waiting | {"next_start": start}, {"now": start, "playing": playing, "next_start": None}])
     page.route("**/api/public/live", lambda route: route.fulfill(json=next(replies)), times=2)
@@ -48,10 +48,14 @@ def check_public(page, base, cue):
     expect(page.get_by_role("status")).to_contain_text("Syncing")
     red = dict(cue, effect="Solid", seconds=60, base="ff000000")
     blue = dict(red, seconds=0.1, base="0000ff00")
-    next_show = dict(playing, revision=2, pp01=image(red, blue))
+    next_show = dict(playing, revision=2, pp01=image(red, blue), top_edge="Stage",
+                     positions=[[128, 128, True], [32, 32, False]])
     expect(strip.locator("div")).to_have_attribute("style", position)
     pending.pop().fulfill(json={"now": start, "playing": next_show, "next_start": None})
     expect(page.get_by_role("status")).to_contain_text("Show 2")
+    expect(page.get_by_role("status")).to_contain_text("1 of 2 stands confirmed")
+    expect(page.get_by_text("Unconfirmed", exact=True)).to_be_visible()
+    expect(page.get_by_text("Top edge faces Stage")).to_be_visible()
     gradient = strip.evaluate("el => getComputedStyle(el).backgroundImage")
     assert "rgb(255, 0, 0)" in gradient and "rgb(0, 0, 255)" in gradient
     page.get_by_role("button", name="Map").click()

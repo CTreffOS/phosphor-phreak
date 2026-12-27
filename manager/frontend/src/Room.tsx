@@ -232,7 +232,7 @@ export function Room({ stands, selected, select, compact }: Props) {
         )}
         <h3 className="section">Plan settings</h3>
         <label>
-          Top edge faces
+          Top edge faces (public)
           <input
             id="room-reference"
             maxLength={40}
