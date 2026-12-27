@@ -24,7 +24,7 @@ RUN pnpm test && pnpm run build
 
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
-FROM python:3.14-slim
+FROM python:3.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
