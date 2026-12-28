@@ -1,14 +1,39 @@
 """The draft API as the Room tab uses it."""
 
+import base64
 import sys
 import unittest
+from io import BytesIO
 from pathlib import Path
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_manager_releases import OPERATOR, SECOND, OperatorTest, place
 
 
 class RoomEdits(OperatorTest):
+    def test_map_is_public_and_independent_of_the_draft(self):
+        draft = self.draft()
+        url = "/api/public/map"
+        self.assertEqual(self.client.get(url).status_code, 204)
+        data = BytesIO()
+        Image.new("RGB", (20, 10)).save(data, "JPEG", comment=b"private metadata")
+        body = {"image": base64.b64encode(data.getvalue()).decode()}
+        self.assertEqual(self.client.post("/api/map", json=body).status_code, 403)
+        self.assertEqual(self.client.post("/api/map", json=body, headers=OPERATOR).status_code, 200)
+        response = self.client.get(url)
+        self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertNotIn(b"private metadata", response.content)
+        self.assertEqual(Image.open(BytesIO(response.content)).size, (20, 10))
+        headers = {"If-None-Match": response.headers["etag"]}
+        for invalid in [{}, {"image": "bad"}, {"image": "YWJj"}]:
+            self.assertEqual(self.client.post("/api/map", json=invalid, headers=OPERATOR).status_code, 400)
+        self.assertEqual(self.client.get(url, headers=headers).status_code, 304)
+        self.assertEqual(self.client.post("/api/map", json={"image": None}, headers=OPERATOR).status_code, 200)
+        self.assertEqual(self.client.get(url, headers=headers).status_code, 204)
+        self.assertEqual(self.draft(), draft)
+
     def test_a_room_holds_up_to_255_places(self):
         places = [place(n, x=(n % 16) / 16, y=(n // 16) / 16) for n in range(1, 256)]
         self.assertEqual(self.put_draft(places).status_code, 200)

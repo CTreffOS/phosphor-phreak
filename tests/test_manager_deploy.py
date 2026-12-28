@@ -81,7 +81,7 @@ class Compose(unittest.TestCase):
         self.assertEqual(methods, "(Method(`GET`) || Method(`HEAD`))")
         self.assertTrue(paths.startswith("(") and paths.endswith(")"))
         self.assertCountEqual(paths[1:-1].split(" || "), [
-            "Path(`/`)", "Path(`/api/public/live`)", "Path(`/favicon.svg`)",
+            "Path(`/`)", "Path(`/api/public/live`)", "Path(`/api/public/map`)", "Path(`/favicon.svg`)",
             "Path(`/static/engine.wasm`)", "PathPrefix(`/static/ui/assets/`)",
             "Path(`/fonts/Hack-Regular.ttf`)", "Path(`/fonts/Jersey10-Regular.ttf`)",
         ])

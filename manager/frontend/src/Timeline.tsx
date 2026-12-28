@@ -7,6 +7,7 @@ import { usePoll } from "./usePoll";
 import { change, useDraft, generation } from "./draft";
 import { load, Show, timing } from "./engine";
 import { drawPreview, drawStrip, fetchShow } from "./preview";
+import { useFloorplan } from "./useFloorplan";
 import { countdown, MAX_CUES, type Cue } from "./model";
 import { CueEditor } from "./CueEditor";
 import { useLive } from "./useLive";
@@ -17,6 +18,7 @@ const cueLabelWidth = 92;
 const clock = (ms: number) => (ms / 1000).toFixed(1);
 export function Timeline({ active, children }: { active: boolean; children: ReactNode }) {
   const draft = useDraft();
+  const { image } = useFloorplan(active);
   const [selected, select] = useState(0);
   const [live, setLive] = useState(false);
   const feed = useLive(active && live);
@@ -154,7 +156,7 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
       if (status.current!.textContent !== text) status.current!.textContent = text;
       scrub.current!.max = String(scene?.length ?? 0);
       scrub.current!.value = String(Math.floor(ms));
-      drawPreview(map.current!, draft?.top_edge ?? "", points, scene, ms, live);
+      drawPreview(map.current!, draft?.top_edge ?? "", points, scene, ms, live, image);
       if (strip.current) drawStrip(strip.current, sequence, times, scene, preset ? -1 : index, ms, compact);
     }
     function tick() {
@@ -179,6 +181,7 @@ export function Timeline({ active, children }: { active: boolean; children: Reac
     };
   }, [
     active,
+    image,
     draft,
     places,
     sequence,

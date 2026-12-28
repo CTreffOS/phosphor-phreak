@@ -5,6 +5,7 @@ import { css, type Show } from "./engine";
 import { drawRoom, loadStand, type LivePosition } from "./liveRoom";
 import { decodeShow, playback, type Playback } from "./playback";
 import { usePoll } from "./usePoll";
+import { useFloorplan } from "./useFloorplan";
 import "./manager.css";
 
 type Release = Playback & { positions: LivePosition[]; confirmed: number; top_edge: string };
@@ -83,7 +84,9 @@ function Live() {
     matchMedia("(prefers-reduced-motion: reduce)").matches ? performance.now() : null);
   const [resuming, setResuming] = useState(false);
   const paused = frozen !== null && !resuming;
-  const [overhead, setOverhead] = useState(false);
+  const { image } = useFloorplan();
+  const [view, setOverhead] = useState<boolean>();
+  const overhead = view ?? !!image;
   const [fullError, setFullError] = useState(false);
   const { full, hidden } = useFullScreen(frozen !== null || offline);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -111,7 +114,7 @@ function Live() {
     let frame: number;
     const draw = (time: number) => {
       const ms = Math.max(0, (frozen ?? time) - start) % show.length;
-      drawRoom(surface, show, playing?.positions, ms, overhead);
+      drawRoom(surface, show, playing?.positions, ms, overhead, image);
       if (marker.current) marker.current.style.insetInlineStart = `${100 * ms / show.length}%`;
       if (elapsed.current) elapsed.current.textContent = clock(ms, show.length);
       if (frozen === null) frame = requestAnimationFrame(draw);
@@ -123,7 +126,7 @@ function Live() {
       resize.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [feed, frozen, overhead]);
+  }, [feed, frozen, overhead, image]);
 
   async function toggleFullScreen() {
     try {
