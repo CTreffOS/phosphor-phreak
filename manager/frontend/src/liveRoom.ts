@@ -1,5 +1,5 @@
 import { css, type EnginePosition, type Show } from "./engine";
-import { color, fit, type Point } from "./plan";
+import { color, contain, fit, type Point } from "./plan";
 
 export type LivePosition = [...EnginePosition, confirmed: boolean];
 
@@ -54,7 +54,7 @@ function drawMapPoint(ctx: CanvasRenderingContext2D, light: string, radius: numb
   ctx.fill();
 }
 
-export function drawRoom(canvas: HTMLCanvasElement, show: Show, positions: LivePosition[] | undefined, ms: number, overhead: boolean) {
+export function drawRoom(canvas: HTMLCanvasElement, show: Show, positions: LivePosition[] | undefined, ms: number, overhead: boolean, image?: ImageBitmap) {
   const bounds = fit(canvas);
   if (!bounds) return;
   const { ctx, width, height } = bounds;
@@ -71,13 +71,20 @@ export function drawRoom(canvas: HTMLCanvasElement, show: Show, positions: LiveP
   }
   const size = Math.min(width / 18, height / 15, 56);
   const top = overhead ? size : size * 2.2;
+  const map = overhead && image ? contain(image, width - size * 3, height - top - size) : null;
+  const marker = map ? Math.min(size, Math.max(12, Math.min(map.width, map.height) / 10)) : size;
   function project(x: number, y: number): Point {
+    if (map) return [width / 2 + (x - 0.5) * map.width, height / 2 + (y - 0.5) * map.height];
     const scale = overhead ? 1 : 0.66 + y * 0.34;
     return [width / 2 + (x - 0.5) * (width - size * 3) * scale,
       top + y * (height - top - size)];
   }
   ctx.save();
-  ctx.globalAlpha = 0.55;
+  if (map && image) {
+    ctx.globalAlpha = 0.68;
+    ctx.drawImage(image, ...project(0, 0), map.width, map.height);
+  }
+  ctx.globalAlpha = map ? 0.14 : 0.55;
   ctx.strokeStyle = color("--grid");
   ctx.beginPath();
   for (let i = 0; i <= 16; i++) {
@@ -95,7 +102,12 @@ export function drawRoom(canvas: HTMLCanvasElement, show: Show, positions: LiveP
     ctx.save();
     ctx.translate(px, py);
     if (overhead) {
-      drawMapPoint(ctx, light, size * 0.65);
+      drawMapPoint(ctx, light, marker * 0.65);
+      if (map) {
+        ctx.strokeStyle = color("--ink");
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
     } else {
       const standWidth = size * (1.2 + 0.8 * y / 255);
       if (confirmed) glow(ctx, light, standWidth * 1.35, 0.24);
@@ -108,12 +120,19 @@ export function drawRoom(canvas: HTMLCanvasElement, show: Show, positions: LiveP
   ctx.fillStyle = color("--leaf");
   ctx.strokeStyle = color("--lilac");
   ctx.lineWidth = 2;
-  const radius = Math.max(4, size * 0.16);
+  const radius = Math.max(4, marker * 0.16);
   for (const [x, y, confirmed] of positions) {
     const [px, py] = project(x / 255, y / 255);
     ctx.beginPath();
-    const ringRadius = overhead ? size * 0.46 : radius;
+    const ringRadius = overhead ? marker * 0.46 : radius;
     ctx.arc(px, overhead ? py : py + size * 0.43, confirmed ? radius * 0.85 : ringRadius, 0, Math.PI * 2);
+    if (map) {
+      ctx.save();
+      ctx.strokeStyle = color("--ink");
+      ctx.lineWidth = confirmed ? 2 : 5;
+      ctx.stroke();
+      ctx.restore();
+    }
     if (confirmed) ctx.fill();
     else ctx.stroke();
   }

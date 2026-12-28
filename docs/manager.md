@@ -3,7 +3,7 @@
 Der **Manager** läuft als Container hinter dem vorhandenen Traefik im
 externen Netz `proxy-net`, ohne eigene Host-Ports. Die Datenbank liegt im
 benannten Volume `manager-data`. Traefik schützt `/admin` und die Operator-API
-mit Basic Auth. Öffentlich sind `GET` und `HEAD` auf `/`, `/api/public/live`,
+mit Basic Auth. Öffentlich sind `GET` und `HEAD` auf `/`, `/api/public/live`, `/api/public/map`,
 `/favicon.svg`, `/static/engine.wasm`, die beiden Schriftdateien und die Dateien
 unter `/static/ui/assets/`. Die Stände signieren ihre Abfragen unter `/stand/`
 selbst. Für `POST /api/ci/firmware-bundles` prüft der Manager einen eigenen

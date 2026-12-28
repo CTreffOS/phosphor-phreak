@@ -25,12 +25,13 @@ export function drawPreview(
   show: engine.Show | null,
   ms: number,
   live: boolean,
+  image?: ImageBitmap,
 ) {
-  const drawn = plan.drawPlan(canvas, reference);
+  const drawn = plan.drawPlan(canvas, reference, image);
   if (!drawn) return;
-  const { ctx, width, height } = drawn;
+  const { ctx } = drawn;
   for (const place of places) {
-    const [x, y] = plan.point(place, { width, height });
+    const [x, y] = plan.point(place, drawn);
     const light =
       show && place.active ? show.light(live ? place.mac! : engine.previewMac(place.number), ms) : null;
     plan.drawPlace(ctx, x, y, place.number, {

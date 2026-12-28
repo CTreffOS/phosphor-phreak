@@ -91,6 +91,8 @@ class UploadProxy(unittest.TestCase):
                     for method, path, expected in [
                         ("GET", "/", 209),
                         ("GET", "/api/public/live", 209),
+                        ("GET", "/api/public/map", 209),
+                        ("POST", "/api/map", 401),
                         ("GET", "/static/ui/assets/live.js", 209),
                         ("HEAD", "/api/public/live", 209),
                         ("GET", "/favicon.svg", 209),

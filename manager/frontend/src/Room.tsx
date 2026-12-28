@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
-import { useLayoutEffect, useRef, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useFloorplan } from "./useFloorplan";
 import * as draft from "./draft";
 import { post, message } from "./api";
 import { notify } from "./state";
@@ -22,6 +23,29 @@ function pointer(e: PointerEvent<HTMLCanvasElement>): Point {
 type Props = { stands: Stand[]; selected: number; select: (index: number) => void; compact: boolean };
 export function Room({ stands, selected, select, compact }: Props) {
   const current = draft.useDraft();
+  const { image, refresh, failed } = useFloorplan();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [savingMap, setSavingMap] = useState(false);
+  async function saveMap(file: File | null) {
+    if (!file && !confirm("Remove the map from the Manager and the public view?")) return;
+    setSavingMap(true);
+    try {
+      if (file && file.size > 3 * 1024 * 1024) throw new Error("Choose a file up to 3 MiB.");
+      const encoded = file && await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1]);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      await post("/api/map", { image: encoded });
+      refresh();
+      notify(file ? "Map published." : "Map removed.");
+    } catch (error) {
+      notify(`Map unchanged: ${message(error)}`);
+    } finally {
+      setSavingMap(false);
+    }
+  }
   const places = current?.places ?? [];
   const index = Math.max(0, Math.min(selected, places.length - 1));
   const place = places[index];
@@ -39,7 +63,7 @@ export function Room({ stands, selected, select, compact }: Props) {
   const full = !current || places.length >= MAX_PLACES;
   useLayoutEffect(() => {
     const element = canvas.current!;
-    const draw = () => drawRoom(element, current, index);
+    const draw = () => drawRoom(element, current, index, image);
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(element);
@@ -48,7 +72,7 @@ export function Room({ stands, selected, select, compact }: Props) {
       observer.disconnect();
       document.fonts.removeEventListener("loadingdone", draw);
     };
-  }, [current, index]);
+  }, [current, index, image]);
   function edit(fields: Partial<Place>) {
     draft.change({ places: places.with(index, { ...place, ...fields }) });
   }
@@ -107,7 +131,7 @@ export function Room({ stands, selected, select, compact }: Props) {
             onPointerDown={(e) => {
               if (!e.isPrimary) return;
               const at = pointer(e),
-                bounds = size(e.currentTarget);
+                bounds = size(e.currentTarget, image);
               const best = pick(places, at[0], at[1], bounds);
               if (best === null) return;
               select(best);
@@ -120,12 +144,13 @@ export function Room({ stands, selected, select, compact }: Props) {
               const d = drag.current;
               if (!current || !e.isPrimary || !d || d.generation !== draft.generation) return;
               const [px, py] = pointer(e);
-              d.position = moved(d.origin, px - d.at[0], py - d.at[1], size(e.currentTarget));
+              d.position = moved(d.origin, px - d.at[0], py - d.at[1], size(e.currentTarget, image));
               const [x, y] = d.position;
               drawRoom(
                 e.currentTarget,
                 { ...current, places: places.with(index, { ...place, x, y }) },
                 index,
+                image,
               );
             }}
             onLostPointerCapture={() => {
@@ -231,6 +256,21 @@ export function Room({ stands, selected, select, compact }: Props) {
           </>
         )}
         <h3 className="section">Plan settings</h3>
+        <div className="grid gap-2">
+          <div className="flex flex-wrap gap-2">
+            <input hidden ref={fileInput} type="file" accept="image/png,image/jpeg" onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void saveMap(file);
+              event.target.value = "";
+            }} />
+            <Button disabled={savingMap || failed} onClick={() => fileInput.current?.click()}>
+              {savingMap ? "Saving…" : image ? "Replace map" : "Upload map"}
+            </Button>
+            {image && <Button disabled={savingMap} onClick={() => saveMap(null)}>Remove map</Button>}
+          </div>
+          <p className="summary">PNG or JPEG up to 3 MiB and 16 megapixels. Uploads go public immediately.</p>
+          {failed && <Button onClick={refresh}>Retry loading map</Button>}
+        </div>
         <label>
           Top edge faces (public)
           <input

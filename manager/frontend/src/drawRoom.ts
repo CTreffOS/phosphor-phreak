@@ -1,8 +1,8 @@
 import * as plan from "./plan";
 import { color } from "./plan";
 import type { Draft } from "./model";
-export function drawRoom(canvas: HTMLCanvasElement, draft: Draft | null, selected: number) {
-  const drawn = plan.drawPlan(canvas, draft?.top_edge);
+export function drawRoom(canvas: HTMLCanvasElement, draft: Draft | null, selected: number, image?: ImageBitmap) {
+  const drawn = plan.drawPlan(canvas, draft?.top_edge, image);
   if (!drawn) return;
   const { ctx } = drawn;
 

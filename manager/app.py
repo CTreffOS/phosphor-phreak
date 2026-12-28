@@ -16,7 +16,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import device_test, download, firmware, rollout, shows, stands
+from . import device_test, download, firmware, floorplan, rollout, shows, stands
 from .checks import is_count, is_int
 from .presets import PRESETS
 from .show import MAC
@@ -75,6 +75,7 @@ def open_database(path):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
+    db.execute(floorplan.SCHEMA)
     db.executescript(stands.SCHEMA + shows.SCHEMA + firmware.SCHEMA + device_test.SCHEMA + download.SCHEMA + rollout.SCHEMA)
     if not any(row["name"] == "adjustment" for row in db.execute("PRAGMA table_info(stands)")):
         db.execute("ALTER TABLE stands ADD COLUMN adjustment INTEGER NOT NULL DEFAULT 100"
@@ -102,7 +103,7 @@ def transaction(db):
     db.execute("COMMIT")
 
 
-def operator_change(handler, *, firmware_upload=False):
+def operator_change(handler, *, upload_limit=0):
     """Accept an operator change only as JSON with `X-Manager: 1`.
 
     A cross-site form or fetch can't set the header without a preflight,
@@ -118,12 +119,12 @@ def operator_change(handler, *, firmware_upload=False):
         ):
             return JSONResponse({"error": "Send JSON."}, status_code=415)
         try:
-            if firmware_upload:
+            if upload_limit:
                 # Bound even chunked uploads before decoding JSON/base64.
                 raw = bytearray()
                 async for chunk in request.stream():
-                    if len(raw) + len(chunk) > firmware.MAX_BUNDLE_SIZE * 4 // 3 + 1024:
-                        return JSONResponse({"error": "Firmware bundle exceeds the 3 MiB limit."}, status_code=413)
+                    if len(raw) + len(chunk) > upload_limit * 4 // 3 + 1024:
+                        return JSONResponse({"error": "Upload exceeds the 3 MiB limit."}, status_code=413)
                     raw.extend(chunk)
             else:
                 raw = await request.body()
@@ -411,6 +412,12 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
     async def public_live(request):
         return JSONResponse(shows.public_live(db, manager_now()), headers={"Cache-Control": "no-store"})
 
+    async def public_map(request):
+        return floorplan.read(db, request)
+
+    async def post_map(request, body):
+        return await floorplan.update(db, body)
+
     async def get_status(request):
         return JSONResponse(shows.status(db, manager_now()))
 
@@ -568,6 +575,8 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             Route("/", page, methods=["GET"]),
             Route("/admin", page, methods=["GET"]),
             Route("/api/public/live", public_live, methods=["GET"]),
+            Route("/api/public/map", public_map, methods=["GET"]),
+            Route("/api/map", operator_change(post_map, upload_limit=floorplan.MAX_SIZE), methods=["POST"]),
             Route("/favicon.svg", favicon, methods=["GET"]),
             Mount("/static", StaticFiles(directory=STATIC), name="static"),
             Mount("/fonts", StaticFiles(directory=FONTS), name="fonts"),
@@ -601,7 +610,7 @@ def create_app(database=None, fleet_key_file=None, clock=None, deadline_clock=No
             Route("/api/firmware/visual", visual_firmware, methods=["POST"]),
             Route("/api/firmware/rollout/start", start_rollout, methods=["POST"]),
             Route("/api/firmware/rollout/control", control_rollout, methods=["POST"]),
-            Route("/api/firmware", operator_change(post_firmware, firmware_upload=True), methods=["POST"]),
+            Route("/api/firmware", operator_change(post_firmware, upload_limit=firmware.MAX_BUNDLE_SIZE), methods=["POST"]),
             Route("/api/firmware/{sha256}/bundle/{name}", get_bundle_file, methods=["GET"]),
             Route("/api/firmware/{sha256}", get_firmware_image, methods=["GET"]),
             Route("/api/firmware/{sha256}/delete", delete_firmware, methods=["POST"]),
