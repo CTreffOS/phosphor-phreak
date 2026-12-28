@@ -15,7 +15,7 @@ COPY firmware/engine.rs firmware/boot.rs firmware/clock.rs firmware/connectivity
 RUN sh firmware/build-engine.sh /src/engine.wasm --target wasm32-unknown-unknown
 RUN sh firmware/build-engine.sh
 
-FROM node:24-slim AS frontend
+FROM node:26-slim AS frontend
 WORKDIR /src/manager/frontend
 COPY manager/frontend/package.json manager/frontend/pnpm-lock.yaml ./
 RUN corepack enable pnpm && pnpm install --frozen-lockfile --ignore-scripts
